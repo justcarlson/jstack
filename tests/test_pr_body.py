@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "skills" / "pr" / "templates" / "pr-body.yml"
-WORKFLOW = ROOT / ".github" / "workflows" / "pr-body.yml"
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def extract_validator() -> str:
@@ -56,8 +56,9 @@ src/
 """
 
 
-def test_template_matches_workflow():
-    assert TEMPLATE.read_bytes() == WORKFLOW.read_bytes()
+def test_ci_runs_template_validator():
+    assert "skills/pr/templates/pr-body.yml" in CI.read_text()
+    assert not (ROOT / ".github" / "workflows" / "pr-body.yml").exists()
 
 
 def test_valid_body_passes():

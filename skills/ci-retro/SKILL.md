@@ -74,10 +74,12 @@ record its labels, capacity and monthly budget in its own `AGENTS.md` or
 - **Never register a self-hosted runner on a public repository.** A fork PR can
   run untrusted code on it. Run public repositories on hosted runners
   (`ubuntu-24.04`).
-- **Match tiny, fast jobs to hosted runners** when their queue on a self-hosted
-  runner exceeds their run time (`pr-body`, `actionlint`). Hosted minutes are
-  billed per job, rounded up to a minute, so state each moved job's monthly
-  minutes in the PR.
+- **Do not move tiny jobs to hosted runners on a private repository with a
+  self-hosted pool.** GitHub bills every hosted job at a 1-minute minimum, so a
+  3-second check (`pr-body`, `actionlint`, `ci-ok`, `lint`) costs 20x. Fold it
+  into an existing self-hosted job as a step, or keep the gate on self-hosted
+  once a job finishes. Use hosted runners on a private repository only for
+  secret-isolated deploys, KVM, or a low-volume repository with no pool.
 - **Gate merges on one always-running aggregator job**, for example `ci-ok`,
   that `needs` every CI job and fails unless each one succeeded or was skipped
   by a tested scope rule. Put path filters inside the workflow, never in `on:`
