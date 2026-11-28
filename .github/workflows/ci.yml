@@ -2,8 +2,8 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    # `edited` re-runs the PR-body lint when the body changes.
+    types: [opened, edited, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -14,16 +14,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  validate-skills:
+  # One job, named for the required ruleset check: one VM boot and one checkout.
+  ci-ok:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - name: PR body follows the pr skill
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Run the validator embedded in the canonical template, so it has one source.
+          python3 - <<'PY'
+          import os, re, subprocess, sys, textwrap
+
+          text = open("skills/pr/templates/pr-body.yml").read()
+          match = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", text, re.DOTALL)
+          if not match:
+              sys.exit("::error::validator heredoc not found in skills/pr/templates/pr-body.yml")
+          sys.exit(subprocess.run([sys.executable, "-c", textwrap.dedent(match.group(1))], env=os.environ).returncode)
+          PY
       - name: Validate skills, manifests and size budget
         run: python3 scripts/validate_skills.py
       - name: skills CLI discovers every skill
@@ -51,25 +71,21 @@ jobs:
               sys.exit(1)
           print(f"skills CLI lists all {len(want)} skills")
           PY
-
-  privacy-and-secrets:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install pinned gitleaks
+      - name: Install pinned gitleaks and actionlint
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/gitleaks.tar.gz"
-          curl --fail --silent --show-error --location \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-            --output "$archive"
-          printf '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  %s\n' "$archive" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" gitleaks
+          fetch() {
+            # fetch <url> <sha256> <binary>
+            archive="$RUNNER_TEMP/$3.tar.gz"
+            curl --fail --silent --show-error --location "$1" --output "$archive"
+            printf '%s  %s\n' "$2" "$archive" | sha256sum --check
+            tar -xzf "$archive" -C "$RUNNER_TEMP/bin" "$3"
+          }
+          fetch https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb gitleaks
+          fetch https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: gitleaks (all history)
         run: gitleaks git --no-banner --redact --verbose .
@@ -83,31 +99,7 @@ jobs:
           else
             python3 scripts/check_privacy.py --all
           fi
-
-  lint-and-test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: shellcheck@0.11.0
-      - name: Install pinned actionlint
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl --fail --silent --show-error --location \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            --output "$archive"
-          printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" actionlint
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: false
+      # shellcheck is pre-installed on ubuntu-24.04.
       - name: shellcheck
         run: shellcheck install.sh skills/omarchy-dev/scripts/omarchy-vm
       - name: actionlint
@@ -116,25 +108,3 @@ jobs:
         run: uvx ruff@0.17.3 check --isolated scripts tests
       - name: pytest
         run: uv run --no-project --with pytest==9.0.1 --with pyyaml==6.0.3 pytest -q tests/
-
-  ci-ok:
-    if: always()
-    needs: [validate-skills, privacy-and-secrets, lint-and-test]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Every required job succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-
-          needs = json.loads(os.environ["NEEDS"])
-          bad = {name: job["result"] for name, job in needs.items() if job["result"] != "success"}
-          for name, result in bad.items():
-              print(f"::error::{name} finished with {result}")
-          if not needs:
-              print("::error::expected at least one needed job")
-          sys.exit(1 if bad or not needs else 0)
-          PY

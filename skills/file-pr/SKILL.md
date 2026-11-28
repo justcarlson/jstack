@@ -41,6 +41,14 @@ If model identity is unavailable, name the harness without guessing a model.
 Before submission, check the title, description, quotes, and attachments for
 secrets and private details.
 
+Before `gh pr create` or `pull_request_create`, check the body shape locally.
+It must start at `## Summary` (with a visual), then `## Evidence` (filled
+**Before:** and **After:**), then `## Merge Danger` (**Door:** and
+**Blast Radius:**), in that order, with no template placeholders. CI rejects a
+body that misses this. To run the exact CI check, extract the `python3`
+heredoc from `skills/pr/templates/pr-body.yml` and run it with the body in
+`PR_BODY`.
+
 Open a real PR rather than a draft so review bots run. If `gh pr create` fails
 because the GraphQL rate limit is used up, open it through REST with
 `gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>`. If the user also asked

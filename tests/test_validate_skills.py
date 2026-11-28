@@ -162,10 +162,10 @@ def test_manifests_share_version():
     assert set(vs.manifest_versions(ROOT).values()) == {"0.4.0"}
 
 
-def test_pr_body_workflow_must_match(repo: Path):
-    p = repo / ".github/workflows/pr-body.yml"
-    p.write_bytes(p.read_bytes() + b"\n")
-    assert any("byte for byte" in e for e in errors(repo))
+def test_ci_must_run_pr_body_template(repo: Path):
+    p = repo / ".github/workflows/ci.yml"
+    p.write_text(p.read_text().replace("skills/pr/templates/pr-body.yml", "elsewhere.yml"))
+    assert any("PR-body lint" in e for e in errors(repo))
 
 
 def test_root_claude_md_rejected(repo: Path):
