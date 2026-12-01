@@ -113,7 +113,7 @@ def workflow_facts(text: str) -> dict:
 def has_local_check(repo: Path) -> bool:
     for name in ("justfile", "Justfile", ".justfile"):
         path = repo / name
-        if path.is_file() and re.search(r"(?m)^check\b[^\n]*:", path.read_text(encoding="utf-8", errors="replace")):
+        if path.is_file() and re.search(r"(?m)^check(?:[ \t][^:\n]*)?:", path.read_text(encoding="utf-8", errors="replace")):
             return True
     make = repo / "Makefile"
     if make.is_file() and re.search(r"(?m)^check\s*:", make.read_text(encoding="utf-8", errors="replace")):

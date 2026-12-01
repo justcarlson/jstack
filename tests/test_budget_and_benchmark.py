@@ -55,5 +55,8 @@ def test_benchmark_flags_edited_triggers_and_unsafe_zero_ci(repo: Path, tmp_path
     (flows / "bots.yml").unlink()
     unsafe = run("ci-benchmark.py", "--repos", str(repo))
     assert unsafe.returncode == 1 and "nothing gates a change" in unsafe.stdout
-    (repo / "justfile").write_text("check:\n    pytest\n")
+    # A recipe that only starts with "check" is not the check recipe.
+    (repo / "justfile").write_text("check-format:\n    ruff format\n")
+    assert run("ci-benchmark.py", "--repos", str(repo)).returncode == 1
+    (repo / "justfile").write_text("check *args:\n    pytest\n")
     assert run("ci-benchmark.py", "--repos", str(repo)).returncode == 0
