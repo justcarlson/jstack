@@ -45,11 +45,14 @@ def test_benchmark_flags_edited_triggers_and_unsafe_zero_ci(repo: Path, tmp_path
     flows = repo / ".github" / "workflows"
     flows.mkdir(parents=True)
     (flows / "ci.yml").write_text("on:\n  pull_request:\n    types: [opened, edited]\njobs:\n  ci-ok:\n    runs-on: x\n")
+    # An `edited` type on another event must not count.
+    (flows / "bots.yml").write_text("on:\r\n  issues:\r\n    types: [edited]\r\n")
     proc = run("ci-benchmark.py", "--repos", str(repo), "--format", "json")
     row = json.loads(proc.stdout)["repos"][0]
     assert proc.returncode == 0
     assert row["metrics"]["edited_triggers"] == 1 and row["metrics"]["jobs"] == 1 and row["scores"]["edited_triggers"] == "fail"
     (flows / "ci.yml").unlink()
+    (flows / "bots.yml").unlink()
     unsafe = run("ci-benchmark.py", "--repos", str(repo))
     assert unsafe.returncode == 1 and "nothing gates a change" in unsafe.stdout
     (repo / "justfile").write_text("check:\n    pytest\n")

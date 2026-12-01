@@ -48,12 +48,10 @@ REDACTED = "[REDACTED]"
 TEST_LOC_LIMIT = 40
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$")
 MINIMUM_FLOOR = re.compile(r"--minimum(?:[ =]+|\s*[\"']\s*,\s*[\"'])(\d+)")
-SOURCE_READ = re.compile(r"\b(?:read_text|readFileSync)\b")
-# A read of the repo's own files: a module-level constant, a repo-root name, or a source path.
-REPO_ANCHOR = re.compile(
-    r"\b[A-Z][A-Z0-9_]{1,}\.read_text|\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(|"
-    r"[\"'](?:\.?/)?(?:skills|src|lib|scripts|\.github)/"
-)
+# A read of the repo's own files: the receiver of read_text, or the argument of readFileSync,
+# is a module-level constant, a repo-root name, or a source path.
+_ANCHOR = r"(?:\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(\)|[\"'](?:\.?/)?(?:skills|src|lib|scripts|\.github)/)"
+SOURCE_READ = re.compile(rf"\b[A-Z][A-Z0-9_]{{1,}}\.read_text\(|{_ANCHOR}[^\n]*?\.read_text\(|\breadFileSync\([^)\n]*{_ANCHOR}")
 
 TOKEN_PATTERNS = [
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}"),
@@ -266,7 +264,7 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
     """Failures from the added test lines in `git diff base...HEAD`. Fails closed."""
     try:
         proc = subprocess.run(
-            ["git", "diff", "-U0", "--no-color", "--no-ext-diff", f"{base}...HEAD"],
+            ["git", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", f"{base}...HEAD"],
             cwd=repo, capture_output=True, text=True, timeout=60, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -275,15 +273,28 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
         detail = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
         return [f"test bar: git diff {base}...HEAD failed: {detail}"]
     failures: list[str] = []
-    path = ""
+    old_path = new_path = ""
+    in_hunk = False
     net = 0
     for line in proc.stdout.splitlines():
-        if line.startswith("+++ "):
-            path = line[4:].removeprefix("b/") if line != "+++ /dev/null" else ""
+        if line.startswith("diff --git "):
+            in_hunk = False
+            old_path = new_path = ""
             continue
-        if line.startswith("--- ") or line[:1] not in ("+", "-"):
+        if line.startswith("@@ "):
+            in_hunk = True
+            continue
+        if not in_hunk:
+            # File headers. Only here may a line start with --- or +++.
+            if line.startswith("--- "):
+                old_path = "" if line == "--- /dev/null" else line[4:].removeprefix("a/")
+            elif line.startswith("+++ "):
+                new_path = "" if line == "+++ /dev/null" else line[4:].removeprefix("b/")
+            continue
+        if line[:1] not in ("+", "-"):
             continue
         added, text = line[0] == "+", line[1:]
+        path = new_path if added else old_path
         is_test = bool(TEST_PATH.search(path))
         if is_test:
             net += 1 if added else -1
@@ -292,7 +303,7 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
         for match in MINIMUM_FLOOR.finditer(text):
             if int(match.group(1)) > 1:
                 failures.append(f"test bar: {path}: --minimum {match.group(1)} count floor; delete the floor")
-        if is_test and SOURCE_READ.search(text) and REPO_ANCHOR.search(text):
+        if is_test and SOURCE_READ.search(text):
             failures.append(f"test bar: {path}: reads a repo source file to grep it: {text.strip()[:80]}")
     if net > TEST_LOC_LIMIT and not (justification or "").strip():
         failures.append(
@@ -465,6 +476,20 @@ def short(sha: str | None) -> str:
     return sha[:7] if sha else "none"
 
 
+def is_ancestor(repo: Path, older: str | None, head: str | None) -> bool:
+    if not older or not head:
+        return False
+    if older == head:
+        return True
+    try:
+        proc = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", older, head], cwd=repo, capture_output=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
 def level_index(level: str) -> int:
     return LEVELS.index(level)
 
@@ -506,9 +531,14 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         elif step.get("output_bytes", 0) == 0 and not step.get("allow_empty"):
             failures.append(f"step {step['id']} ({step['label']}): empty output; add --allow-empty if expected")
             ok = False
-        if stale("step", step):
+        # A red-first repro runs before the fix commit, so its head may be an ancestor of HEAD.
+        # That older repro is kept as evidence but does not count toward the level reached.
+        older_repro = bool(step.get("expect_fail")) and step.get("head_sha") != head and is_ancestor(
+            args.repo, step.get("head_sha"), head
+        )
+        if not older_repro and stale("step", step):
             ok = False
-        if ok and step.get("level") in LEVELS:
+        if ok and step.get("level") in LEVELS and not older_repro:
             reached = max(reached, level_index(step["level"]))
         rows.append(
             {

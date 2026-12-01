@@ -74,14 +74,16 @@ def net_test_lines(base: str) -> int:
     """Net added lines in test files for `git diff base...HEAD`. 0 when git cannot say."""
     try:
         proc = subprocess.run(
-            ["git", "diff", "--numstat", f"{base}...HEAD"], capture_output=True, text=True, timeout=30, check=False
+            ["git", "diff", "--numstat", "--no-renames", f"{base}...HEAD"], capture_output=True, text=True, timeout=30, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return 0
+    if proc.returncode != 0:
+        return 0
     total = 0
     for line in proc.stdout.splitlines():
-        added, removed, _, path = (line.split("\t") + ["", "", "", ""])[:4]
-        if proc.returncode == 0 and added.isdigit() and removed.isdigit() and TEST_PATH.search(path):
+        added, removed, path = (line.split("\t", 2) + ["", "", ""])[:3]
+        if added.isdigit() and removed.isdigit() and TEST_PATH.search(path):
             total += int(added) - int(removed)
     return max(total, 0)
 

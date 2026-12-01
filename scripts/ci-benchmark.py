@@ -66,15 +66,46 @@ def load_budget_tool():
     return module
 
 
+def _top_level(text: str) -> tuple[list[str], list[str]]:
+    """Split a workflow into the lines of its `on:` block and of its `jobs:` block.
+
+    Comments and blank lines are dropped, and CRLF is tolerated."""
+    on_lines: list[str] = []
+    job_lines: list[str] = []
+    section = ""
+    for raw in text.replace("\r\n", "\n").splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).rstrip()
+        if not line.strip():
+            continue
+        if not line[:1].isspace():
+            key = re.match(r"""^["']?([A-Za-z_-]+)["']?\s*:(.*)$""", line)
+            section = key.group(1) if key else ""
+            if section == "on":
+                on_lines.append(key.group(2))
+            continue
+        if section == "on":
+            on_lines.append(line)
+        elif section == "jobs":
+            job_lines.append(line)
+    return on_lines, job_lines
+
+
 def workflow_facts(text: str) -> dict:
     """Triggers and job count of one workflow file, without a YAML parser."""
-    parts = re.split(r"(?m)^jobs:[ \t]*\n", text, maxsplit=1)
-    triggers = "\n".join(line for line in parts[0].splitlines() if not line.lstrip().startswith("#"))
-    jobs = len(re.findall(r"(?m)^  [A-Za-z0-9_-]+:[ \t]*(?:#.*)?$", parts[1])) if len(parts) > 1 else 0
+    on_lines, job_lines = _top_level(text)
+    triggers = "\n".join(on_lines)
+    indent = min((len(l) - len(l.lstrip()) for l in job_lines), default=0)
+    jobs = sum(1 for l in job_lines if len(l) - len(l.lstrip()) == indent and re.match(r"\s*[A-Za-z0-9_-]+\s*:", l))
+    event_indent = min((len(l) - len(l.lstrip()) for l in on_lines if l.strip()), default=0)
+    pull = re.search(rf"\bpull_request(?:_target)?\b[^\n]*(?:\n[ \t]{{{event_indent + 1},}}[^\n]*)*", triggers)
     return {
-        "pull_request": bool(re.search(r"\bpull_request(?:_target)?\b", triggers)),
-        "edited": bool(re.search(r"\bedited\b", triggers)),
-        "push": bool(re.search(r"(?m)^\s{2}push\s*:|^\s*-\s*push\s*$|\bon\s*:\s*(?:\[[^\]]*)?\bpush\b", triggers)),
+        "pull_request": bool(pull),
+        "edited": bool(pull and re.search(r"\bedited\b", pull.group(0))),
+        "push": bool(
+            re.search(rf"(?m)^[ \t]{{{event_indent}}}push\s*:", triggers)
+            or re.search(r"(?m)^\s*-\s*push\s*$", triggers)
+            or re.search(r"(?m)^\s*(?:\[[^\]]*)?\bpush\b", triggers.splitlines()[0] if triggers else "")
+        ),
         "jobs": jobs,
     }
 

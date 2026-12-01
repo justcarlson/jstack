@@ -259,7 +259,26 @@ def required_checks(repo: str, base: str) -> set[str]:
     return names
 
 
-PR_TRIGGER = re.compile(r"(?m)^[^#\n]*\bpull_request(?:_target)?\b")
+PR_TRIGGER = re.compile(r"\bpull_request(?:_target)?\b")
+ON_KEY = re.compile(r"""^["']?on["']?\s*:""")
+
+
+def runs_on_pull_request(text: str) -> bool:
+    """Whether the top-level `on:` block of a workflow names pull_request."""
+    block: list[str] = []
+    inside = False
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not raw[:1].isspace():
+            inside = bool(ON_KEY.match(line))
+            if inside:
+                block.append(line.split(":", 1)[1])
+            continue
+        if inside:
+            block.append(line)
+    return bool(PR_TRIGGER.search("\n".join(block)))
 
 
 def has_pr_workflows(repo: str) -> bool | None:
@@ -273,7 +292,7 @@ def has_pr_workflows(repo: str) -> bool | None:
                 continue  # dynamic workflows (bots, pages) never gate a PR
             text = gh(["api", "-H", "Accept: application/vnd.github.raw",
                        f"repos/{repo}/contents/{path}"]).stdout
-            if PR_TRIGGER.search(text):
+            if runs_on_pull_request(text):
                 return True
         return False
     except GhError as error:

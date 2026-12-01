@@ -26,14 +26,33 @@ index 621e3a0..9002cc0 100644
  - `ready` (default): required checks green, Greptile or Macroscope reviewed the
    head — or no gating bot has ever reviewed the PR — and no unresolved threads.
 diff --git c/skills/babysit-pr/scripts/pr-wait w/skills/babysit-pr/scripts/pr-wait
-index 1514d21..21e1d2e 100755
+index 1514d21..7e5d5e3 100755
 --- c/skills/babysit-pr/scripts/pr-wait
 +++ w/skills/babysit-pr/scripts/pr-wait
-@@ -259,9 +259,34 @@ def required_checks(repo: str, base: str) -> set[str]:
+@@ -259,9 +259,53 @@ def required_checks(repo: str, base: str) -> set[str]:
      return names
  
  
-+PR_TRIGGER = re.compile(r"(?m)^[^#\n]*\bpull_request(?:_target)?\b")
++PR_TRIGGER = re.compile(r"\bpull_request(?:_target)?\b")
++ON_KEY = re.compile(r"""^["']?on["']?\s*:""")
++
++
++def runs_on_pull_request(text: str) -> bool:
++    """Whether the top-level `on:` block of a workflow names pull_request."""
++    block: list[str] = []
++    inside = False
++    for raw in text.splitlines():
++        line = raw.split(" #", 1)[0].rstrip()
++        if not line.strip() or line.lstrip().startswith("#"):
++            continue
++        if not raw[:1].isspace():
++            inside = bool(ON_KEY.match(line))
++            if inside:
++                block.append(line.split(":", 1)[1])
++            continue
++        if inside:
++            block.append(line)
++    return bool(PR_TRIGGER.search("\n".join(block)))
 +
 +
 +def has_pr_workflows(repo: str) -> bool | None:
@@ -47,7 +66,7 @@ index 1514d21..21e1d2e 100755
 +                continue  # dynamic workflows (bots, pages) never gate a PR
 +            text = gh(["api", "-H", "Accept: application/vnd.github.raw",
 +                       f"repos/{repo}/contents/{path}"]).stdout
-+            if PR_TRIGGER.search(text):
++            if runs_on_pull_request(text):
 +                return True
 +        return False
 +    except GhError as error:
@@ -65,7 +84,7 @@ index 1514d21..21e1d2e 100755
          self.owner, self.name = repo.split("/")
          self.path = STATE_DIR / f"{repo.replace('/', '__')}__{pr}.json"
          state = self.load()
-@@ -371,6 +396,10 @@ class Watcher:
+@@ -371,6 +415,10 @@ class Watcher:
          base = pr["baseRefName"]
          if self.required is None:
              self.required = required_checks(self.repo, base)
@@ -76,7 +95,7 @@ index 1514d21..21e1d2e 100755
              gate = ", ".join(sorted(self.required)) or "none set, so every CI check gates"
              log(f"watching {self.repo}#{self.pr} until {self.until}; required checks: {gate}")
          checks = self.fetch_checks()
-@@ -397,7 +426,9 @@ class Watcher:
+@@ -397,7 +445,9 @@ class Watcher:
                  fail_lines.append(f"{label} failed: {name} {link}")
                  self.emit(f"fail:{head}:{name}:{link}", fail_lines[-1])
          watched = {name: c for name, c in checks.items() if bot_name(name) not in ADVISORY_BOTS}
@@ -87,7 +106,7 @@ index 1514d21..21e1d2e 100755
          all_done = gate_done and all(c["bucket"] != "pending" for c in watched.values())
          # Checks appear a few seconds after a push. Two identical polls in a row
          # guard against calling a half-registered set of checks finished.
-@@ -580,10 +611,12 @@ def main() -> None:
+@@ -580,10 +630,12 @@ def main() -> None:
      parser.add_argument("--repo", help="owner/name (default: from the URL or the current checkout)")
      parser.add_argument("--until", choices=("green", "ready", "any-change"), default="ready")
      parser.add_argument("--interval", type=int, default=20, help="seconds between polls (default 20, min 5)")

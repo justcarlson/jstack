@@ -11,10 +11,10 @@ down: --write lowers a ceiling to the current value, never raises one.
   test-budget.py --json          print the measured numbers as JSON
 
 Measured: non-blank test lines, non-blank source lines, their ratio, and a
-count per banned pattern. Banned counts always come from regex, so the same
-tree gives the same number on every machine. With ast-grep installed, a
-pattern that has an ast form is counted with it, and --write still records
-the regex count (ast-grep never counts more).
+count per banned pattern. A banned count is the regex count. With ast-grep
+installed, a pattern that has an ast form is counted both ways and the larger
+count wins, so ast-grep can only make the check stricter. --write records that
+count; a machine without ast-grep still passes, as its count is never larger.
 
 Exit codes: 0 within budget, 1 over budget, 2 usage or config error.
 """
@@ -36,15 +36,17 @@ SOURCE_SUFFIXES = frozenset(
     {".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".rb", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".lua"}
 )
 SKIP_DIRS = frozenset({".git", "node_modules", "vendor", ".proof", "dist", "build", "__pycache__", ".venv", "patches"})
-REPO_ANCHOR = (
-    r"\b[A-Z][A-Z0-9_]{1,}\.read_text|\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(|"
-    r"[\"'](?:\.?/)?(?:skills|src|lib|scripts|\.github)/"
+# A read of the repo's own files: the receiver of read_text, or the argument of readFileSync,
+# is a module-level constant, a repo-root name, or a source path.
+ANCHOR = (
+    r"(?:\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(\)|"
+    r"[\"'](?:\.?/)?(?:skills|src|lib|scripts|\.github)/)"
 )
 # id -> regex over test lines, plus an optional ast-grep form: (language, pattern).
 BANNED: dict[str, dict] = {
     "source_read": {
         "why": "greps a repo source file's text instead of testing behavior",
-        "regex": rf"(?=.*\b(?:read_text|readFileSync)\b)(?=.*(?:{REPO_ANCHOR}))",
+        "regex": rf"\b[A-Z][A-Z0-9_]{{1,}}\.read_text\(|{ANCHOR}[^\n]*?\.read_text\(|\breadFileSync\([^)\n]*{ANCHOR}",
     },
     "minimum_floor": {
         "why": "count ratchet: rewards adding tests and blocks deleting dead ones",
@@ -53,7 +55,12 @@ BANNED: dict[str, dict] = {
     "mock_count_only": {
         "why": "asserts a mock was called, not what happened",
         "regex": r"\bassert_called_once\(\)|\.toHaveBeenCalledTimes\(",
-        "ast": [("python", "$M.assert_called_once()"), ("typescript", "expect($M).toHaveBeenCalledTimes($N)")],
+        "ast": [
+            ("python", "$M.assert_called_once()"),
+            ("typescript", "expect($M).toHaveBeenCalledTimes($N)"),
+            ("tsx", "expect($M).toHaveBeenCalledTimes($N)"),
+            ("javascript", "expect($M).toHaveBeenCalledTimes($N)"),
+        ],
     },
 }
 
@@ -116,7 +123,7 @@ def measure(repo: Path, engine: str = "auto") -> dict:
         if binary and rule.get("ast") and tests:
             found = ast_grep_count(binary, repo, tests, rule["ast"])
             if found is not None:
-                count = found
+                count = max(count, found)  # ast-grep may only make the count stricter
         banned[key] = count
     return {
         "test_loc": test_loc,
@@ -172,7 +179,7 @@ def ratcheted(measured: dict, budget: dict | None) -> dict:
         "banned": {},
     }
     for key in BANNED:
-        now = measured["banned_regex"][key]
+        now = measured["banned"][key]
         new["banned"][key] = min(now, old.get("banned", {}).get(key, now))
     return new
 

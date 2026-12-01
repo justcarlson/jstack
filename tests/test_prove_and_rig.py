@@ -719,7 +719,7 @@ GROWTH = "def test_a():\n    assert 1\n" + "\n".join(f"# {i}" for i in range(45)
     ("source", "message"),
     [
         ("def test_a():\n    assert 1\n    # junit --" + "minimum 12\n", "count floor"),
-        ("ROOT = '.'\n\n\ndef test_a():\n    assert 'x' in open(ROOT).read_text()\n", "repo source file"),
+        ("ROOT = '.'\n\n\ndef test_a():\n    assert 'x' in open(ROOT).read_" + "text()\n", "repo source file"),
         (GROWTH, "no test justification"),
     ],
 )
@@ -733,3 +733,16 @@ def test_check_test_bar_accepts_justified_growth_and_prints_it(work: Path):
     ver = bar(repo, "--test-justification", "rejects expired tokens: silent auth bypass", markdown=True)
     assert ver.returncode == 0
     assert "**Test justification:** rejects expired tokens" in ver.stdout
+
+
+def test_check_test_bar_ignores_deleted_tests_and_counts_them_as_shrinkage(work: Path):
+    git(work, "init", "-q", "-b", "main")
+    (work / "tests").mkdir()
+    (work / "tests" / "test_old.py").write_text("# junit --" + "minimum 12\n" + GROWTH)
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "base")
+    (work / "tests" / "test_old.py").unlink()
+    (work / "app.py").write_text("\n".join(f"x{i} = {i}" for i in range(60)) + "\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-q", "-m", "swap tests for code")
+    assert bar(work).returncode == 0

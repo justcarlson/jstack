@@ -203,6 +203,10 @@ def test_has_pr_workflows_reads_triggers(prw, monkeypatch):
     files = {
         ".github/workflows/a.yml": "on:\n  push:\n    branches: [main]\n",
         ".github/workflows/b.yml": "# pull_request is off\non: workflow_dispatch\n",
+        ".github/workflows/d.yml": (
+            "on:\n  push:\n    branches: [main]\nconcurrency:\n  group: ${{ github.event_name == 'pull_request' }}\n"
+            "jobs:\n  x:\n    if: github.event_name == 'pull_request'\n"
+        ),
         "dynamic/dependabot": "unused",
     }
 
@@ -217,6 +221,7 @@ def test_has_pr_workflows_reads_triggers(prw, monkeypatch):
     assert prw.has_pr_workflows("o/r") is False
     files[".github/workflows/c.yml"] = "on:\n  pull_request:\n    types: [opened]\n"
     assert prw.has_pr_workflows("o/r") is True
+    assert prw.runs_on_pull_request("on: [push, pull_request]\n") is True
 
 
 def test_has_pr_workflows_api_error_is_unknown(prw, monkeypatch):
