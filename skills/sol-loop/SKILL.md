@@ -97,8 +97,8 @@ editing the same file.
 - **Decline:** one line with evidence (`file:line`, target hardware/config, or
   why it is a nit/out of scope). Never agree just to end the loop.
 
-Update the ledger and check `git diff --shortstat <base>`. If review grew the
-diff materially, cut before the next round.
+Update the ledger, re-run checks, and check `git diff --shortstat <base>`. If
+review grew the diff materially, cut before the next round.
 
 ## 4. Next round
 

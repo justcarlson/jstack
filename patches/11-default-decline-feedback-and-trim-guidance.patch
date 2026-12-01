@@ -207,7 +207,7 @@ index 20ce309..916bbb3 100644
  ## No merging
  
 diff --git a/skills/sol-loop/SKILL.md b/skills/sol-loop/SKILL.md
-index df2d849..a35d7f0 100644
+index df2d849..6d6ec5e 100644
 --- a/skills/sol-loop/SKILL.md
 +++ b/skills/sol-loop/SKILL.md
 @@ -5,23 +5,22 @@ description: Use when the user says "sol loop".
@@ -328,8 +328,8 @@ index df2d849..a35d7f0 100644
 +- **Decline:** one line with evidence (`file:line`, target hardware/config, or
 +  why it is a nit/out of scope). Never agree just to end the loop.
 +
-+Update the ledger and check `git diff --shortstat <base>`. If review grew the
-+diff materially, cut before the next round.
++Update the ledger, re-run checks, and check `git diff --shortstat <base>`. If
++review grew the diff materially, cut before the next round.
  
  ## 4. Next round
  
