@@ -1,0 +1,382 @@
+Default to declining non-material review feedback across sol-loop, council, and
+babysit-pr, and trim circular/duplicated guidance across full-send and full-stop
+(local jstack patch, applies on top of patches/01..10; no upstream PR).
+
+diff --git a/skills/babysit-pr/SKILL.md b/skills/babysit-pr/SKILL.md
+index e06c36f..621e3a0 100644
+--- a/skills/babysit-pr/SKILL.md
++++ b/skills/babysit-pr/SKILL.md
+@@ -76,29 +76,23 @@ used up, the REST limit is separate and usually still has room. Use
+ 
+ ## Reviews
+ 
+-Only act on checks and comments newer than the latest push. Verify every bot
+-finding against the source before changing code. Fix real findings and CI
+-failures, distinguish repository failures from infrastructure flakes, and reply
+-with a written reason when dismissing false positives.
++Only act on checks and comments newer than the latest push. Every bot or
++reviewer comment starts as **decline** until you verify against the source that
++it is a real bug in the intended path on the real target.
+ 
+-If the repo has `.macroscope/check-run-agents/*.md`, read those rules before you
+-reply to a Macroscope finding. Its findings cite them.
++A factually true point about another platform or hardware, a rare or
++hypothetical edge case, an unused flag, an extra guard, style, or extra tests
++is a **decline** — never fix or bundle it, even while editing the same file.
++Prefer fixes that delete or narrow code over adding new state, helpers, or
++options.
+ 
+-CodeRabbit is advisory. Treat its findings like any other finding, but never
+-wait for it and never hold a merge for it.
++Distinguish repository failures from infrastructure flakes. If the repo has
++`.macroscope/check-run-agents/*.md`, read those rules before replying to
++Macroscope. CodeRabbit is advisory: never wait for it or hold a merge for it.
+ 
+-If a review bot leaves feedback you believe is not worth addressing, reply with
+-a written reason and resolve the comment. Use the `leaving-pr-comments` skill
+-for every comment posted on the user's behalf.
+-
+-Screenshots and videos help as well, when you have a way to upload them.
+-
+-Keep the PR at the size the user's goal needs. Review loops tend to grow a
+-PR one cheap-looking fix at a time. Fix real bugs in the intended case.
+-Decline the rest with a written reason, and list them as follow-ups:
+-unneeded tests, guards for edge cases that do not matter, extra integration
+-or compatibility, and small performance costs. Prefer the fix that deletes or
+-narrows code.
++When declining a finding, reply with a one-line written reason (via
++`leaving-pr-comments`) and resolve the thread. Attach screenshots or video when
++helpful and an uploader is configured.
+ 
+ ## Base branch and merging
+ 
+diff --git a/skills/council/SKILL.md b/skills/council/SKILL.md
+index e771556..e47c391 100644
+--- a/skills/council/SKILL.md
++++ b/skills/council/SKILL.md
+@@ -38,14 +38,15 @@ files while a delegate still reviews the same checkout. If the user's
+ instructions mark a delegate as non-blocking, do not wait for it; treat a
+ late result as feedback and do not record its score.
+ 
+-For a code review, ask each delegate for a score out of 10. Tell them to score
+-at most 6/10, with an in-scope blocker, when testable behavior has no direct
+-proof (missing, stale, or mocked). Count each full review pass as one round.
+-A fresh review after fixes starts a new round. Start each round with a new
+-delegate per member. In T3 Code that is a new `delegate_task`, and elsewhere
+-a new subagent. Brief the new delegate as in round 1, with the current diff.
+-Do not send earlier findings or your replies to them. Check the earlier
+-findings against the code yourself.
++For a code review, ask each delegate for a score out of 10. Tell them to omit
++nits, style, rare or hypothetical cases, unused flags, and other-target edge
++cases, and to score at most 6/10 with an in-scope blocker when testable
++behavior has no direct proof (missing, stale, or mocked). Count each full review
++pass as one round. A fresh review after fixes starts a new round. Start each
++round with a new delegate per member. In T3 Code that is a new `delegate_task`,
++and elsewhere a new subagent. Brief the new delegate as in round 1, with the
++current diff. Do not send earlier findings or your replies to them. Check the
++earlier findings against the code yourself.
+ 
+ If the work ends in a pull request, put the results in the PR description.
+ Put this section before the model and harness line at the end:
+@@ -66,9 +67,11 @@ If a delegate gives no score, write `no score`. Do not invent one.
+ If the PR is open, edit the description. Do not post a comment for this.
+ If there is no PR, put the same results in the final reply only.
+ 
+-If you agree with their recommendations, make the changes and request a fresh
+-review after. Stop when no delegate reports an in-scope blocker, or after three
+-rounds. Then report the findings you did not fix, and why.
++Every finding starts as **decline**. Reclassify severity yourself and fix only
++verified in-scope blockers or real bugs in the intended path on this target.
++Factually true nits, rare or hypothetical cases, unused-config paths, extra
++guards, and polish to raise a score are declines — never fix or bundle them,
++even while editing the same file.
+ 
+-Do not let repeated reviews result in scope creep. It is your job to fight to
+-keep scope limited.
++Stop as soon as no verified in-scope blocker remains, or after three rounds.
++Record each accepted and declined finding with a one-line reason.
+diff --git a/skills/full-send/SKILL.md b/skills/full-send/SKILL.md
+index 6fa07e4..46d3dfa 100644
+--- a/skills/full-send/SKILL.md
++++ b/skills/full-send/SKILL.md
+@@ -21,59 +21,40 @@ The user grants you permission to:
+ 
+ ## Testing permission
+ 
+-A "full send" request replaces any project or other rule that says to ask
+-before a test method or leave testing to the user. That covers computer use,
+-browser automation, simulators and devices, running the app or a dev server,
+-screenshots, and visual checks. Use the method that gives direct proof. List it
+-in the report.
+-
+-Rules that name the correct command, fixture, or check still apply. If a
+-preferred method cannot prove the change, use a gated one. This covers only the
+-tests this task needs. It does not cover the steps under "Asking the user" or
+-bypass a harness or system approval prompt.
++"Full send" overrides any rule that says to ask before a test method or leave
++testing to the user (computer use, browser automation, simulators, dev servers,
++screenshots). Keep rules that name the command or fixture, and list what you
++used in the report. Does not cover "Asking the user" or bypass harness or
++system approval prompts.
+ 
+ ## Steps
+ 
+-1. **Finish the change.** Complete the goal from the user's request with the
+-   smallest change that works. Fix the case that happened, not every case
+-   that could. If you are on the default branch, create a branch first.
+-2. **Prove it.** Get proof for every change you made. See "Proof".
+-3. **Get feedback.** Use the `sol-loop` skill, with the proof packet.
+-4. **File the PR** with the `file-pr` skill. Rebase onto the latest default
+-   branch first. Add one short line to the description that says how you proved
+-   the change.
+-5. **Babysit the PR** with the `babysit-pr` skill. Fix real findings and CI
+-   failures. Get proof for each fix before you push it.
++1. **Finish the change.** Complete the goal with the smallest change that
++   works. Fix the case that happened, not every case that could. Branch first
++   if on the default branch.
++2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof".
++3. **Get feedback.** Use `sol-loop` with the proof packet.
++4. **File the PR** with `file-pr` after rebasing onto the default branch.
++5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
++   decline nits and non-material comments. Prove each fix before pushing.
+ 6. **Merge** when the merge gate passes.
+-7. **Report** in your final message: the PR link, the merge commit, your proof,
+-   and each decision you made for the user.
++7. **Report** the PR link, merge commit, proof, and each decision made for the
++   user.
+ 
+-Stay active from step 1 to step 7. Ending a turn without a watcher stops the
+-work. Wait with the watcher from `babysit-pr` (`watch_pull_request` in T3 Code).
+-In T3 Code, once every owned PR merges with no open PR, blocker, question, or
+-user pin left (check `t3_thread_list` for `pinned`), settle this thread last
+-(`t3_thread_organize`, `action: "settle"`, no `threadId`). Delegated children
+-never settle. If you stop before merge, call `unwatch_pull_request` and do not
+-settle.
++Stay active from step 1 to step 7 using `babysit-pr`'s watcher
++(`watch_pull_request` in T3 Code). In T3 Code, once every owned PR merges with
++no open PR, blocker, question, or user pin left (check `t3_thread_list` for
++`pinned`), settle this thread last (`t3_thread_organize`, `action: "settle"`,
++no `threadId`). Delegated children never settle. If stopping before merge, call
++`unwatch_pull_request` and do not settle.
+ 
+ ## Proof
+ 
+-Proof is evidence you observed yourself in this session, gathered per
+-[prove](../prove/SKILL.md): reproduce the failure and watch it pass, run the
+-repo's CI checks, add a focused test if none covers it. For UI and runtime
+-behavior, run the app and look: green mocked tests prove nothing.
+-
+-Record it in a `proof-pack.py` packet. `proof-pack.py verify` must exit 0 on the
+-current head before `sol-loop` or `file-pr`. Put `verify --markdown` in the PR
+-Evidence.
+-
+-If a worker or tool punts or refuses a user-authorized test or proof step, do
+-not leave it unproven and do not retry the same prompt. Hand it to `prove`'s
+-configured fallback worker. An unapproved gate, a CAPTCHA, anti-bot or 2FA
+-check, or an access or approval denial is not routed around: `prove` says how.
+-
+-If nothing proves it, you lack full confidence. Do not ask the user: leave that
+-PR open and unmerged, say why in the report, and move on.
++Gather direct evidence per [prove](../prove/SKILL.md). `proof-pack.py verify`
++must exit 0 on the current head before `sol-loop` or `file-pr`; paste
++`verify --markdown` into PR Evidence. Follow `prove`'s fallback and stop rules
++when a worker or tool refuses an authorized step. If nothing proves the change,
++do not ask: leave the PR open and unmerged, say why, and move on.
+ 
+ ## Merge gate
+ 
+diff --git a/skills/full-stop/SKILL.md b/skills/full-stop/SKILL.md
+index 20ce309..916bbb3 100644
+--- a/skills/full-stop/SKILL.md
++++ b/skills/full-stop/SKILL.md
+@@ -8,13 +8,9 @@ description: Trigger this if the user says 'full stop', even as a closing "Full
+ Do the same work as `full-send`, but stop with the PR ready for the user to merge.
+ Never merge it.
+ 
+-Read [full-send](../full-send/SKILL.md) and follow its workflow, proof rules,
+-review, and babysitting steps. An explicit "full stop" request authorizes that
+-work without a separate "full send" request. That includes full-send's
+-testing permission. A "full stop" request is the permission for the test
+-methods Proof needs, even when a project file says to ask first, for
+-example before computer use. Use those methods directly. Its merge
+-permission does not apply. The overrides below take precedence.
++Read [full-send](../full-send/SKILL.md) and follow its workflow, proof, testing
++permission, review, and babysitting steps. An explicit "full stop" authorizes
++all of that except merging. The overrides below take precedence.
+ 
+ ## No merging
+ 
+diff --git a/skills/sol-loop/SKILL.md b/skills/sol-loop/SKILL.md
+index df2d849..6d6ec5e 100644
+--- a/skills/sol-loop/SKILL.md
++++ b/skills/sol-loop/SKILL.md
+@@ -5,23 +5,22 @@ description: Use when the user says "sol loop".
+ 
+ # sol-loop
+ 
+-Make code changes more correct before (or after) filing a PR: have OpenAI's GPT
+-Sol review in a loop. Make the smallest changes that satisfy Sol. Resist scope
+-creep and push back.
++Review code in a loop with OpenAI's GPT Sol before (or after) filing a PR.
++Default to declining feedback: fix only verified bugs that break the intended
++path on the real target.
+ 
+ ## Budget
+ 
+-- Default: 3 rounds. Round 1 is full. Later rounds check only changed code and
++- Default: 3 rounds. Round 1 is full; later rounds check only changed code and
+   open findings.
+ - Extend to 5 only for security, permissions, auth, data loss, or
+-  state/concurrency while a blocker or should stays open with evidence, or when
+-  the user asks.
+-- A narrow confirm is not a round. Sol checks one diff: a fix it prescribed
+-  that you applied as written, or evidence it asked for. At most one after
+-  each round, sent like a next round with only that diff or evidence. Anything
++  state/concurrency while a verified blocker or should stays open, or when the
++  user asks.
++- A narrow confirm is not a round: at most one per round, sent like a next round
++  with only a prescribed fix applied as written or requested evidence. Anything
+   but APPROVE from it is an open finding.
+-- Stop early if a round returns only nits. Declined nits and comment, doc, or
+-  format-only fixes need no new round.
++- Stop early if a round returns only declined findings or nits. Declined items
++  and comment, doc, or format-only edits need no new round.
+ - One reviewer only. Sol must not start subagents or reviewers.
+ - Keep a ledger: id, severity, outcome, usage if returned. Never guess.
+ 
+@@ -46,21 +45,19 @@ missing or pre-failing checks.
+ 
+ ## 2. Start Sol
+ 
+-In T3, call `orchestrator_capabilities`. Pick the latest Sol unless the user
+-named a version. Never hardcode an ID. Record provider, model, and effort only
+-if exposed. Use `delegate_task` every round (`role: "review"`, `mode:
+-"async"`). Save `taskId`. New `clientRequestId` per round. `childThreadId` is
+-storage, not the next target. Never use `t3_thread_send`, `create_threads`, or
+-`t3_thread_launch` for review.
++In T3, resolve the latest Sol via `orchestrator_capabilities` (unless the user
++named one; never hardcode an ID) and run each round with a fresh `delegate_task`
++(`role: "review"`, `mode: "async"`, new `clientRequestId`). Never use
++`t3_thread_send`, `create_threads`, or `t3_thread_launch` for review. Outside
++T3, use a native Sol subagent (keeping its ID). If no route runs Sol, report the
++blocker; never substitute. Record provider, model, and effort only if exposed.
+ 
+-If T3 tools are not listed, try one direct capability call. Outside T3, use
+-a native Sol subagent and keep its ID (in Claude Code, a custom subagent set
+-up to run Sol). If no route runs Sol, report the blocker. Never substitute.
+-
+-Do not edit scoped files while review runs. Wait for the notice; do not poll.
+-Timeout, error, no reply, or no `VERDICT:` line is not approval. On failure, cancel, verify stop, restart with the ledger. On a missing verdict, if Sol named a check it awaited
+-and this round's narrow confirm is unused, run it and send the result as that
+-confirm. Otherwise start the next budgeted round or stop without approval.
++Do not edit scoped files while review runs; wait for the notice without polling.
++Timeout, error, or a missing `VERDICT:` line is not approval. On failure,
++cancel, verify stop, and restart with the ledger. On a missing verdict, if Sol
++named a check it awaited and this round's narrow confirm is unused, run it and
++send that confirm; otherwise start the next budgeted round or stop without
++approval.
+ 
+ Round 1 brief (T3 children get no history):
+ 
+@@ -69,62 +66,66 @@ Review only. Do not edit, commit, push, comment on PRs, or start subagents.
+ Repo: <abs path> Base: <sha> Scratch: <dir outside repo> Intent: <intent> Out of scope: <scope> Checks: <results>
+ Proof: <packet path>
+ See: git diff <base> [-- <paths>]; git status --short (read untracked).
+-Read surrounding code. Find bugs, broken callers, mismatch with intent.
+-Skip style unless it hides a bug. Hold to the smallest change. Flag code,
+-tests, or guards the intent does not need. Other paths, rare cases, small
+-perf, extra compat: nits.
++Read surrounding code. Find real bugs, broken callers, and mismatch with intent.
++Omit nits, style, rare or hypothetical cases, other hardware/platforms, unused
++flags, extra guards, and small perf. Flag code or guards intent does not need.
+ Missing, stale, or mocked proof of testable behavior: blocker.
+ Save any repro script in Scratch (the only writable dir) and give its path.
+-blocker = intended case wrong. should = real bug callers will hit, in intent. nit = rest.
++blocker = intended case wrong. should = real bug callers hit on this target.
+ Reply:
+ VERDICT: APPROVE or CHANGES
+-S1 [blocker|should|nit] <file>:<line> <claim>. Fix: <suggestion>. Repro: <path or none> (stable ids)
++S1 [blocker|should] <file>:<line> <claim>. Fix: <suggestion>. Repro: <path or none> (stable ids)
+ ```
+ 
+ ## 3. Answer findings
+ 
+-Check each finding and severity yourself. Another path, rare case, or small
+-cost is a nit, whatever its label.
++Every finding starts as **decline**. Reclassify severity yourself first; a
++reviewer's `blocker` or `should` label is a claim, not a verdict.
+ 
+-- Agree: smallest fix. Prefer delete or narrow over new lock, cache, helper,
+-  or option. Fix the case that happened. Run Sol's repro script before and
+-  after. Add one focused test that fails without the fix, if intent needs it.
+-- Disagree: say why, with evidence (file:line, test, output).
+-- Out of scope or nit: decline in one line; list as follow-up.
++Accept only if you verify BOTH against the code and real target:
++1. It is factually true here.
++2. It breaks the intended path callers hit on this target.
+ 
+-Update the ledger. Re-run checks and `git diff --shortstat <base>`. If review
+-grew the diff, cut first. Never agree just to end the loop.
++A factually true point about other hardware or platforms, an unused flag, a rare
++or hypothetical case, a defensive guard, style, or extra tests is a **nit** —
++decline it. Never fix or bundle nits or out-of-scope findings, even while
++editing the same file.
++
++- **Accept:** smallest fix (prefer delete or narrow over new state, helper,
++  lock, or option). Run any repro before and after; add a test only if intent
++  needs it.
++- **Decline:** one line with evidence (`file:line`, target hardware/config, or
++  why it is a nit/out of scope). Never agree just to end the loop.
++
++Update the ledger, re-run checks, and check `git diff --shortstat <base>`. If
++review grew the diff materially, cut before the next round.
+ 
+ ## 4. Next round
+ 
+-Start one only if budget remains and a blocker or should is open, behavior code
+-changed, or approval does not cover the current behavior diff. Use a fresh
+-`delegate_task` in T3, or follow up the saved native ID. Send the round 1 brief,
+-the ledger (`fixed:` / `disagree:` / `declined:` + evidence and repro paths),
+-the same base diff, and the change since last round. Sol checks open ids and
+-changed code only, marking each old id `resolved` or `still open: <reason>`.
++Start one only if budget remains and a verified blocker or should is open,
++behavior code changed, or approval does not cover the current behavior diff.
++Send the round 1 brief, the ledger (`fixed:` / `disagree:` / `declined:` +
++evidence and repro paths), the same base diff, and the change since last round.
++Sol checks open ids and changed code only, marking each `resolved` or
++`still open: <reason>`.
+ 
+ ## 5. Stop and ship
+ 
+-Agreed: APPROVE on the current behavior diff, no blocker or should open,
+-no concern of your own. Stuck: an item stays disputed after two replies,
+-or budget ends (not approval). Show both sides in 2-3 lines; the user decides.
++Agreed: APPROVE on the current behavior diff with no verified blocker or should
++open. Stuck: disputed after two replies or budget ends (not approval) — show
++both sides in 2-3 lines so the user decides.
+ 
+-Diverging: a later round returns new findings of a class you already
+-fixed, usually because the code imitates another tool. Stop patching.
+-Offer the user a design that supports only what it matches exactly and
+-refuses the rest. If taken, later briefs say a refusal is correct and only a
+-wrong definitive result is a blocker.
++Diverging: if a later round finds more bugs of a class you already fixed (often
++when imitating another tool), stop patching and offer a design that handles only
++exact matches and refuses the rest.
+ 
+-Do not push during the loop. Push after agreement only if the user asked
+-to push, ship, or update the PR. If you push to a PR, add above the model
+-blurb:
++Do not push during the loop. Push after agreement only if asked, and add above
++the model blurb:
+ 
+ `Reviewed with sol-loop: <N> rounds with <model>. Sol verdict: approved at <short sha>`.
+ 
+-`<short sha>` is the pushed commit Sol approved. After `rounds` add `plus a
+-narrow confirmation` (or `plus <M> narrow confirmations`) if any ran, and `on
+-<effort>` only if verified.
++Include `plus <M> narrow confirmation(s)` after `rounds` if any ran, and
++`on <effort>` only if verified.
+ 
+ Report: rounds and narrow confirms, model, what Sol changed, diff size
+ before/after, fixed and declined findings with reasons, usage (or "not

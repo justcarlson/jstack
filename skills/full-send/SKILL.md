@@ -21,59 +21,40 @@ The user grants you permission to:
 
 ## Testing permission
 
-A "full send" request replaces any project or other rule that says to ask
-before a test method or leave testing to the user. That covers computer use,
-browser automation, simulators and devices, running the app or a dev server,
-screenshots, and visual checks. Use the method that gives direct proof. List it
-in the report.
-
-Rules that name the correct command, fixture, or check still apply. If a
-preferred method cannot prove the change, use a gated one. This covers only the
-tests this task needs. It does not cover the steps under "Asking the user" or
-bypass a harness or system approval prompt.
+"Full send" overrides any rule that says to ask before a test method or leave
+testing to the user (computer use, browser automation, simulators, dev servers,
+screenshots). Keep rules that name the command or fixture, and list what you
+used in the report. Does not cover "Asking the user" or bypass harness or
+system approval prompts.
 
 ## Steps
 
-1. **Finish the change.** Complete the goal from the user's request with the
-   smallest change that works. Fix the case that happened, not every case
-   that could. If you are on the default branch, create a branch first.
-2. **Prove it.** Get proof for every change you made. See "Proof".
-3. **Get feedback.** Use the `sol-loop` skill, with the proof packet.
-4. **File the PR** with the `file-pr` skill. Rebase onto the latest default
-   branch first. Add one short line to the description that says how you proved
-   the change.
-5. **Babysit the PR** with the `babysit-pr` skill. Fix real findings and CI
-   failures. Get proof for each fix before you push it.
+1. **Finish the change.** Complete the goal with the smallest change that
+   works. Fix the case that happened, not every case that could. Branch first
+   if on the default branch.
+2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof".
+3. **Get feedback.** Use `sol-loop` with the proof packet.
+4. **File the PR** with `file-pr` after rebasing onto the default branch.
+5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
+   decline nits and non-material comments. Prove each fix before pushing.
 6. **Merge** when the merge gate passes.
-7. **Report** in your final message: the PR link, the merge commit, your proof,
-   and each decision you made for the user.
+7. **Report** the PR link, merge commit, proof, and each decision made for the
+   user.
 
-Stay active from step 1 to step 7. Ending a turn without a watcher stops the
-work. Wait with the watcher from `babysit-pr` (`watch_pull_request` in T3 Code).
-In T3 Code, once every owned PR merges with no open PR, blocker, question, or
-user pin left (check `t3_thread_list` for `pinned`), settle this thread last
-(`t3_thread_organize`, `action: "settle"`, no `threadId`). Delegated children
-never settle. If you stop before merge, call `unwatch_pull_request` and do not
-settle.
+Stay active from step 1 to step 7 using `babysit-pr`'s watcher
+(`watch_pull_request` in T3 Code). In T3 Code, once every owned PR merges with
+no open PR, blocker, question, or user pin left (check `t3_thread_list` for
+`pinned`), settle this thread last (`t3_thread_organize`, `action: "settle"`,
+no `threadId`). Delegated children never settle. If stopping before merge, call
+`unwatch_pull_request` and do not settle.
 
 ## Proof
 
-Proof is evidence you observed yourself in this session, gathered per
-[prove](../prove/SKILL.md): reproduce the failure and watch it pass, run the
-repo's CI checks, add a focused test if none covers it. For UI and runtime
-behavior, run the app and look: green mocked tests prove nothing.
-
-Record it in a `proof-pack.py` packet. `proof-pack.py verify` must exit 0 on the
-current head before `sol-loop` or `file-pr`. Put `verify --markdown` in the PR
-Evidence.
-
-If a worker or tool punts or refuses a user-authorized test or proof step, do
-not leave it unproven and do not retry the same prompt. Hand it to `prove`'s
-configured fallback worker. An unapproved gate, a CAPTCHA, anti-bot or 2FA
-check, or an access or approval denial is not routed around: `prove` says how.
-
-If nothing proves it, you lack full confidence. Do not ask the user: leave that
-PR open and unmerged, say why in the report, and move on.
+Gather direct evidence per [prove](../prove/SKILL.md). `proof-pack.py verify`
+must exit 0 on the current head before `sol-loop` or `file-pr`; paste
+`verify --markdown` into PR Evidence. Follow `prove`'s fallback and stop rules
+when a worker or tool refuses an authorized step. If nothing proves the change,
+do not ask: leave the PR open and unmerged, say why, and move on.
 
 ## Merge gate
 

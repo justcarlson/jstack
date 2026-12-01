@@ -81,33 +81,25 @@ Once confirmed:
    orchestrator owns merge order across dependent waves.
 5. Every deliverable PR follows `tstack`:
    - `full-send` per deliverable (implement, prove, review, file PR, babysit).
-   - `sol-loop` (cross-family review) for routine PRs.
-   - `council` for architectural, security, multi-repo, or high-risk PRs, or
-     when a worker is blocked or uncertain.
+   - `sol-loop` (cross-family review) for routine PRs; `council` for
+     architectural, security, multi-repo, or high-risk PRs, or when blocked.
+   - Triage review and bot findings yourself before delegating fixes: decline
+     nits, out-of-scope items, and non-target edge cases instead of forwarding
+     a reviewer's full list.
    - `pr` body, `file-pr`, `babysit-pr`. Where the repo uses them, add a
      `## Review ledger` table and host screenshots with `pr-image`.
-6. Worker output is a claim ([prove](../prove/SKILL.md)). Before a PR merges
-   or counts as done, run `proof-pack.py verify` on its head and open the
-   attached screenshots, video, or audio yourself. If a worker punts or refuses
-   a user-authorized task or proof step, dispatch `prove`'s configured fallback
-   worker with a neutral brief (goal, authorization, packet path) minus prior
-   refusal text, one at a time for single-slot limits. Never escalate an
-   unapproved `full-send` user gate, a CAPTCHA, anti-bot or 2FA challenge, or an
-   access or approval denial: stop and ask.
-7. Stay unattended under `full-send`'s four-gate rule: interrupt the user only
-   for (1) irreversible data deletion, (2) money, accounts, signing, or
-   external publishing, (3) unsanctioned production changes, or (4) a secret or
-   login via `request_secret`. Default the rest and record each call.
+6. Worker output is a claim: enforce [prove](../prove/SKILL.md)'s gate
+   (`proof-pack.py verify` on the head, inspect attached media) and its
+   refusal-fallback and stop rules before merge or done.
+7. Stay unattended under `full-send`'s four-gate rule; default the rest and
+   record each call.
 
 ## Stage 5: Zero-downtime sequential merge and live proof
 
 1. Merge **one PR or non-overlapping wave at a time**, owned by the
    orchestrator, only after required CI, preview deploys, automated reviews,
-   and the Stage 4 proof gate pass. After merging a PR from a `t3_thread_launch`
-   worker you launched, check `t3_thread_read`: if `status` is not `running`/
-   `preparing`/`starting`/`queued`, `pinned` is `false`, `openPullRequestCount`
-   and `pendingRequestCount` are `0`, and `pendingBackgroundTasks` is empty,
-   settle it (`t3_thread_organize`, `action: "settle"`, `threadId`).
+   and the Stage 4 proof gate pass. After merging a `t3_thread_launch` worker's
+   PR, settle that worker per `t3-launch-worktrees` step 7.
 2. Wait for production deploy health before rebasing and launching dependent
    waves.
 3. Protect uptime: additive-first migrations, backwards-compatible cutovers,
@@ -124,12 +116,11 @@ Once confirmed:
 
 1. Update the **plan in place** with shipped status, PR links, deploy URLs,
    live proof, decisions made, and any remaining manual user step.
-2. Settle remaining `t3_thread_launch` workers you launched whose PRs merged
-   (after the Stage 5 `t3_thread_read` check). On clean completion with no open
-   PRs or user steps, settle this thread last if Stage 4 added the pin (keep
-   any user pin; `t3_thread_organize`, `action: "settle"`, no `threadId`). On a
-   blocker, abort, or user step, do not settle it; `unpin` only if Stage 4
-   added the pin.
+2. Settle any remaining merged `t3_thread_launch` workers per
+   `t3-launch-worktrees` step 7. On clean completion with no open PRs or user
+   steps, settle this thread last if Stage 4 added the pin (keep any user pin;
+   `t3_thread_organize`, `action: "settle"`, no `threadId`). On a blocker,
+   abort, or user step, do not settle; `unpin` only if Stage 4 added the pin.
 3. Send a brief report: lead with any blocker, link the plan and key PRs or
    deploys, confirm zero open PRs or issues (or list what stayed open and why),
    and end with one or two plain sentences on what is live and what still needs
@@ -138,12 +129,8 @@ Once confirmed:
 ## Traps
 
 - `full send` is not the epic trigger; `full-send` belongs to each deliverable.
-- Never run `ship epic` unpinned: T3's merge, close, and inactivity sweeps
-  settle unpinned threads (even closed PRs with
-  `sidebarAutoSettleOnMerge: false`), clearing watches and cutting off waves.
-- Never settle another thread blindly: settling by `threadId` acts at once,
-  clearing pins, watches, and pending questions. Settle only workers you
-  launched whose PRs merged, after the Stage 5 `t3_thread_read` check.
+- Never run `ship epic` unpinned: T3 sweeps settle unpinned threads, clearing
+  watches and cutting off waves.
 - Never merge overlapping PRs together; serialize across shared files and deploys.
 - Never stop at "PR opened" while CI, deploys, or waves are active.
 - Behind a chat bridge (such as `t3-slack`), chat posts only the final text of
