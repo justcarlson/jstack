@@ -8,13 +8,9 @@ description: Trigger this if the user says 'full stop', even as a closing "Full 
 Do the same work as `full-send`, but stop with the PR ready for the user to merge.
 Never merge it.
 
-Read [full-send](../full-send/SKILL.md) and follow its workflow, proof rules,
-review, and babysitting steps. An explicit "full stop" request authorizes that
-work without a separate "full send" request. That includes full-send's
-testing permission. A "full stop" request is the permission for the test
-methods Proof needs, even when a project file says to ask first, for
-example before computer use. Use those methods directly. Its merge
-permission does not apply. The overrides below take precedence.
+Read [full-send](../full-send/SKILL.md) and follow its workflow, proof, testing
+permission, review, and babysitting steps. An explicit "full stop" authorizes
+all of that except merging. The overrides below take precedence.
 
 ## No merging
 

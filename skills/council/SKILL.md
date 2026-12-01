@@ -38,14 +38,15 @@ files while a delegate still reviews the same checkout. If the user's
 instructions mark a delegate as non-blocking, do not wait for it; treat a
 late result as feedback and do not record its score.
 
-For a code review, ask each delegate for a score out of 10. Tell them to score
-at most 6/10, with an in-scope blocker, when testable behavior has no direct
-proof (missing, stale, or mocked). Count each full review pass as one round.
-A fresh review after fixes starts a new round. Start each round with a new
-delegate per member. In T3 Code that is a new `delegate_task`, and elsewhere
-a new subagent. Brief the new delegate as in round 1, with the current diff.
-Do not send earlier findings or your replies to them. Check the earlier
-findings against the code yourself.
+For a code review, ask each delegate for a score out of 10. Tell them to omit
+nits, style, rare or hypothetical cases, unused flags, and other-target edge
+cases, and to score at most 6/10 with an in-scope blocker when testable
+behavior has no direct proof (missing, stale, or mocked). Count each full review
+pass as one round. A fresh review after fixes starts a new round. Start each
+round with a new delegate per member. In T3 Code that is a new `delegate_task`,
+and elsewhere a new subagent. Brief the new delegate as in round 1, with the
+current diff. Do not send earlier findings or your replies to them. Check the
+earlier findings against the code yourself.
 
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:
@@ -66,9 +67,11 @@ If a delegate gives no score, write `no score`. Do not invent one.
 If the PR is open, edit the description. Do not post a comment for this.
 If there is no PR, put the same results in the final reply only.
 
-If you agree with their recommendations, make the changes and request a fresh
-review after. Stop when no delegate reports an in-scope blocker, or after three
-rounds. Then report the findings you did not fix, and why.
+Every finding starts as **decline**. Reclassify severity yourself and fix only
+verified in-scope blockers or real bugs in the intended path on this target.
+Factually true nits, rare or hypothetical cases, unused-config paths, extra
+guards, and polish to raise a score are declines — never fix or bundle them,
+even while editing the same file.
 
-Do not let repeated reviews result in scope creep. It is your job to fight to
-keep scope limited.
+Stop as soon as no verified in-scope blocker remains, or after three rounds.
+Record each accepted and declined finding with a one-line reason.

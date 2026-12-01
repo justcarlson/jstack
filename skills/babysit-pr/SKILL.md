@@ -76,29 +76,23 @@ used up, the REST limit is separate and usually still has room. Use
 
 ## Reviews
 
-Only act on checks and comments newer than the latest push. Verify every bot
-finding against the source before changing code. Fix real findings and CI
-failures, distinguish repository failures from infrastructure flakes, and reply
-with a written reason when dismissing false positives.
+Only act on checks and comments newer than the latest push. Every bot or
+reviewer comment starts as **decline** until you verify against the source that
+it is a real bug in the intended path on the real target.
 
-If the repo has `.macroscope/check-run-agents/*.md`, read those rules before you
-reply to a Macroscope finding. Its findings cite them.
+A factually true point about another platform or hardware, a rare or
+hypothetical edge case, an unused flag, an extra guard, style, or extra tests
+is a **decline** — never fix or bundle it, even while editing the same file.
+Prefer fixes that delete or narrow code over adding new state, helpers, or
+options.
 
-CodeRabbit is advisory. Treat its findings like any other finding, but never
-wait for it and never hold a merge for it.
+Distinguish repository failures from infrastructure flakes. If the repo has
+`.macroscope/check-run-agents/*.md`, read those rules before replying to
+Macroscope. CodeRabbit is advisory: never wait for it or hold a merge for it.
 
-If a review bot leaves feedback you believe is not worth addressing, reply with
-a written reason and resolve the comment. Use the `leaving-pr-comments` skill
-for every comment posted on the user's behalf.
-
-Screenshots and videos help as well, when you have a way to upload them.
-
-Keep the PR at the size the user's goal needs. Review loops tend to grow a
-PR one cheap-looking fix at a time. Fix real bugs in the intended case.
-Decline the rest with a written reason, and list them as follow-ups:
-unneeded tests, guards for edge cases that do not matter, extra integration
-or compatibility, and small performance costs. Prefer the fix that deletes or
-narrows code.
+When declining a finding, reply with a one-line written reason (via
+`leaving-pr-comments`) and resolve the thread. Attach screenshots or video when
+helpful and an uploader is configured.
 
 ## Base branch and merging
 
