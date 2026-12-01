@@ -158,3 +158,75 @@ def test_ready_keeps_waiting_when_gating_bot_was_seen(prw, monkeypatch, capsys):
     assert watcher.state["gating_seen"] is True
     watcher.poll()  # no SystemExit: still waiting for the bot to review this head
     assert "ready on" not in capsys.readouterr().out
+
+
+# --- 0-CI repos: no required checks and no pull_request workflow -----------
+
+
+def zero_ci_watcher(prw, monkeypatch, *, no_ci, checks=None):
+    watcher = prw.Watcher("o/r", 7, "ready", 5, allow_no_ci=no_ci)
+    watcher.required = None
+    monkeypatch.setattr(prw, "required_checks", lambda *_args: set())
+    stub_poll_inputs(prw, watcher, monkeypatch)
+    monkeypatch.setattr(watcher, "fetch_checks", lambda: checks or {})
+    return watcher
+
+
+def test_zero_ci_repo_finishes_after_two_stable_polls(prw, monkeypatch, capsys):
+    watcher = zero_ci_watcher(prw, monkeypatch, no_ci=True)
+    watcher.poll()  # first poll: snapshot not yet stable
+    with pytest.raises(SystemExit) as caught:
+        watcher.poll()
+    assert caught.value.code == 0
+    assert "ready on aaaaaaa" in capsys.readouterr().out
+
+
+def test_repo_with_pr_workflows_keeps_waiting_for_checks(prw, monkeypatch, capsys):
+    watcher = zero_ci_watcher(prw, monkeypatch, no_ci=False)
+    monkeypatch.setattr(prw, "has_pr_workflows", lambda _repo: True)
+    watcher.poll()
+    watcher.poll()
+    assert watcher.no_ci is False
+    assert "ready on" not in capsys.readouterr().out
+
+
+def test_unknown_workflow_state_keeps_the_guard(prw, monkeypatch, capsys):
+    watcher = zero_ci_watcher(prw, monkeypatch, no_ci=False)
+    monkeypatch.setattr(prw, "has_pr_workflows", lambda _repo: None)
+    watcher.poll()
+    watcher.poll()
+    assert watcher.no_ci is False
+    assert "ready on" not in capsys.readouterr().out
+
+
+def test_has_pr_workflows_reads_triggers(prw, monkeypatch):
+    files = {
+        ".github/workflows/a.yml": "on:\n  push:\n    branches: [main]\n",
+        ".github/workflows/b.yml": "# pull_request is off\non: workflow_dispatch\n",
+        ".github/workflows/d.yml": (
+            "on:\n  push:\n    branches: [main]\nconcurrency:\n  group: ${{ github.event_name == 'pull_request' }}\n"
+            "jobs:\n  x:\n    if: github.event_name == 'pull_request'\n"
+        ),
+        "dynamic/dependabot": "unused",
+    }
+
+    def fake_gh_lines(_args):
+        return list(files)
+
+    def fake_gh(args, allow=(0,)):
+        return subprocess.CompletedProcess(args, 0, files[args[-1].split("contents/")[1]], "")
+
+    monkeypatch.setattr(prw, "gh_lines", fake_gh_lines)
+    monkeypatch.setattr(prw, "gh", fake_gh)
+    assert prw.has_pr_workflows("o/r") is False
+    files[".github/workflows/c.yml"] = "on:\n  pull_request:\n    types: [opened]\n"
+    assert prw.has_pr_workflows("o/r") is True
+    assert prw.runs_on_pull_request("on: [push, pull_request]\n") is True
+
+
+def test_has_pr_workflows_api_error_is_unknown(prw, monkeypatch):
+    def boom(_args):
+        raise prw.GhError("HTTP 403", False)
+
+    monkeypatch.setattr(prw, "gh_lines", boom)
+    assert prw.has_pr_workflows("o/r") is None

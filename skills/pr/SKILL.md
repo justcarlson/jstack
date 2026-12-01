@@ -34,7 +34,8 @@ Use this template for writing the PR body:
 
 ## Files
 
-- `templates/pr-body.yml`: copy to `.github/workflows/pr-body.yml` when enforcing this PR body format in CI
+- `scripts/check-pr-body.py`: the canonical body check. Stdlib Python; reads a file, `-` for stdin, or `PR_BODY`. `--require-new-tests` also wants `### New tests` when the diff adds net test lines.
+- `templates/pr-body.yml`: optional. Copy it to `.github/workflows/pr-body.yml`, with the script at `.github/scripts/check-pr-body.py`, to enforce this format in CI. It has no `edited` trigger.
 
 ## Sections
 
@@ -165,7 +166,7 @@ Concrete evidence that the change works. Show a before and after.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
-When a `prove` packet exists, upload attached screenshots or media with the rig's configured media uploader, link them under `**Before:**` / `**After:**`, then paste `proof-pack.py verify --markdown` below them (`### Proof packet` nests inside `## Evidence`). Keep the three level-2 headings above exactly; `templates/pr-body.yml` checks them.
+When a `prove` packet exists, upload attached screenshots or media with the rig's configured media uploader, link them under `**Before:**` / `**After:**`, then paste `proof-pack.py verify --markdown` below them (`### Proof packet` nests inside `## Evidence`). Keep the three level-2 headings above exactly; `scripts/check-pr-body.py` checks them.
 
 Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
 

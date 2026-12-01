@@ -41,7 +41,9 @@ late result as feedback and do not record its score.
 For a code review, ask each delegate for a score out of 10. Tell them to omit
 nits, style, rare or hypothetical cases, unused flags, and other-target edge
 cases, and to score at most 6/10 with an in-scope blocker when testable
-behavior has no direct proof (missing, stale, or mocked). Count each full review
+behavior has no direct proof (missing, stale, or mocked). That cap is about
+missing proof, not test count. Score at most 7/10 with an in-scope blocker when
+the diff adds tests that fail `prove`'s test bar (`references/test-bar.md`). Count each full review
 pass as one round. A fresh review after fixes starts a new round. Start each
 round with a new delegate per member. In T3 Code that is a new `delegate_task`,
 and elsewhere a new subagent. Brief the new delegate as in round 1, with the

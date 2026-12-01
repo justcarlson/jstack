@@ -28,6 +28,7 @@ Use `scripts/proof-pack.py`. It is stdlib Python. Options go after the command: 
 proof-pack.py init --task "what you claim" --level L2
 proof-pack.py run --level L1 --label tests -- pytest -q
 proof-pack.py run --level L2 --label smoke -- ./tool --version
+proof-pack.py run --level L2 --label red --expect-fail -- ./repro.sh
 proof-pack.py attach shot.png --surface web --level L3
 proof-pack.py verify --markdown
 ```
@@ -36,7 +37,17 @@ proof-pack.py verify --markdown
 - `attach` records size, sha256 and surface. Auth, desktop and VNC captures on a public or unknown repo need `--redacted`, after you redact them.
 - `block` records a surface you could not reach. It refuses until every lane the rig lists for that surface is logged with `--tried LANE=EVIDENCE`. Use `--human-only` only for physical blockers: a hardware touch, biometrics, presence.
 - `verify` fails on a stale head, a missing or empty artifact, a hash mismatch, a non-zero exit, empty output, an unexhausted block, or a level below the one required.
+- `run --expect-fail` passes only if the command exits non-zero: a red-first repro. `verify --check-test-bar BASE` checks the added test lines in `BASE...HEAD`; `init` or `note --test-justification "<invariant>"` records why net-new tests earn a place.
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
+
+## Test bar
+
+Proof is ephemeral; a permanent test must earn its place. Add one only if it
+passes all three gates: it catches what static tools cannot, it guards a
+high-consequence silent failure, and it survives a black-box refactor. Keep
+red-first repros in the packet (`run --expect-fail`). Reject source-text greps,
+constant echoes, mock-count-only checks and `--minimum` ratchets. See
+`references/test-bar.md`.
 
 ## Gate
 
@@ -72,5 +83,6 @@ Run `jstack-setup` to describe your tools, uploader and fallback model.
 
 ## Files
 
+- `references/test-bar.md`: read before adding or reviewing a permanent test.
 - `references/surfaces.md`: read when choosing how to verify a surface: web, auth, desktop, VNC, video, audio, SSH, VM.
 - `scripts/proof-pack.py`: the packet CLI above.

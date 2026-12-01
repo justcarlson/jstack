@@ -9,6 +9,13 @@
 | [t3dotgg/tstack](https://github.com/t3dotgg/tstack) | `11e37a74d0a6868c121cd0910ab2b3bd9873b92a` | 2026-11-11 | `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `leaving-pr-comments`, `modernize`, `sol-loop`, `takeover` |
 | [mattpocock/skills](https://github.com/mattpocock/skills) | `a496f5513d4a4cf889bc48e189e579f4b0bdf6aa` | 2026-10-27 | `pr` (`skills/engineering/pr`) |
 
+## Local-only patches
+
+| Patch | Carries | Drop when |
+| --- | --- | --- |
+| `11-default-decline-feedback-and-trim-guidance.patch` | decline non-material review feedback | upstream adopts it |
+| `12-test-bar-and-zero-ci.patch` | 0-CI `pr-wait` fix, local PR-body check in `file-pr`, test-bar gates in `full-send`, `sol-loop`, `council` | upstream adopts equivalent behavior |
+
 ## Sync policy
 
 1. Keep `patches/*.patch` in sync with every divergence from pinned `t3dotgg/tstack`.

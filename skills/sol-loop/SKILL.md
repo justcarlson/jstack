@@ -69,7 +69,9 @@ See: git diff <base> [-- <paths>]; git status --short (read untracked).
 Read surrounding code. Find real bugs, broken callers, and mismatch with intent.
 Omit nits, style, rare or hypothetical cases, other hardware/platforms, unused
 flags, extra guards, and small perf. Flag code or guards intent does not need.
-Missing, stale, or mocked proof of testable behavior: blocker.
+Missing, stale, or mocked proof of testable behavior: blocker. Added tests that
+fail prove's test bar (references/test-bar.md): should, or blocker if they stand
+in for proof.
 Save any repro script in Scratch (the only writable dir) and give its path.
 blocker = intended case wrong. should = real bug callers hit on this target.
 Reply:
@@ -87,13 +89,13 @@ Accept only if you verify BOTH against the code and real target:
 2. It breaks the intended path callers hit on this target.
 
 A factually true point about other hardware or platforms, an unused flag, a rare
-or hypothetical case, a defensive guard, style, or extra tests is a **nit** —
-decline it. Never fix or bundle nits or out-of-scope findings, even while
+or hypothetical case, a defensive guard, style, or a demand for a test that
+fails prove's test bar is a **nit** — decline it; keep the repro in the packet. Never fix or bundle nits or out-of-scope findings, even while
 editing the same file.
 
 - **Accept:** smallest fix (prefer delete or narrow over new state, helper,
-  lock, or option). Run any repro before and after; add a test only if intent
-  needs it.
+  lock, or option). Run any repro before and after; add a test only if it passes
+  prove's test bar. Delete an added test the bar rejects.
 - **Decline:** one line with evidence (`file:line`, target hardware/config, or
   why it is a nit/out of scope). Never agree just to end the loop.
 

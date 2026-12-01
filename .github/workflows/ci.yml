@@ -2,8 +2,7 @@ name: ci
 
 on:
   pull_request:
-    # `edited` re-runs the PR-body lint when the body changes.
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -33,19 +32,11 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          # Run the validator embedded in the canonical template, so it has one source.
-          python3 - <<'PY'
-          import os, re, subprocess, sys, textwrap
-
-          text = open("skills/pr/templates/pr-body.yml").read()
-          match = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", text, re.DOTALL)
-          if not match:
-              sys.exit("::error::validator heredoc not found in skills/pr/templates/pr-body.yml")
-          sys.exit(subprocess.run([sys.executable, "-c", textwrap.dedent(match.group(1))], env=os.environ).returncode)
-          PY
+        run: python3 skills/pr/scripts/check-pr-body.py
       - name: Validate skills, manifests and size budget
         run: python3 scripts/validate_skills.py
+      - name: Test budget
+        run: python3 scripts/test-budget.py
       - name: skills CLI discovers every skill
         env:
           NO_COLOR: '1'

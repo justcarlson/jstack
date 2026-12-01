@@ -1,31 +1,21 @@
-"""Tests for the PR-body validator embedded in skills/pr/templates/pr-body.yml."""
+"""Tests for skills/pr/scripts/check-pr-body.py and its CI wiring."""
 
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE = ROOT / "skills" / "pr" / "templates" / "pr-body.yml"
-CI = ROOT / ".github" / "workflows" / "ci.yml"
+SCRIPT = ROOT / "skills" / "pr" / "scripts" / "check-pr-body.py"
 
 
-def extract_validator() -> str:
-    text = TEMPLATE.read_text()
-    match = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", text, re.DOTALL)
-    assert match, "validator heredoc not found"
-    return textwrap.dedent(match.group(1))
-
-
-def lint(body: str) -> tuple[int, str]:
+def lint(body: str, *args: str) -> tuple[int, str]:
     proc = subprocess.run(
-        [sys.executable, "-I", "-c", extract_validator()],
+        [sys.executable, "-I", str(SCRIPT), *args],
         env={"PR_BODY": body, "PATH": os.environ.get("PATH", "")},
         capture_output=True,
         text=True,
@@ -56,9 +46,22 @@ src/
 """
 
 
-def test_ci_runs_template_validator():
-    assert "skills/pr/templates/pr-body.yml" in CI.read_text()
-    assert not (ROOT / ".github" / "workflows" / "pr-body.yml").exists()
+def test_body_from_file_and_stdin(tmp_path):
+    body = tmp_path / "body.md"
+    body.write_text(VALID)
+    base = [sys.executable, "-I", str(SCRIPT)]
+    assert subprocess.run([*base, str(body)], capture_output=True, check=False).returncode == 0
+    assert subprocess.run([*base, "-"], input=VALID.encode(), capture_output=True, check=False).returncode == 0
+    assert subprocess.run([*base, str(tmp_path / "nope.md")], capture_output=True, check=False).returncode == 2
+
+
+def test_new_tests_section_required_only_with_net_test_lines():
+    assert lint(VALID, "--require-new-tests", "--test-loc", "0")[0] == 0
+    code, out = lint(VALID, "--require-new-tests", "--test-loc", "12")
+    assert code == 1
+    assert "### New tests" in out
+    with_section = VALID + "\n### New tests\n\n- test_x: guards the auth redirect\n"
+    assert lint(with_section, "--require-new-tests", "--test-loc", "12")[0] == 0
 
 
 def test_valid_body_passes():
