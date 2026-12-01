@@ -15,6 +15,12 @@ trace. A candidate with no measured win stays a proposal.
 
 ## Steps
 
+0. **Earned CI.** Put the repo in a lane. `gate`: one `ci-ok` job, no
+   `edited` trigger, `push` to main only for deploy or a lockfile cache seed,
+   weekly grouped bots. `local`: no CI, for a private solo repo with a
+   deterministic `just check`, clean-env `prove`, and no bot auto-PRs. Cut
+   what the lane does not need before you tune what is left.
+
 1. **Read the repo's own checks.** Workflows, the build tool's `lint`,
    `typecheck` and `test` scripts, hooks, and the repo's CI notes. A check that
    exists but is unwired, skipped or silently broken is the finding, not a

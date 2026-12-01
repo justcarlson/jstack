@@ -7,10 +7,13 @@ the branch moves. Secrets are redacted before anything is stored.
 
 Commands:
   init     start a packet for a task and required level (L0-L4)
-  run      run one command, record argv, exit code, timing, HEAD and a log hash
+  run      run one command, record argv, exit code, timing, HEAD and a log hash;
+           --expect-fail succeeds only if the command exits non-zero (red-first)
+  note     record a test justification on an existing packet
   attach   record an artifact file (size, sha256, surface, level)
   block    record a blocked surface; refused until the rig's lanes are exhausted
-  verify   re-check every record against disk and HEAD; --markdown for a PR
+  verify   re-check every record against disk and HEAD; --markdown for a PR;
+           --check-test-bar BASE also checks the added test lines in BASE...HEAD
 
 Exit codes: 0 ok, 1 verify failed, 2 usage or state error, 3 redaction gate
 refused an artifact, 4 block refused as unexhausted. `run` returns the exit code
@@ -40,6 +43,17 @@ GATE_CLASSES = ("captcha", "anti-bot", "2fa", "access-denied", "approval")
 BLOCK_CLASSES = ("physical", "other", *GATE_CLASSES)
 SURFACE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 REDACTED = "[REDACTED]"
+
+# Test bar (see references/test-bar.md). Heuristics over added diff lines.
+TEST_LOC_LIMIT = 40
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$")
+MINIMUM_FLOOR = re.compile(r"--minimum(?:[ =]+|\s*[\"']\s*,\s*[\"'])(\d+)")
+SOURCE_READ = re.compile(r"\b(?:read_text|readFileSync)\b")
+# A read of the repo's own files: a module-level constant, a repo-root name, or a source path.
+REPO_ANCHOR = re.compile(
+    r"\b[A-Z][A-Z0-9_]{1,}\.read_text|\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(|"
+    r"[\"'](?:\.?/)?(?:skills|src|lib|scripts|\.github)/"
+)
 
 TOKEN_PATTERNS = [
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}"),
@@ -233,9 +247,59 @@ def cmd_init(args: argparse.Namespace, pack: Pack) -> int:
         "artifacts": [],
         "blocks": [],
     }
+    if args.test_justification:
+        pack.data["test_justification"] = redact_text(args.test_justification)
     pack.save()
     print(f"packet started: {pack.file} (level {args.level}, repo {visibility}, head {short(pack.data['head_sha'])})")
     return 0
+
+
+def cmd_note(args: argparse.Namespace, pack: Pack) -> int:
+    data = pack.load()
+    data["test_justification"] = redact_text(args.test_justification)
+    pack.save()
+    print("test justification recorded")
+    return 0
+
+
+def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[str]:
+    """Failures from the added test lines in `git diff base...HEAD`. Fails closed."""
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "-U0", "--no-color", "--no-ext-diff", f"{base}...HEAD"],
+            cwd=repo, capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return [f"test bar: could not run git diff against {base}"]
+    if proc.returncode != 0:
+        detail = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
+        return [f"test bar: git diff {base}...HEAD failed: {detail}"]
+    failures: list[str] = []
+    path = ""
+    net = 0
+    for line in proc.stdout.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].removeprefix("b/") if line != "+++ /dev/null" else ""
+            continue
+        if line.startswith("--- ") or line[:1] not in ("+", "-"):
+            continue
+        added, text = line[0] == "+", line[1:]
+        is_test = bool(TEST_PATH.search(path))
+        if is_test:
+            net += 1 if added else -1
+        if not added:
+            continue
+        for match in MINIMUM_FLOOR.finditer(text):
+            if int(match.group(1)) > 1:
+                failures.append(f"test bar: {path}: --minimum {match.group(1)} count floor; delete the floor")
+        if is_test and SOURCE_READ.search(text) and REPO_ANCHOR.search(text):
+            failures.append(f"test bar: {path}: reads a repo source file to grep it: {text.strip()[:80]}")
+    if net > TEST_LOC_LIMIT and not (justification or "").strip():
+        failures.append(
+            f"test bar: net +{net} test lines (over {TEST_LOC_LIMIT}) with no test justification; "
+            "run proof-pack.py note --test-justification \"<invariant>\""
+        )
+    return failures
 
 
 def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
@@ -262,6 +326,8 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
         code, raw, timed_out = 124, exc.stdout or b"", True
     except OSError as exc:
         code, raw, error = 127, b"", exc.__class__.__name__
+    # --expect-fail wants a real failure: a timeout or a missing command is not one.
+    reproduced = bool(args.expect_fail) and code != 0 and not timed_out and not error
     text = redact_text(raw.decode("utf-8", errors="replace"))
     logs = pack.dir / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -284,12 +350,19 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
         "allow_empty": bool(args.allow_empty),
         "timed_out": timed_out,
     }
+    if args.expect_fail:
+        step["expect_fail"] = True
     if error:
         step["error"] = error
     pack.data["steps"].append(step)
     pack.save()
     sys.stdout.write(text)
-    print(f"[proof-pack] {step_id} {label}: exit {code}, {step['output_bytes']} bytes logged", file=sys.stderr)
+    note = " (expected failure reproduced)" if reproduced else ""
+    print(f"[proof-pack] {step_id} {label}: exit {code}{note}, {step['output_bytes']} bytes logged", file=sys.stderr)
+    if args.expect_fail:
+        if reproduced:
+            return 0
+        return code if code != 0 else 1
     return code
 
 
@@ -416,7 +489,11 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         effective[step.get("label", step.get("id"))] = step
     for step in effective.values():
         ok = True
-        if step.get("exit_code") != 0:
+        if step.get("expect_fail"):
+            if step.get("exit_code") in (0, None) or step.get("timed_out") or step.get("error"):
+                failures.append(f"step {step['id']} ({step['label']}): expected a failure but exit was {step.get('exit_code')}")
+                ok = False
+        elif step.get("exit_code") != 0:
             failures.append(f"step {step['id']} ({step['label']}) exited {step.get('exit_code')}")
             ok = False
         log = pack.resolve(step.get("log", ""))
@@ -438,7 +515,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
                 "id": step["id"],
                 "level": step.get("level"),
                 "what": " ".join(step.get("argv", [])),
-                "result": f"exit {step.get('exit_code')}, {step.get('output_bytes', 0)} B, log sha256 {str(step.get('log_sha256', ''))[:12]}",
+                "result": f"exit {step.get('exit_code')}{' (expected fail)' if step.get('expect_fail') else ''}, {step.get('output_bytes', 0)} B, log sha256 {str(step.get('log_sha256', ''))[:12]}",
                 "ok": ok,
             }
         )
@@ -492,6 +569,9 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         blocked.append(block)
         if not allow_blocked:
             failures.append(f"block {block['id']}: {block['surface']} is blocked ({block.get('class')}): {block.get('reason')}")
+    base = getattr(args, "check_test_bar", None)
+    if base:
+        failures += test_bar_failures(args.repo, base, data.get("test_justification"))
     if required not in LEVELS:
         failures.append(f"required level {required!r} is not one of {', '.join(LEVELS)}")
     elif reached < level_index(required):
@@ -504,6 +584,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         "reached": LEVELS[reached] if reached >= 0 else None,
         "rows": rows,
         "blocked": blocked,
+        "justification": data.get("test_justification"),
         "failures": failures,
         "ok": not failures,
     }
@@ -531,6 +612,8 @@ def markdown(report: dict) -> str:
         lines.append(f"| {row['id']} | {row['level']} | {what} | {cell(row['result'])}{mark} |")
     if not report["rows"]:
         lines.append("| - | - | no evidence recorded | - |")
+    if report.get("justification"):
+        lines += ["", f"**Test justification:** {cell(report['justification'], 300)}"]
     for block in report["blocked"]:
         lines += ["", f"**Blocked:** {block['surface']} ({block.get('class')}): {cell(block.get('reason', ''), 160)}"]
     if report["failures"]:
@@ -547,6 +630,8 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
         print(f"head: {short(report['head'])}  level: {report['reached'] or 'none'} reached, {report['required']} required")
         for row in report["rows"]:
             print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['id']} {row['level']} {cell(row['what'], 60)}: {row['result']}")
+        if report.get("justification"):
+            print(f"test justification: {report['justification']}")
         for block in report["blocked"]:
             print(f"blocked {block['id']}: {block['surface']} ({block.get('class')})")
         for failure in report["failures"]:
@@ -569,6 +654,7 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--task", required=True)
     i.add_argument("--level", choices=LEVELS, default="L2", help="level the claim needs (default: L2)")
     i.add_argument("--visibility", choices=("public", "private", "auto"), default="auto", help="repo visibility; auto asks gh, unknown counts as public")
+    i.add_argument("--test-justification", help="invariant any net-new permanent tests guard (see references/test-bar.md)")
     i.add_argument("--force", action="store_true")
     i.set_defaults(func=cmd_init)
 
@@ -578,8 +664,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--timeout", type=int, default=900)
     r.add_argument("--cwd", type=Path)
     r.add_argument("--allow-empty", action="store_true", help="empty output is expected")
+    r.add_argument("--expect-fail", action="store_true", help="succeed only if the command exits non-zero (red-first repro)")
     r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
     r.set_defaults(func=cmd_run)
+
+    n = sub.add_parser("note", parents=[common], help="record a test justification")
+    n.add_argument("--test-justification", required=True)
+    n.set_defaults(func=cmd_note)
 
     a = sub.add_parser("attach", parents=[common], help="record an artifact file")
     a.add_argument("path")
@@ -601,6 +692,7 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("verify", parents=[common], help="re-check the packet")
     v.add_argument("--level", choices=LEVELS, help="override the required level")
     v.add_argument("--allow-blocked", action="store_true", help="list blocked surfaces without failing")
+    v.add_argument("--check-test-bar", metavar="BASE_REF", help="fail on test-bar violations in the added lines of BASE_REF...HEAD")
     v.add_argument("--markdown", action="store_true", help="print a PR-ready summary")
     v.set_defaults(func=cmd_verify)
     return parser

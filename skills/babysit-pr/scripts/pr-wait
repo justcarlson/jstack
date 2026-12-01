@@ -259,9 +259,34 @@ def required_checks(repo: str, base: str) -> set[str]:
     return names
 
 
+PR_TRIGGER = re.compile(r"(?m)^[^#\n]*\bpull_request(?:_target)?\b")
+
+
+def has_pr_workflows(repo: str) -> bool | None:
+    """Whether the repo has an active workflow that runs on pull requests.
+    None means unknown (API error), which callers treat as "has CI"."""
+    try:
+        rows = gh_lines(["api", f"repos/{repo}/actions/workflows", "--paginate", "--jq",
+                         '.workflows[] | select(.state == "active") | .path'])
+        for path in rows:
+            if not path.startswith(".github/workflows/"):
+                continue  # dynamic workflows (bots, pages) never gate a PR
+            text = gh(["api", "-H", "Accept: application/vnd.github.raw",
+                       f"repos/{repo}/contents/{path}"]).stdout
+            if PR_TRIGGER.search(text):
+                return True
+        return False
+    except GhError as error:
+        log(f"could not list workflows: {error}")
+        return None
+
+
 class Watcher:
-    def __init__(self, repo: str, pr: int, until: str, interval: int) -> None:
+    def __init__(self, repo: str, pr: int, until: str, interval: int, allow_no_ci: bool = False) -> None:
         self.repo, self.pr, self.until, self.interval = repo, pr, until, interval
+        self.allow_no_ci = allow_no_ci
+        # Set once at startup: True when no required checks and no pull_request workflow exist.
+        self.no_ci: bool | None = None
         self.owner, self.name = repo.split("/")
         self.path = STATE_DIR / f"{repo.replace('/', '__')}__{pr}.json"
         state = self.load()
@@ -371,6 +396,10 @@ class Watcher:
         base = pr["baseRefName"]
         if self.required is None:
             self.required = required_checks(self.repo, base)
+            if not self.required and self.no_ci is None:
+                self.no_ci = self.allow_no_ci or has_pr_workflows(self.repo) is False
+                if self.no_ci:
+                    log("no required checks and no pull_request workflow: treating the repo as 0-CI")
             gate = ", ".join(sorted(self.required)) or "none set, so every CI check gates"
             log(f"watching {self.repo}#{self.pr} until {self.until}; required checks: {gate}")
         checks = self.fetch_checks()
@@ -397,7 +426,9 @@ class Watcher:
                 fail_lines.append(f"{label} failed: {name} {link}")
                 self.emit(f"fail:{head}:{name}:{link}", fail_lines[-1])
         watched = {name: c for name, c in checks.items() if bot_name(name) not in ADVISORY_BOTS}
-        gate_done = bool(gate) and all(bucket(n) != "pending" for n in gate)
+        # A 0-CI repo has nothing to wait for; gate_done follows `stable` below.
+        zero_ci = bool(self.no_ci) and not self.required and not gate
+        gate_done = (zero_ci or bool(gate)) and all(bucket(n) != "pending" for n in gate)
         all_done = gate_done and all(c["bucket"] != "pending" for c in watched.values())
         # Checks appear a few seconds after a push. Two identical polls in a row
         # guard against calling a half-registered set of checks finished.
@@ -580,10 +611,12 @@ def main() -> None:
     parser.add_argument("--repo", help="owner/name (default: from the URL or the current checkout)")
     parser.add_argument("--until", choices=("green", "ready", "any-change"), default="ready")
     parser.add_argument("--interval", type=int, default=20, help="seconds between polls (default 20, min 5)")
+    parser.add_argument("--allow-no-ci", action="store_true",
+                        help="treat a repo with no required checks as 0-CI without asking the workflows API")
     args = parser.parse_args()
     repo, pr = parse_target(args.pr, args.repo)
     _lock = lock(repo, pr)
-    Watcher(repo, pr, args.until, max(args.interval, 5)).run()
+    Watcher(repo, pr, args.until, max(args.interval, 5), args.allow_no_ci).run()
 
 
 if __name__ == "__main__":

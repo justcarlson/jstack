@@ -666,3 +666,70 @@ def test_sol_loop_regressions_rig_and_pack(tmp_path: Path):
     inv.mkdir()
     (inv / "SKILL.md").write_text("<!-- /jstack:slot:rig -->\nx\n<!-- jstack:slot:rig -->\n")
     assert validator.check_slots(inv)
+
+
+# proof-pack: red-first repros and the test bar ----------------------------
+
+
+def test_expect_fail_run_passes_only_when_the_command_fails(work: Path):
+    rig = no_rig(work)
+    pp(work, "init", "--task", "repro", "--level", "L1", "--visibility", "public", rig=rig)
+    red = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('boom'); raise SystemExit(3)", rig=rig)
+    assert red.returncode == 0
+    assert pp(work, "verify", rig=rig).returncode == 0
+    fixed = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('fine')", rig=rig)
+    assert fixed.returncode != 0
+    ver = pp(work, "verify", rig=rig)
+    assert ver.returncode == 1 and "expected a failure" in ver.stderr
+
+
+def git(work: Path, *args: str) -> None:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=work, env=env, check=True, capture_output=True)
+
+
+def repo_with_test(work: Path, test_source: str) -> Path:
+    git(work, "init", "-q", "-b", "main")
+    (work / "app.py").write_text("x = 1\n")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "base")
+    (work / "tests").mkdir()
+    (work / "tests" / "test_new.py").write_text(test_source)
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "add tests")
+    return work
+
+
+def head_of(work: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def bar(work: Path, *init_args: str, markdown: bool = False):
+    head, rig = head_of(work), no_rig(work)
+    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public", "--force", *init_args, head=head, rig=rig)
+    pp(work, "run", "--label", "ok", "--", sys.executable, "-c", "print('ok')", head=head, rig=rig)
+    flags = ["--markdown"] if markdown else []
+    return pp(work, "verify", *flags, "--check-test-bar", "HEAD~1", head=head, rig=rig)
+
+
+GROWTH = "def test_a():\n    assert 1\n" + "\n".join(f"# {i}" for i in range(45)) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("def test_a():\n    assert 1\n    # junit --" + "minimum 12\n", "count floor"),
+        ("ROOT = '.'\n\n\ndef test_a():\n    assert 'x' in open(ROOT).read_text()\n", "repo source file"),
+        (GROWTH, "no test justification"),
+    ],
+)
+def test_check_test_bar_fails_closed_on_bloat(work: Path, source: str, message: str):
+    ver = bar(repo_with_test(work, source))
+    assert ver.returncode == 1 and message in ver.stderr
+
+
+def test_check_test_bar_accepts_justified_growth_and_prints_it(work: Path):
+    repo = repo_with_test(work, GROWTH)
+    ver = bar(repo, "--test-justification", "rejects expired tokens: silent auth bypass", markdown=True)
+    assert ver.returncode == 0
+    assert "**Test justification:** rejects expired tokens" in ver.stdout

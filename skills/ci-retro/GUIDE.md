@@ -80,8 +80,12 @@ tests. The time was in setup.
 - **Match parallelism to cores.** A 4-vCPU job ran 8 tasks at once. Half the
   concurrency was as fast and removed a flaky test.
 
-Deleting tests did not help. An agent audited 20,000 test cases and found
-almost nothing worth removing; the time was never in the tests.
+Split tests into contract and bloat. A contract test guards a silent,
+high-consequence failure through the public surface (auth, data loss, a wire
+format) and stays. Bloat (source-text greps, constant echoes, mock-count-only
+checks, one-off trophies, count ratchets) gets deleted. One audit of 20,000
+test cases found little bloat, so deleting tests alone saved no time there. The
+time was in setup and queues; run `prove`'s test bar before you add or keep one.
 
 ## 7. Run everything in parallel
 

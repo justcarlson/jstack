@@ -159,12 +159,12 @@ def test_manifest_version_mismatch(repo: Path):
 
 
 def test_manifests_share_version():
-    assert set(vs.manifest_versions(ROOT).values()) == {"0.4.0"}
+    assert set(vs.manifest_versions(ROOT).values()) == {"0.5.0"}
 
 
-def test_ci_must_run_pr_body_template(repo: Path):
+def test_ci_must_run_pr_body_script(repo: Path):
     p = repo / ".github/workflows/ci.yml"
-    p.write_text(p.read_text().replace("skills/pr/templates/pr-body.yml", "elsewhere.yml"))
+    p.write_text(p.read_text().replace("skills/pr/scripts/check-pr-body.py", "elsewhere.py"))
     assert any("PR-body lint" in e for e in errors(repo))
 
 

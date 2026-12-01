@@ -8,7 +8,7 @@ Checks:
 - relative Markdown links resolve and stay inside their own skills/<name>/,
   or point into a sibling that scripts/install.py declares as a dependency;
 - plugin manifests share one version;
-- .github/workflows/ci.yml runs the PR-body lint from skills/pr/templates/pr-body.yml;
+- .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
 - every skill appears in README.md;
 - description and body sizes stay within size-budget.json.
@@ -370,8 +370,8 @@ def validate(root: Path) -> list[str]:
             errors.append(f"README.md: skill `{d.name}` is not listed")
     errors.extend(check_manifests(root))
     ci = root / ".github/workflows/ci.yml"
-    if not ci.is_file() or "skills/pr/templates/pr-body.yml" not in ci.read_text():
-        errors.append(".github/workflows/ci.yml must run the PR-body lint from skills/pr/templates/pr-body.yml")
+    if not ci.is_file() or "skills/pr/scripts/check-pr-body.py" not in ci.read_text():
+        errors.append(".github/workflows/ci.yml must run the PR-body lint from skills/pr/scripts/check-pr-body.py")
     if (root / "CLAUDE.md").exists():
         errors.append("CLAUDE.md must not exist at the repo root; keep rosters in your own config")
     if not errors:

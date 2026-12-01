@@ -41,12 +41,14 @@ Wait with `scripts/pr-wait` from this skill's directory (use its absolute
 path).
 
 ```bash
-pr-wait <pr> [--repo owner/name] [--until ready|green|any-change]
+pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
 ```
 
 It prints one line per real event. It exits 0 when the `--until` condition is
 met or the PR merges, 1 when it needs you (a required check failed, conflicts,
-unresolved threads, PR closed), and 2 on bad input.
+unresolved threads, PR closed), and 2 on bad input. A repo with no required
+checks and no `pull_request` workflow counts as 0-CI and finishes after two
+stable polls; `--allow-no-ci` forces that.
 
 - `ready` (default): required checks green, Greptile or Macroscope reviewed the
   head — or no gating bot has ever reviewed the PR — and no unresolved threads.

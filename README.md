@@ -6,6 +6,8 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
+Current release: v0.5.0.
+
 ## Quick install
 
 With the [skills CLI](https://github.com/vercel-labs/skills), for every client it finds:
@@ -112,10 +114,12 @@ Then run hindsight-setup. Keep secrets and private hostnames out of any repo.
 ```sh
 python3 scripts/validate_skills.py        # frontmatter, links, manifests, size budget
 python3 scripts/check_privacy.py --all    # secret files and private markers in tree and history
+python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
+python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
 uv run --with pytest --with pyyaml pytest -q tests/
 ```
 
-`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`.
+`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `python3 scripts/test-budget.py --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
 
 CI runs these checks with gitleaks, shellcheck, actionlint, ruff and the skills CLI. One `ci-ok` job gates the merge. A weekly job checks links.
 

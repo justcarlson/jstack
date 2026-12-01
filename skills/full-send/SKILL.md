@@ -53,7 +53,8 @@ no `threadId`). Delegated children never settle. If stopping before merge, call
 Gather direct evidence per [prove](../prove/SKILL.md). `proof-pack.py verify`
 must exit 0 on the current head before `sol-loop` or `file-pr`; paste
 `verify --markdown` into PR Evidence. Follow `prove`'s fallback and stop rules
-when a worker or tool refuses an authorized step. If nothing proves the change,
+when a worker or tool refuses an authorized step. Keep the repro in the packet;
+add a permanent test only if it passes prove's test bar. If nothing proves the change,
 do not ask: leave the PR open and unmerged, say why, and move on.
 
 ## Merge gate
