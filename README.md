@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v0.5.0.
+Current release: v0.6.0.
 
 ## Quick install
 
@@ -81,7 +81,7 @@ The nine tstack skills, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream co
 
 | Skill | Use it to |
 | --- | --- |
-| `epic` | Plan and ship multi-issue or multi-repo work, from options to live proof |
+| `epic` | Plan and ship multi-issue or multi-repo work, from options to live proof, with optional FULL AUTO mode |
 | `hindsight` | Find agent mistakes that repeat across sessions and fix each at its source |
 | `hindsight-setup` | Choose which agent logs `hindsight` reads |
 | `prove` | Prove a change works with an L0-L4 evidence ladder and a mechanical proof packet |

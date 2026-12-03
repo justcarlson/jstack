@@ -1,138 +1,68 @@
 ---
 name: epic
-description: Research, plan and ship ambitious multi-issue or multi-repo work end to end. Triggers on 'epic', '/epic', 'ship epic', or bold-options research, a plan for sign-off, then parallel issues, worktrees, zero-downtime deploys and live proof.
+description: Research, plan and ship ambitious multi-issue or multi-repo work end to end. Triggers on 'epic', '/epic', 'ship epic', 'epic full auto', or 'full-auto epic', from discovery and plan sign-off or full-auto council review to waves and live proof.
 ---
 
 # Epic
 
-Take an ambitious idea from bold research to verified production rollout across
-repos, with one human review stop at the plan.
-
-`epic` composes `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`,
-`babysit-pr`, `t3-launch-worktrees`, and any plan-publishing skill. Use the
-models your `AGENTS.md` or `CLAUDE.md` configures, with cross-family review and
-multi-model `council`.
-
-"The plan" is a reviewable artifact (Tailplan/taildoc, Postplan, Markdown, or a
-gist) updated **in place** so the reader keeps one link.
+Take an ambitious goal from research to verified rollout across repos, with one human stop at the plan or `council` self-approval in FULL AUTO. Composes `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan-publishing skill. Use models from `AGENTS.md` or `CLAUDE.md` (cross-family review and multi-model `council`). Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
 
 ## Entry points
 
-- **`epic <goal>`**: run Stages 1–2, publish one decision-ready plan, and
-  **stop for approval**. Do not file issues, edit code, or touch production
-  before confirmation.
-- **`ship epic`** (or `ship epic <plan-url>`, or a clear go-ahead on an active
-  `epic` thread): run Stages 3–6 autonomously to production and close with an
-  updated plan.
+- **`epic <goal>`**: run Stages 1–2, publish one decision-ready plan, and **stop for approval**. No issues, code edits, or prod touches first.
+- **`ship epic`** (`ship epic <plan-url>`, or explicit go-ahead on an active `epic` thread): run Stages 3–6 to production and update the plan.
+- **`epic full auto <goal>`** (`full-auto epic`, or overrides like `"fully autonomous"`, `"unlimited budget"`, `"keep going"`, `"run until done"`): read [references/full-auto.md](references/full-auto.md). Run Stage 1 and the living Stage 2 plan, self-approve via mandatory `council` review, log defaults, and enter Stages 3–6 without pausing. Ship vertical slices continuously and run multi-day hill-climb loops under strict autonomy and `prove` gates.
 
-## Stage 1: Bold, multi-model discovery
+## Stage 1: Discovery
 
-Stay read-only. Understand the real system first.
+Stay read-only. Audit live state first.
 
-1. Audit live state first: code, upstream repos and releases, prior agent
-   threads, and telemetry or log history when relevant (`hindsight`, `logs`).
-2. Fan out read-only research or design delegates in parallel on configured
-   models. Use `council` to compare major architectures. Tell each delegate to
-   stay read-only and start no subagents.
-3. Be bold: include high-leverage options beyond today's wiring next to the
-   simplest maintainable design. Stress-test assumptions.
+1. Inspect code, upstream repos and releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
+2. Fan out parallel read-only delegates on configured models; use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
+3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions.
 
-## Stage 2: Decision-ready plan (stop here)
+## Stage 2: Decision-ready plan
 
-1. Publish the proposal as the plan artifact. Delegate rich layout to the
-   configured design model when another model drives. Keep a concise top
-   verdict, diagrams over dense tables, deep specs collapsible, and a 390 px
-   mobile check.
-2. Lead with the recommended design, core primitives, and an explicit
-   **Skip / Not Now** list.
-3. Keep simplicity, zero-downtime cutover, and observability (metadata-only
-   unless asked) in scope; do not punt without a hard blocker.
-4. Ask only blocking architecture, cost, or account questions, numbered with
-   recommended defaults so the user can reply `defaults` or override.
-5. Update the **same plan link** until the user replies `ship epic` or gives an
-   explicit go-ahead.
+1. Publish in place. Delegate rich layout to the design model when another drives. Keep a short top verdict, diagrams over dense tables, collapsible deep specs, and a 390 px mobile check.
+2. Lead with the recommended design, core primitives, and **Skip / Not Now**.
+3. Keep simplicity, zero-downtime cutover, and metadata-only observability (unless asked) in scope.
+4. Ask only blocking architecture, cost, or account questions, numbered with defaults (`defaults` or override).
+5. **Default:** stop until `ship epic` or explicit go-ahead. **FULL AUTO:** run mandatory `council` review and enter Stage 3 per [references/full-auto.md](references/full-auto.md).
 
-## Stage 3: Issue decomposition into waves
+## Stage 3: Wave decomposition
 
-Once confirmed:
+1. File GitHub issues across touched repos before editing code.
+2. Group into **non-overlapping parallel waves** by repo and file scope as usable vertical slices. Serialize shared-file dependencies so dependent waves wait for clean merges and deploys on `main`.
+3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
 
-1. File clear GitHub issues across every touched repo before editing code.
-2. Group issues into **non-overlapping parallel waves** by repo and file scope.
-   Mark shared-file dependencies: dependent waves start only after their
-   prerequisite merges and deploys cleanly to `main`.
-3. Include every cross-repo touchpoint: telemetry, upstream upgrade
-   compatibility, public mirror syncs, rollouts to each host, and docs.
+## Stage 4: Isolated `tstack` worktrees
 
-## Stage 4: Orchestrate isolated `tstack` worktrees
+1. Keep the parent thread a **pure orchestrator**: launch waves, track workers, resolve blockers, own merge order. No feature edits in its checkout.
+2. On execution start (`ship epic` or FULL AUTO Stage 3), check `t3_thread_list` (`currentThreadId`, `pinned`). If unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-epic. Follow T3 PR linking/watching rules for owned PRs; never link a `t3_thread_launch` worker's PR.
+3. Isolate each issue in a worktree: `delegate_task` (`isolation: "worktree"`) by default; `t3_thread_launch` (`t3-launch-worktrees`) only for requested top-level threads. Use fresh workers per wave and fix round.
+4. Give each worker its file scope, issue link, proof bar, and orchestrator-owned merge order.
+5. Each PR follows `tstack`: `full-send`, `sol-loop` (or `council` for architectural, security, multi-repo, or blocked PRs), `pr`, `file-pr`, `babysit-pr`, `## Review ledger`, and `pr-image`. Triage findings yourself; decline nits, out-of-scope items, and non-target edge cases.
+6. Worker output is a claim: enforce [prove](../prove/SKILL.md) (`proof-pack.py verify`, inspect media) and its refusal-fallback and stop rules before merge. After 2 failed attempts sharing one premise, run Attack the Premise per [references/full-auto.md](references/full-auto.md).
+7. Stay unattended under `full-send`'s four-gate rule; default reversible calls and log them in the plan.
 
-1. The parent thread is the **pure orchestrator**: launch waves, track workers,
-   resolve blockers, own merge order. No feature edits in its checkout.
-2. When `ship epic` starts, check `t3_thread_list` (`currentThreadId`,
-   `pinned`). If unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no
-   `threadId`) so no sweep settles it between waves or post-merge proof. Follow
-   T3's PR linking and watching rules for PRs you own; do not link PRs a
-   `t3_thread_launch` worker owns.
-3. Run each non-overlapping issue in its own worktree: `delegate_task`
-   (`isolation: "worktree"`) keeps workers out of the sidebar;
-   `t3_thread_launch` (`t3-launch-worktrees`) only for requested top-level issue
-   threads. Use the configured worker model, or a stronger design model when
-   asked or the issue is design-heavy.
-4. Give each worker a file scope, issue link, proof bar, and the rule that the
-   orchestrator owns merge order across dependent waves.
-5. Every deliverable PR follows `tstack`:
-   - `full-send` per deliverable (implement, prove, review, file PR, babysit).
-   - `sol-loop` (cross-family review) for routine PRs; `council` for
-     architectural, security, multi-repo, or high-risk PRs, or when blocked.
-   - Triage review and bot findings yourself before delegating fixes: decline
-     nits, out-of-scope items, and non-target edge cases instead of forwarding
-     a reviewer's full list.
-   - `pr` body, `file-pr`, `babysit-pr`. Where the repo uses them, add a
-     `## Review ledger` table and host screenshots with `pr-image`.
-6. Worker output is a claim: enforce [prove](../prove/SKILL.md)'s gate
-   (`proof-pack.py verify` on the head, inspect attached media) and its
-   refusal-fallback and stop rules before merge or done.
-7. Stay unattended under `full-send`'s four-gate rule; default the rest and
-   record each call.
+## Stage 5: Sequential merge and live proof
 
-## Stage 5: Zero-downtime sequential merge and live proof
-
-1. Merge **one PR or non-overlapping wave at a time**, owned by the
-   orchestrator, only after required CI, preview deploys, automated reviews,
-   and the Stage 4 proof gate pass. After merging a `t3_thread_launch` worker's
-   PR, settle that worker per `t3-launch-worktrees` step 7.
-2. Wait for production deploy health before rebasing and launching dependent
-   waves.
-3. Protect uptime: additive-first migrations, backwards-compatible cutovers,
-   rollback or dead-man guards for infra or network changes. After merge, prune
-   stale deploy snapshots if storage is tight, remove temporary worktrees, and
-   fast-forward local `main`.
-4. Prove every deliverable live before calling it done: production health, real
-   tool or UI execution, telemetry rows when telemetry changed, PR screenshots,
-   and clean drift checks (`--check` or equivalent) on online targets. Run
-   `proof-pack.py verify` on the merged head and inspect the artifacts. Mocks
-   and green unit tests alone do not close an epic.
+1. Merge **one PR or non-overlapping wave at a time** after CI, previews, reviews, and Stage 4 proof pass. Settle merged `t3_thread_launch` workers per `t3-launch-worktrees` step 7.
+2. Wait for production deploy health before rebasing and launching dependent waves.
+3. Protect uptime: additive-first migrations, backwards-compatible cutovers, rollback or dead-man guards. Prune stale snapshots, remove temp worktrees, fast-forward local `main`.
+4. Prove every deliverable live: prod health, real tool or UI runs, telemetry rows, PR screenshots, drift checks, and `proof-pack.py verify` on merged head with artifact inspection. Mocks and unit tests never close an epic.
 
 ## Stage 6: Close the loop
 
-1. Update the **plan in place** with shipped status, PR links, deploy URLs,
-   live proof, decisions made, and any remaining manual user step.
-2. Settle any remaining merged `t3_thread_launch` workers per
-   `t3-launch-worktrees` step 7. On clean completion with no open PRs or user
-   steps, settle this thread last if Stage 4 added the pin (keep any user pin;
-   `t3_thread_organize`, `action: "settle"`, no `threadId`). On a blocker,
-   abort, or user step, do not settle; `unpin` only if Stage 4 added the pin.
-3. Send a brief report: lead with any blocker, link the plan and key PRs or
-   deploys, confirm zero open PRs or issues (or list what stayed open and why),
-   and end with one or two plain sentences on what is live and what still needs
-   the user.
+1. Update the **plan in place** with shipped status, PR links, deploy URLs, live proof, decisions, and manual steps.
+2. Settle remaining merged `t3_thread_launch` workers. On clean completion with no open PRs or user steps, settle this thread last if Stage 4 pinned it (keep user pins; `t3_thread_organize`, `action: "settle"`, no `threadId`). Otherwise do not settle; `unpin` only if Stage 4 pinned it.
+3. Report briefly: lead with blockers, link the plan and key PRs or deploys, state open PR/issue status, and say what is live and what needs the user.
 
 ## Traps
 
 - `full send` is not the epic trigger; `full-send` belongs to each deliverable.
-- Never run `ship epic` unpinned: T3 sweeps settle unpinned threads, clearing
-  watches and cutting off waves.
-- Never merge overlapping PRs together; serialize across shared files and deploys.
-- Never stop at "PR opened" while CI, deploys, or waves are active.
-- Behind a chat bridge (such as `t3-slack`), chat posts only the final text of
-  the turn answering a user message. If background turns continue, say what
-  runs and what finishes next before ending the turn.
+- Never run `ship epic` or FULL AUTO unpinned: sweeps settle unpinned threads and cut off waves.
+- Never merge overlapping PRs; serialize shared files and deploys.
+- Never stop at "PR opened" while CI, deploys, or waves run.
+- Behind a chat bridge (e.g., `t3-slack`), post short milestone updates on shipped slices and say what runs next before ending a turn.
+- FULL AUTO never bypasses `full-send` gates, CAPTCHAs, anti-bot/2FA, branch protection, or access denials.

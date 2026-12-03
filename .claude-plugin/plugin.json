@@ -1,7 +1,7 @@
 {
   "name": "jstack",
   "displayName": "jstack",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "20 agent skills for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
   "author": {
     "name": "justcarlson"

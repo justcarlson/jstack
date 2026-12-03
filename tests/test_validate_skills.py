@@ -57,9 +57,8 @@ def test_repo_is_valid():
 
 
 def test_cli_ok():
-    proc = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "validate_skills.py")], capture_output=True, text=True, check=False
-    )
+    cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py")]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "20 skills valid" in proc.stdout
 
@@ -86,10 +85,7 @@ def test_parser_subset_matches_pyyaml(fm: str):
     assert vs.parse_frontmatter(fm) == yaml.safe_load(fm)
 
 
-@pytest.mark.parametrize(
-    "fm",
-    ["name: x\ndescription: a: b\n", "name: x\nname: y\n", "name: [x]\n", "- item\n", 'name: "x\n'],
-)
+@pytest.mark.parametrize("fm", ["name: x\ndescription: a: b\n", "name: x\nname: y\n", "name: [x]\n", "- item\n", 'name: "x\n'])
 def test_parser_rejects(fm: str):
     with pytest.raises(vs.FrontmatterError):
         vs.parse_frontmatter(fm)
@@ -119,8 +115,12 @@ def test_symlink_rejected(repo: Path):
 
 def test_link_escape_rejected(repo: Path):
     p = repo / "skills/council/SKILL.md"
-    p.write_text(p.read_text() + "\nSee [notes](../../NOTICE.md).\n")
-    assert any("leaves skills/council/" in e for e in errors(repo))
+    p.write_text(p.read_text() + "\n[n](../../NOTICE.md)\n")
+    ref = repo / "skills/epic/references/full-auto.md"
+    ref.write_text(ref.read_text() + "\n[root](../../../NOTICE.md)\n")
+    errs = errors(repo)
+    assert any("leaves skills/council/" in e for e in errs)
+    assert any("references/full-auto.md" in e and "leaves skills/epic/" in e for e in errs)
 
 
 def test_link_to_non_dependency_sibling_rejected(repo: Path):
@@ -130,9 +130,10 @@ def test_link_to_non_dependency_sibling_rejected(repo: Path):
 
 
 def test_link_to_declared_dependency_allowed():
-    # full-stop links ../full-send/SKILL.md upstream; full-send is a declared dependency.
     assert vs.check_links(ROOT / "skills/full-stop", ("full-send",)) == []
     assert vs.check_links(ROOT / "skills/full-stop", ()) != []
+    assert vs.check_links(ROOT / "skills/epic", ("prove",)) == []
+    assert any("references/full-auto.md" in e for e in vs.check_links(ROOT / "skills/epic", ()))
 
 
 def test_absolute_and_broken_links(repo: Path):
@@ -159,7 +160,7 @@ def test_manifest_version_mismatch(repo: Path):
 
 
 def test_manifests_share_version():
-    assert set(vs.manifest_versions(ROOT).values()) == {"0.5.0"}
+    assert set(vs.manifest_versions(ROOT).values()) == {"0.6.0"}
 
 
 def test_ci_must_run_pr_body_script(repo: Path):
@@ -206,9 +207,9 @@ def test_measures_utf8_bytes(repo: Path):
 
 
 def test_growth_past_ceiling_fails(repo: Path):
-    p = repo / "skills/epic/SKILL.md"
+    p = repo / "skills/omarchy-dev/SKILL.md"
     p.write_text(p.read_text() + "x\n")
-    assert any("epic: body_bytes" in e and "grandfathered ceiling" in e for e in errors(repo))
+    assert any("omarchy-dev: body_bytes" in e and "grandfathered ceiling" in e for e in errors(repo))
 
 
 def test_new_skill_over_cap_fails(repo: Path):
@@ -225,9 +226,9 @@ def test_long_description_fails(repo: Path):
 
 
 def test_shrink_requires_ratchet(repo: Path):
-    p = repo / "skills/epic/SKILL.md"
+    p = repo / "skills/omarchy-dev/SKILL.md"
     p.write_text(p.read_text()[:-10])
-    assert any("epic.body_bytes shrank" in e for e in errors(repo))
+    assert any("omarchy-dev.body_bytes shrank" in e for e in errors(repo))
     assert vs.main(["--root", str(repo), "--write-budget"]) == 0
     assert errors(repo) == []
 
@@ -341,13 +342,8 @@ def run_privacy(repo: Path, *args: str, deny: str | None = None) -> subprocess.C
     env = {k: v for k, v in os.environ.items() if k != "PRIVATE_DENY_REGEX"}
     if deny is not None:
         env["PRIVATE_DENY_REGEX"] = deny
-    return subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "check_privacy.py"), "--root", str(repo), *args],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
+    cmd = [sys.executable, str(ROOT / "scripts" / "check_privacy.py"), "--root", str(repo), *args]
+    return subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
 
 
 def test_history_catches_removed_leak(tmp_path: Path):

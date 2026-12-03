@@ -43,3 +43,4 @@ The following pull request contributions to `t3dotgg/tstack` (MIT, inbound=outbo
 ### Methodological references
 
 - `skills/ci-retro/GUIDE.md` summarizes published CI benchmarks from Owen Gretzinger's post *"How I made our CI 20x faster (steal this)"* (Boardy, 2026-10-30) and Linear's *"CI bottleneck reworked"* in original prose.
+- `skills/epic/references/full-auto.md` adapts autonomous-run, hill-climb, fresh-worker, circuit-breaker, pause, and pickup patterns from Lauren Tan's (`poteto`) [cursor/plugins](https://github.com/cursor/plugins) (`pstack`) in original prose.
