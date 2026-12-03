@@ -1,6 +1,6 @@
 # Epic: FULL AUTO mode
 
-FULL AUTO activates when the user says `epic full auto <goal>`, `full-auto epic`, or gives an explicit autonomous override such as `"fully autonomous"`, `"unlimited budget"`, `"keep going"`, `"don't stop"`, or `"run until done"`.
+FULL AUTO activates when the user says `epic full auto <goal>`, `full-auto epic`, or gives an explicit full-autonomy directive at kickoff (or paired with an epic request) such as `"fully autonomous"`, `"keep going"`, `"don't stop"`, or `"run until done"`. A bare cost answer like `"unlimited budget"` while replying to Stage 2 questions answers those questions without switching a default `epic` thread into FULL AUTO.
 
 Default `epic` stops at Stage 2 for human sign-off. FULL AUTO keeps every other rule in [SKILL.md](../SKILL.md) and changes five things:
 
@@ -24,7 +24,7 @@ Never start Stage 3 before the plan passes `council` review.
 
 1. Decompose the goal into shippable vertical slices. Each wave must land real, working user value end to end rather than banking unverified scaffolding.
 2. Verify each slice live before starting dependent slices. A slice is done when user-visible behavior passes live proof, not when its PR merges.
-3. Behind a chat bridge or async channel, post one short milestone update when a wave ships: what is live, links to the plan or PRs, and what runs next. Stay quiet when idle, and never stall the loop waiting for replies.
+3. Behind a chat bridge, plain final text posts only in a turn answering a user message; background wake turns (CI, watches, merges) do not reach chat on their own. When a wave ships, send a short milestone update (what is live, links to the plan or PRs, and what runs next) via an explicit chat or progress hook if available, or fold it into the next user-answering turn. Stay quiet when idle, and never stall the loop waiting for replies.
 
 ## Hill-climb loop
 
@@ -82,7 +82,7 @@ Hard-pause only on irreversible or external human gates (`full-send`'s four-gate
 - Touching production or a host outside the repository's sanctioned path.
 - Missing secrets, logins, or approvals only the user can supply.
 
-Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection, or access denial. If the user sends a stop command, stand down immediately with zero further writes.
+Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection, or access denial. If the user sends a stop command, halt all feature, PR, and deploy writes immediately and follow **Pause safely** below (or take zero writes at all if the user asks for a hard abort).
 
 ## Mandatory proof gate
 
@@ -95,8 +95,8 @@ Enforce [prove](../../prove/SKILL.md) (`proof-pack.py verify`) on every merged s
 Pause only on an explicit user stop or a hard gate. Never pause on `"keep going"` or `"don't stop"`.
 
 1. Stop at a safe boundary: finish or back out the current atomic step and cancel nested workers.
-2. Make no irreversible writes (no new PRs or deploys while pausing).
-3. Save uncommitted work in a clear `wip:` commit on its branch, noting in the commit body if the tree is broken.
+2. Make no feature, PR, push, or deploy writes (on an explicit hard abort, skip steps 3–4 as well and make zero writes).
+3. Save uncommitted work in a clear `wip:` commit on its local branch, noting in the commit body if the tree is broken.
 4. Update the living plan and GitHub issues with a concise resume note: current wave or rung, verified vs pending items, active branches and PRs, and the exact first action on resume.
 5. Do not settle the orchestrator thread; unpin only if Stage 4 added the pin.
 
