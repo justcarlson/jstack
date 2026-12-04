@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v0.6.0.
+Current release: v0.7.0.
 
 ## Quick install
 
@@ -89,6 +89,7 @@ The nine tstack skills, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream co
 | `ci-retro` | Make CI faster from its own run history |
 | `bug` | Take an upstream bug from first error to a merged fix |
 | `omarchy-dev` | Test Omarchy changes in throwaway Omarchy VMs, the way upstream does |
+| `t3-ids` | Identify and resolve T3 Code thread, project, environment, run, scheduled-task, link and MCP/Executor IDs across hosts |
 | `t3-launch-worktrees` | Launch T3 Code threads in the right checkout |
 | `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |
 

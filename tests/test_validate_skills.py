@@ -53,14 +53,14 @@ def errors(root: Path) -> list[str]:
 
 def test_repo_is_valid():
     assert vs.validate(ROOT) == []
-    assert len(vs.skill_dirs(ROOT)) == 20
+    assert len(vs.skill_dirs(ROOT)) == 21
 
 
 def test_cli_ok():
     cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py")]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert "20 skills valid" in proc.stdout
+    assert "21 skills valid" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -160,7 +160,7 @@ def test_manifest_version_mismatch(repo: Path):
 
 
 def test_manifests_share_version():
-    assert set(vs.manifest_versions(ROOT).values()) == {"0.6.0"}
+    assert set(vs.manifest_versions(ROOT).values()) == {"0.7.0"}
 
 
 def test_ci_must_run_pr_body_script(repo: Path):
