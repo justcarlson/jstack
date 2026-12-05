@@ -12,6 +12,33 @@ export type ThemeMode = typeof ThemeMode.Type
 export const TabId = Schema.Literals(["inbox", "taste", "waves", "rig"])
 export type TabId = typeof TabId.Type
 
+/** A steer note a human left on an epic. Newest first. */
+export const SteerNote = Schema.Struct({ id: Schema.String, note: Schema.String, createdAt: Schema.String })
+export type SteerNote = typeof SteerNote.Type
+
+/** One epic a page can target. */
+export const EpicOption = Schema.Struct({
+  epicId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  stage: Schema.String,
+})
+export type EpicOption = typeof EpicOption.Type
+
+/**
+ * The epic a page targets: the one the user chose, else the newest that is not
+ * done, else the newest left. `prefer` ranks a stage first, such as `taste_pick`.
+ */
+export const targetEpic = (
+  epics: ReadonlyArray<EpicOption>,
+  chosen: string | null,
+  prefer?: string,
+): EpicOption | undefined =>
+  epics.find((e) => e.epicId === chosen) ??
+  epics.find((e) => prefer !== undefined && e.stage === prefer) ??
+  epics.find((e) => e.status !== "done") ??
+  epics[0]
+
 export const EpicSummary = Schema.Struct({
   epicId: Schema.String,
   title: Schema.String,
@@ -22,6 +49,7 @@ export const EpicSummary = Schema.Struct({
   tasksDone: Schema.Number,
   tasksTotal: Schema.Number,
   pendingDecisions: Schema.Number,
+  notes: Schema.Array(SteerNote),
 })
 export type EpicSummary = typeof EpicSummary.Type
 

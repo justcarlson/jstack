@@ -24,4 +24,11 @@ describe("EpicStore.steer", () => {
       expect(sql.exec("SELECT COUNT(*) AS n FROM decisions WHERE kind = 'steer'").toArray()).toEqual([{ n: 0 }])
     }).pipe(Effect.provide(EpicStore.layer(racing(sql))))
   })
+
+  it.effect("epicStatus lists the notes newest first", () => Effect.gen(function* () {
+      const [store, { epicId }] = [yield* EpicStore, yield* seedTask]
+      const first = yield* store.steer(epicId, 1, "first")
+      yield* store.steer(epicId, first.rev, "second")
+      expect((yield* store.epicStatus(epicId)).notes.map((n) => n.note)).toEqual(["second", "first"])
+    }).pipe(Effect.provide(EpicStore.layer(makeMemorySql()))))
 })

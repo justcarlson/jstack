@@ -109,17 +109,27 @@ export const Inbox = Html.component(InboxLogic)
           model.epic !== null &&
             h.form
               .class("card")
-              .on("submit", InboxMessage.SubmittedSteer())
+              .attr("data-card", "steer")
+              .on("submit", InboxMessage.SubmittedSteer(), { preventDefault: true })
               .children(
                 h.span.class("eyebrow").children("Steer"),
-                h.h3.children("Leave a note for the epic."),
+                h.h3.children(`Leave a note for ${model.epic.title}.`),
+                model.epics.length > 1 &&
+                  h.select
+                    .class("field")
+                    .attr("aria-label", "Target epic")
+                    .attr("aria-disabled", model.steering ? "true" : "false")
+                    .value(model.epic.epicId)
+                    .on("change", ({ value }) => InboxMessage.SelectedEpic({ epicId: value }))
+                    .children(model.epics.map((e) => h.option.attr("value", e.epicId).children(e.title))),
                 h.input
                   .class("field")
                   .attr("type", "text")
                   .attr("aria-label", "Steer note")
                   .attr("placeholder", "Prefer fewer screens…")
                   .value(model.steerNote)
-                  .on("input", ({ value }) => InboxMessage.ChangedSteer({ note: value })),
+                  .on("input", ({ value }) => InboxMessage.ChangedSteer({ note: value }))
+                  .on("change", ({ value }) => InboxMessage.ChangedSteer({ note: value })),
                 h.div.class("acts").children(
                   h.button
                     .class("btn solid")
@@ -127,7 +137,12 @@ export const Inbox = Html.component(InboxLogic)
                     .attr("aria-disabled", model.steering || model.steerNote.trim() === "" ? "true" : "false")
                     .children(model.steering ? "Sending…" : "Send note"),
                 ),
+                model.steerError !== null && h.p.class("err").attr("role", "alert").children(model.steerError),
                 model.steerAcked && h.p.class("note").attr("role", "status").children("Sent. The epic will read it at its next step."),
+                model.epic.notes.length > 0 &&
+                  h.ul.class("notes").attr("aria-label", "Recent notes").children(
+                    model.epic.notes.map((n) => h.li.attr("data-note", n.id).children(n.note)),
+                  ),
               ),
         ),
       )

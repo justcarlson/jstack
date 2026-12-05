@@ -1,7 +1,7 @@
 import { Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ExecutorAppClient } from "../ExecutorAppClient"
-import { EpicSummary, TasteCard, TasteRoundView } from "./types"
+import { EpicSummary, TasteCard, TasteRoundView, targetEpic } from "./types"
 
 /** Which screen a card previews: the same direction on the inbox or on the waves page. */
 export const PreviewScreen = Schema.Literals(["inbox", "waves"])
@@ -34,7 +34,10 @@ export class LoadTaste extends Command.Service<LoadTaste>()("jstack/ui/LoadTaste
       const client = yield* ExecutorAppClient
       return () =>
         Effect.gen(function* () {
-          const epic = yield* client.epic
+          // A round waits on the epic at its taste step, which may not be the newest one.
+          const epics = yield* client.epics
+          const target = targetEpic(epics, null, "taste_pick")
+          const epic = target === undefined ? null : yield* client.epicStatus(target.epicId)
           const round = epic === null ? null : yield* client.tasteRound(epic.epicId)
           return { epic, round }
         }).pipe(
@@ -76,6 +79,8 @@ const TasteDef = Component.define({
     preview: PreviewScreen,
     steer: Schema.String,
     shipping: Schema.Boolean,
+    /** Why the last pick failed. A refresh never clears it: only a new pick, edit or send does. */
+    shipError: Schema.NullOr(Schema.String),
   }),
   message: TasteMessage,
   events: TasteEvents,
@@ -105,6 +110,7 @@ export const TasteLogic = TasteDef.logic({
       preview: "inbox",
       steer: "",
       shipping: false,
+      shipError: null,
     }).run(LoadTaste.make()),
   update: {
     LoadedTaste: ($, { epic, round }) => {
@@ -125,7 +131,7 @@ export const TasteLogic = TasteDef.logic({
     FlippedPreview: ($) => $.evolve({ preview: (screen) => (screen === "inbox" ? "waves" : "inbox") }),
     SelectedCard: ($, { key }) =>
       !$.model.shipping && isOpen($.model.round) && $.model.round?.cards.some((c) => c.key === key) === true
-        ? $.evolve({ selected: key })
+        ? $.evolve({ selected: key, shipError: null })
         : $.model,
     MovedSelection: ($, { delta }) => {
       const cards = $.model.round?.cards ?? []
@@ -134,13 +140,15 @@ export const TasteLogic = TasteDef.logic({
       const next = (((at < 0 ? (delta > 0 ? -1 : 0) : at) + delta) % cards.length + cards.length) % cards.length
       return $.evolve({ selected: cards[next]?.key ?? null })
     },
-    ChangedSteer: ($, { note }) => ($.model.shipping ? $.model : $.evolve({ steer: note })),
+    // A blur fires `change` with the text `input` already took: that is not an edit.
+    ChangedSteer: ($, { note }) =>
+      $.model.shipping || note === $.model.steer ? $.model : $.evolve({ steer: note, shipError: null }),
     // The gallery locks while the write runs, so a second press cannot pick twice.
     RequestedShip: ($) => {
       const { round, epic, selected, shipping, steer } = $.model
       if (shipping || round === null || epic === null || selected === null || round.status !== "open") return $.model
-      return $.evolve({ shipping: true, error: null }).run(
-        PickTaste.make({ epicId: epic.epicId, roundId: round.roundId, variantKey: selected, steer: steer.trim() }),
+      return $.evolve({ shipping: true, error: null, shipError: null }).run(
+        PickTaste.make({ epicId: round.epicId, roundId: round.roundId, variantKey: selected, steer: steer.trim() }),
       )
     },
     ShippedTaste: ($, { round }) =>
@@ -151,7 +159,7 @@ export const TasteLogic = TasteDef.logic({
         // The server moves the epic to its first wave when it takes the pick.
         epic: (epic) => (epic === null ? epic : { ...epic, stage: "wave_running" }),
       }).emit(TasteEvents.PickedTaste()),
-    FailedShip: ($, { reason }) => $.evolve({ shipping: false, error: reason }),
+    FailedShip: ($, { reason }) => $.evolve({ shipping: false, shipError: reason }),
   },
   subscriptions: () => [
     Subscription.make("taste-refresh", "8s", () =>

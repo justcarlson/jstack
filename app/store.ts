@@ -83,6 +83,8 @@ const LifecycleRow = Schema.Struct({
   aborted: Schema.Number,
   wake_reason: Schema.NullOr(Schema.String),
 })
+const NoteRow = Schema.Struct({ id: Schema.String, note: Schema.String, created_at: Schema.String })
+const decodeNotes = Schema.decodeUnknownEffect(Schema.Array(NoteRow))
 const decodeLifecycle = Schema.decodeUnknownEffect(Schema.Array(LifecycleRow))
 const decodeEpics = Schema.decodeUnknownEffect(Schema.Array(EpicRow))
 const decodeTasks = Schema.decodeUnknownEffect(Schema.Array(TaskRow))
@@ -206,6 +208,7 @@ export class EpicStore extends Context.Service<
         paused: boolean
         aborted: boolean
         wakeReason: string | null
+        notes: ReadonlyArray<{ id: string; note: string; createdAt: string }>
       },
       NotFoundError | StoreError
     >
@@ -384,6 +387,11 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       "SELECT mode, stage, paused, aborted, wake_reason FROM epics WHERE id = ?",
       epicId,
     ))[0]
+    const notes = yield* all(
+      decodeNotes,
+      "SELECT id, note, created_at FROM decisions WHERE epic_id = ? AND kind = 'steer' ORDER BY created_at DESC, rowid DESC LIMIT 20",
+      epicId,
+    )
     return {
       epicId: epic.id,
       title: epic.title,
@@ -396,6 +404,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       paused: lifecycle?.paused === 1,
       aborted: lifecycle?.aborted === 1,
       wakeReason: lifecycle?.wake_reason ?? null,
+      notes: notes.map((n) => ({ id: n.id, note: n.note, createdAt: n.created_at })),
     }
   })
 

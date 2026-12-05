@@ -1,7 +1,7 @@
 import { Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ExecutorAppClient } from "../ExecutorAppClient"
-import { EpicSummary, GateItem, GateOutcome, TabId } from "./types"
+import { EpicOption, EpicSummary, GateItem, GateOutcome, TabId, targetEpic } from "./types"
 
 /** `pending -> confirming -> inflight -> approved | rejected`. */
 export const GatePhase = Schema.Literals(["pending", "confirming", "inflight", "approved", "rejected"])
@@ -19,7 +19,7 @@ export const GateRow = Schema.Struct({
 export type GateRow = typeof GateRow.Type
 
 export const InboxMessage = UiSchema.TaggedEnum({
-  LoadedInbox: { epic: Schema.NullOr(EpicSummary), items: Schema.Array(GateItem) },
+  LoadedInbox: { epics: Schema.Array(EpicOption), epic: Schema.NullOr(EpicSummary), items: Schema.Array(GateItem) },
   FailedLoad: { reason: Schema.String },
   RequestedRefresh: {},
   ChoseGate: { id: Schema.String, choice: GateChoice },
@@ -27,9 +27,10 @@ export const InboxMessage = UiSchema.TaggedEnum({
   CancelledGate: { id: Schema.String },
   SettledGate: { id: Schema.String, outcome: GateOutcome },
   FailedGate: { id: Schema.String, reason: Schema.String },
+  SelectedEpic: { epicId: Schema.String },
   ChangedSteer: { note: Schema.String },
   SubmittedSteer: {},
-  SettledSteer: {},
+  SettledSteer: { epicId: Schema.String, rev: Schema.Number, note: Schema.String },
   FailedSteer: { reason: Schema.String },
   OpenedTaste: {},
 })
@@ -37,20 +38,27 @@ export const InboxMessage = UiSchema.TaggedEnum({
 export const InboxEvents = UiSchema.TaggedEnum({
   /** A gate settled, so the shell must recount its badge. */
   ChangedGates: {},
+  /** A steer note landed, so the shell must reload its epic. */
+  SteeredEpic: {},
   RequestedTab: { tab: TabId },
 })
 
 export class LoadInbox extends Command.Service<LoadInbox>()("jstack/ui/LoadInbox", {
-  args: {},
+  args: { selectedEpicId: Schema.NullOr(Schema.String) },
   success: InboxMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* ExecutorAppClient
-      return () =>
-        Effect.all({ epic: client.epic, items: client.inbox }).pipe(
+      return ({ selectedEpicId }) =>
+        Effect.gen(function* () {
+          const epics = yield* client.epics
+          const target = targetEpic(epics, selectedEpicId)
+          const epic = target === undefined ? null : yield* client.epicStatus(target.epicId)
+          return { epics, epic, items: yield* client.inbox }
+        }).pipe(
           Effect.match({
-            onSuccess: ({ epic, items }) => InboxMessage.LoadedInbox({ epic, items }),
+            onSuccess: ({ epics, epic, items }) => InboxMessage.LoadedInbox({ epics, epic, items }),
             onFailure: ({ message }) => InboxMessage.FailedLoad({ reason: message }),
           }),
         )
@@ -86,7 +94,7 @@ export class SteerEpic extends Command.Service<SteerEpic>()("jstack/ui/SteerEpic
       return (input) =>
         client.steer(input).pipe(
           Effect.match({
-            onSuccess: () => InboxMessage.SettledSteer(),
+            onSuccess: ({ epicId, rev }) => InboxMessage.SettledSteer({ epicId, rev, note: input.note }),
             onFailure: ({ message }) => InboxMessage.FailedSteer({ reason: message }),
           }),
         )
@@ -99,11 +107,15 @@ const InboxDef = Component.define({
   model: Schema.Struct({
     loaded: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    epics: Schema.Array(EpicOption),
     epic: Schema.NullOr(EpicSummary),
+    selectedEpicId: Schema.NullOr(Schema.String),
     rows: Schema.Array(GateRow),
     steerNote: Schema.String,
     steering: Schema.Boolean,
     steerAcked: Schema.Boolean,
+    /** Why the last note failed. A refresh never clears it: only a new edit, pick or send does. */
+    steerError: Schema.NullOr(Schema.String),
   }),
   message: InboxMessage,
   events: InboxEvents,
@@ -142,18 +154,28 @@ export const InboxLogic = InboxDef.logic({
     $.set({
       loaded: false,
       error: null,
+      epics: [],
       epic: null,
+      selectedEpicId: null,
       rows: [],
       steerNote: "",
       steering: false,
       steerAcked: false,
-    }).run(LoadInbox.make()),
+      steerError: null,
+    }).run(LoadInbox.make({ selectedEpicId: null })),
   update: {
-    LoadedInbox: ($, { epic, items }) => {
+    LoadedInbox: ($, { epics, epic, items }) => {
       // A refused write whose gate is gone keeps its reason on the page.
       const listed = new Set(items.map((item) => item.id))
       const refused = $.model.rows.find((row) => row.phase === "inflight" && row.error !== null && !listed.has(row.item.id))
-      return $.evolve({ loaded: true, error: refused?.error ?? null, epic, rows: reconcile($.model.rows, items) })
+      return $.evolve({
+        loaded: true,
+        error: refused?.error ?? null,
+        epics,
+        epic,
+        selectedEpicId: epic?.epicId ?? null,
+        rows: reconcile($.model.rows, items),
+      })
     },
     // An outage must not leave a refused write stuck on "Sending to the server…".
     FailedLoad: ($, { reason }) =>
@@ -164,13 +186,16 @@ export const InboxLogic = InboxDef.logic({
           row.phase === "inflight" && row.error !== null ? { ...row, phase: "pending", choice: null } : row,
         ),
       }),
-    RequestedRefresh: ($) => $.run(LoadInbox.make()),
+    RequestedRefresh: ($) => $.run(LoadInbox.make({ selectedEpicId: $.model.selectedEpicId })),
+    // One confirming dialog at a time: a second choice waits until the first is answered.
     ChoseGate: ($, { id, choice }) =>
-      $.evolve({
-        rows: mapRow($.model.rows, id, (row) =>
-          row.phase === "pending" ? { ...row, phase: "confirming", choice, error: null } : row,
-        ),
-      }),
+      $.model.rows.some((row) => row.phase === "confirming")
+        ? $.model
+        : $.evolve({
+            rows: mapRow($.model.rows, id, (row) =>
+              row.phase === "pending" ? { ...row, phase: "confirming", choice, error: null } : row,
+            ),
+          }),
     // Escape or "n": back to pending, nothing was sent.
     CancelledGate: ($, { id }) =>
       $.evolve({
@@ -183,7 +208,7 @@ export const InboxLogic = InboxDef.logic({
       const row = $.model.rows.find((r) => r.item.id === id)
       if (row === undefined || row.phase !== "confirming") return $.model
       return $.evolve({ rows: mapRow($.model.rows, id, (r) => ({ ...r, phase: "inflight" })) }).run(
-        ResolveGate.make({ id, outcome: outcomeOf(row.choice), note: row.item.title }),
+        ResolveGate.make({ id, outcome: outcomeOf(row.choice), note: "" }),
       )
     },
     SettledGate: ($, { id, outcome }) => {
@@ -196,22 +221,41 @@ export const InboxLogic = InboxDef.logic({
     },
     // Keep the lock until a fresh read says whether the gate still waits.
     // A row a read already settled while this write ran was settled by a guess: the write failed, so evict it.
+    // The reason stays on the row. The next read lifts it to the page only if the gate is gone.
     FailedGate: ($, { id, reason }) =>
       $.evolve({
-        error: reason,
         rows: $.model.rows.flatMap((r): ReadonlyArray<GateRow> =>
           r.item.id !== id ? [r] : r.phase === "inflight" ? [{ ...r, error: reason }] : r.phase === "approved" || r.phase === "rejected" ? [] : [r],
         ),
-      }).run(LoadInbox.make()),
-    ChangedSteer: ($, { note }) => $.evolve({ steerNote: note, steerAcked: false }),
+      }).run(LoadInbox.make({ selectedEpicId: $.model.selectedEpicId })),
+    SelectedEpic: ($, { epicId }) =>
+      $.model.steering || epicId === $.model.selectedEpicId
+        ? $.model
+        : $.evolve({ selectedEpicId: epicId, steerAcked: false, steerError: null }).run(LoadInbox.make({ selectedEpicId: epicId })),
+    // A blur fires `change` with the text `input` already took: that is not an edit.
+    ChangedSteer: ($, { note }) =>
+      note === $.model.steerNote ? $.model : $.evolve({ steerNote: note, steerAcked: false, steerError: null }),
     SubmittedSteer: ($) => {
       const epic = $.model.epic
       const note = $.model.steerNote.trim()
       if ($.model.steering || epic === null || note === "") return $.model
-      return $.evolve({ steering: true, error: null }).run(SteerEpic.make({ epicId: epic.epicId, rev: epic.rev, note }))
+      return $.evolve({ steering: true, steerError: null }).run(SteerEpic.make({ epicId: epic.epicId, rev: epic.rev, note }))
     },
-    SettledSteer: ($) => $.evolve({ steering: false, steerNote: "", steerAcked: true }).run(LoadInbox.make()),
-    FailedSteer: ($, { reason }) => $.evolve({ steering: false, error: reason }),
+    // The reply carries the new rev, so a second note sent before the next read is not stale.
+    SettledSteer: ($, { epicId, rev, note }) =>
+      $.evolve({
+        steering: false,
+        steerNote: "",
+        steerAcked: true,
+        steerError: null,
+        epic: (epic) =>
+          epic === null || epic.epicId !== epicId
+            ? epic
+            : { ...epic, rev, notes: [{ id: `local-${rev}`, note, createdAt: "just now" }, ...epic.notes].slice(0, 20) },
+      })
+        .emit(InboxEvents.SteeredEpic())
+        .run(LoadInbox.make({ selectedEpicId: epicId })),
+    FailedSteer: ($, { reason }) => $.evolve({ steering: false, steerError: reason }),
     OpenedTaste: ($) => $.emit(InboxEvents.RequestedTab({ tab: "taste" })),
   },
   subscriptions: () => [

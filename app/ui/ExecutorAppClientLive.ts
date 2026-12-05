@@ -1,60 +1,28 @@
 import type { Operation } from "apps"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Match, Option, Schema } from "effect"
 import { ClientError, ExecutorAppClient } from "./ExecutorAppClient"
-import type { TasteRoundView } from "./logic/types"
+import {
+  ServerEpics,
+  ServerInbox,
+  ServerRound,
+  ServerStatus,
+  ServerSteer,
+  ServerTask,
+  actionable,
+  isDone,
+  pickDefault,
+  toOption,
+  toRound,
+  toSummary,
+} from "./serverView"
 
-
-const Task = Schema.Struct({ id: Schema.String, title: Schema.String, status: Schema.String })
-const ServerStatus = Schema.Struct({
-  epicId: Schema.String,
-  title: Schema.String,
-  status: Schema.String,
-  stage: Schema.String,
-  mode: Schema.String,
-  rev: Schema.Number,
-  tasks: Schema.Array(Task),
-  pendingDecisions: Schema.Number,
-})
-const ServerEpics = Schema.Struct({
-  epics: Schema.Array(Schema.Struct({ epicId: Schema.String, status: Schema.String })),
-})
-const ServerInbox = Schema.Struct({
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      kind: Schema.String,
-      epicId: Schema.String,
-      taskId: Schema.NullOr(Schema.String),
-      note: Schema.String,
-    }),
-  ),
-})
-const ServerRound = Schema.Struct({
-  roundId: Schema.String,
-  epicId: Schema.String,
-  round: Schema.Number,
-  status: Schema.String,
-  brief: Schema.String,
-  pickedKey: Schema.NullOr(Schema.String),
-  variants: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      direction: Schema.String,
-      htmlPreview: Schema.String,
-      verifiedMobile: Schema.Boolean,
-      verifiedDesktop: Schema.Boolean,
-      chosen: Schema.Boolean,
-      family: Schema.NullOr(Schema.String),
-    }),
-  ),
-})
 const ServerWaves = Schema.Struct({
   waves: Schema.Array(
     Schema.Struct({
       waveId: Schema.String,
       ordinal: Schema.Number,
       status: Schema.String,
-      tasks: Schema.Array(Task),
+      tasks: Schema.Array(ServerTask),
     }),
   ),
 })
@@ -88,8 +56,35 @@ type M<I> = Operation<I, Envelope, "mutation">
 
 const fail = (message: string) => new ClientError({ message })
 
-/** A merged task counts as done: the server moves `done` to `merged` after the PR lands. */
-const isDone = (t: { readonly status: string }): boolean => t.status === "done" || t.status === "merged"
+/** The tagged failures the host bridge throws. Each names one fix the user can make. */
+const UiError = Schema.Union([
+  Schema.TaggedStruct("UiUnauthorized", {}),
+  Schema.TaggedStruct("UiForbidden", {}),
+  Schema.TaggedStruct("UiDeploymentChanged", {}),
+  Schema.TaggedStruct("UiFailed", {
+    reason: Schema.Literals(["unavailable", "operation_failed", "account_required"]),
+  }),
+])
+const decodeUiError = Schema.decodeUnknownOption(UiError)
+
+const uiMessage = (name: string): ((error: typeof UiError.Type) => string) =>
+  Match.type<typeof UiError.Type>().pipe(
+    Match.tag("UiForbidden", () => "Only a signed-in human operator can perform this action."),
+    Match.tag("UiUnauthorized", () => "Sign in again to continue."),
+    Match.tag("UiDeploymentChanged", () => "A newer version of jstack was deployed. Reload the page."),
+    Match.tag("UiFailed", ({ reason }) =>
+      reason === "account_required"
+        ? "Link your operator account in Executor to continue."
+        : reason === "unavailable"
+          ? "jstack is temporarily unavailable. Try again."
+          : `Could not run ${name}.`,
+    ),
+    Match.exhaustive,
+  )
+
+/** A thrown bridge failure as the one error a page sees. An unknown cause keeps the plain fallback. */
+const bridgeError = (name: string, fallback: string) => (cause: unknown) =>
+  fail(Option.match(decodeUiError(cause), { onNone: () => fallback, onSome: uiMessage(name) }))
 
 /**
  * The live client: `apps/client` over the host bridge. The imports are dynamic,
@@ -118,53 +113,39 @@ export const ExecutorAppClientLive = Layer.effect(
     const readEnvelope = <I extends object>(name: string, input: I) =>
       Effect.tryPromise({
         try: () => page.query(client.queryReference<Q<I>>(name), input, output),
-        catch: () => fail(`Could not read ${name}.`),
+        catch: bridgeError(name, `Could not read ${name}.`),
       })
     const read = <I extends object, A, E>(name: string, input: I, schema: Schema.Codec<A, E>) =>
       readEnvelope(name, input).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
-    const write = <I extends object>(name: string, input: I) =>
+    // A mutation answers the same envelope; `schema` decodes the value a caller needs back.
+    const write = <I extends object, A, E>(name: string, input: I, schema: Schema.Codec<A, E>) =>
       Effect.tryPromise({
         try: () => page.mutate(client.mutationReference<M<I>>(name), input, output),
-        catch: () => fail(`Could not run ${name}.`),
-      }).pipe(
-        Effect.flatMap((envelope) => (envelope.ok ? Effect.void : Effect.fail(fail(envelope.error?.message ?? "The server refused the call.")))),
-      )
+        catch: bridgeError(name, `Could not run ${name}.`),
+      }).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
 
-    const toRound = (round: typeof ServerRound.Type): TasteRoundView => ({
-      roundId: round.roundId,
-      epicId: round.epicId,
-      round: round.round,
-      status: round.status,
-      brief: round.brief,
-      pickedKey: round.pickedKey,
-      cards: round.variants.map((v) => ({
-        key: v.key,
-        direction: v.direction,
-        verified: v.verifiedMobile && v.verifiedDesktop,
-        chosen: v.chosen,
-        family: v.family,
-        preview: v.htmlPreview,
-      })),
-    })
+    // An epic the server does not know answers NotFoundError: that is "no epic".
+    const statusOf = (epicId: string) =>
+      readEnvelope("status", { epic_id: epicId }).pipe(
+        Effect.flatMap((envelope) =>
+          !envelope.ok && envelope.error?.tag === "NotFoundError"
+            ? Effect.succeed(null)
+            : unwrap(ServerStatus, envelope).pipe(Effect.map(toSummary)),
+        ),
+      )
+    const listed = Effect.all({ list: read("list_epics", {}, ServerEpics), gates: read("inbox", {}, ServerInbox) }).pipe(
+      Effect.map(({ list, gates }) => actionable(list.epics, new Set(gates.items.map((i) => i.epicId)))),
+    )
 
     return ExecutorAppClient.of({
-      epic: Effect.gen(function* () {
-        const { epics } = yield* read("list_epics", {}, ServerEpics)
-        const active = epics.find((e) => e.status !== "done" && e.status !== "aborted")
-        if (active === undefined) return null
-        const s = yield* read("epic_status", { epic_id: active.epicId }, ServerStatus)
-        return {
-          epicId: s.epicId,
-          title: s.title,
-          status: s.status,
-          stage: s.stage,
-          mode: s.mode,
-          rev: s.rev,
-          tasksDone: s.tasks.filter(isDone).length,
-          tasksTotal: s.tasks.length,
-          pendingDecisions: s.pendingDecisions,
-        }
-      }),
+      epic: listed.pipe(
+        Effect.flatMap((epics) => {
+          const pick = pickDefault(epics)
+          return pick === undefined ? Effect.succeed(null) : statusOf(pick.epicId)
+        }),
+      ),
+      epics: listed.pipe(Effect.map((epics) => epics.map(toOption))),
+      epicStatus: statusOf,
       inbox: read("inbox", {}, ServerInbox).pipe(
         Effect.map(({ items }) =>
           items.map((i) => ({ id: i.id, kind: i.kind, epicId: i.epicId, taskId: i.taskId, title: i.note, note: i.kind })),
@@ -224,7 +205,7 @@ export const ExecutorAppClientLive = Layer.effect(
           })),
         ),
       ),
-      hindsight: read("report", {}, ServerReport).pipe(
+      hindsight: read("hindsight_report", {}, ServerReport).pipe(
         Effect.map(({ latestDigest, topCategories }) =>
           latestDigest === null
             ? []
@@ -239,18 +220,15 @@ export const ExecutorAppClientLive = Layer.effect(
               ],
         ),
       ),
-      resolveGate: ({ id, outcome, note }) => write("resolve_gate", { decision_id: id, outcome, note }),
+      resolveGate: ({ id, outcome, note }) =>
+        write("resolve_gate", { decision_id: id, outcome, note }, Schema.Unknown).pipe(Effect.asVoid),
       pickTaste: (input) =>
-        write("pick_taste", {
-          epic_id: input.epicId,
-          round_id: input.roundId,
-          variant_key: input.variantKey,
-          steer: input.steer,
-        }).pipe(
-          Effect.flatMap(() => read("get_taste_round", { epic_id: input.epicId, round_id: input.roundId }, ServerRound)),
-          Effect.map(toRound),
-        ),
-      steer: ({ epicId, rev, note }) => write("steer", { epic_id: epicId, expected_rev: rev, note }),
+        write(
+          "pick_taste",
+          { epic_id: input.epicId, round_id: input.roundId, variant_key: input.variantKey, steer: input.steer },
+          ServerRound,
+        ).pipe(Effect.map(toRound)),
+      steer: ({ epicId, rev, note }) => write("steer", { epic_id: epicId, expected_rev: rev, note }, ServerSteer),
     })
   }),
 )

@@ -6,13 +6,7 @@ import { CouncilEngine, familyOf, ModelClient } from "../../app/council"
 import { EpicStore } from "../../app/store"
 import { makeMemorySql, seedTask } from "./helpers"
 
-const verdict = JSON.stringify({
-  summary: "two findings",
-  findings: [
-    { id: "F1", severity: "major", text: "a real bug" },
-    { id: "F2", severity: "nit", text: "a style point" },
-  ],
-})
+const verdict = JSON.stringify({ summary: "two findings", findings: [{ id: "F1", severity: "major", text: "a real bug" }, { id: "F2", severity: "nit", text: "a style point" }] })
 const transient = () => new ModelCallError({ status: 503, retryable: true, message: "busy" })
 
 const world = (replies: Array<string | ModelCallError>) => {
@@ -37,8 +31,7 @@ describe("council", () => {
     const { calls, layer } = world([verdict])
     return Effect.gen(function* () {
       const { taskId } = yield* seedTask
-      const error = yield* Effect.flip(review(taskId, "claude-opus-5-5", " anthropic:claude-sonnet-5-5"))
-      expect(error).toBeInstanceOf(SameFamilyReviewError)
+      expect(yield* Effect.flip(review(taskId, "claude-opus-5-5", " anthropic:claude-sonnet-5-5"))).toBeInstanceOf(SameFamilyReviewError)
       expect(calls.count).toBe(0)
     }).pipe(Effect.provide(layer))
   })
@@ -49,9 +42,7 @@ describe("council", () => {
       const { taskId } = yield* seedTask
       const fiber = yield* Effect.forkChild(review(taskId, "claude-opus-5-5", "gemini-4-neon"))
       yield* TestClock.adjust("10 seconds")
-      const result = yield* Fiber.join(fiber)
-      expect(calls.count).toBe(3)
-      expect(result.recorded).toBe(2)
+      expect([calls.count, (yield* Fiber.join(fiber)).recorded]).toEqual([3, 2])
       const rows = sql.exec("SELECT finding_id, finding_text, decision FROM review_ledger ORDER BY finding_id").toArray()
       expect(rows).toEqual([{ finding_id: "F1", finding_text: "a real bug", decision: "deferred" }, { finding_id: "F2", finding_text: "a style point", decision: "declined" }])
     }).pipe(Effect.provide(layer))

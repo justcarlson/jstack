@@ -1,10 +1,12 @@
 import { Context, Effect, Layer, Ref, Schema } from "effect"
 import {
+  type EpicOption,
   type EpicSummary,
   type GateItem,
   type GateOutcome,
   type HindsightView,
   type LeaseView,
+  type SteerNote,
   type TasteRoundView,
   type WaveView,
 } from "./logic/types"
@@ -33,6 +35,12 @@ export interface SteerInput {
   readonly note: string
 }
 
+/** What the server answers to a steer: the epic and its new rev. */
+export interface SteerAck {
+  readonly epicId: string
+  readonly rev: number
+}
+
 /**
  * Everything the pages read and write, in view types. Logic modules depend on
  * this tag alone, so the browser, the terminal and the tests share them and
@@ -43,6 +51,10 @@ export class ExecutorAppClient extends Context.Service<
   {
     /** The newest active epic, or null when there is none. */
     readonly epic: Effect.Effect<EpicSummary | null, ClientError>
+    /** Epics a human can act on, newest first: not done, or still holding a pending gate. */
+    readonly epics: Effect.Effect<ReadonlyArray<EpicOption>, ClientError>
+    /** One epic by id, or null when the server does not know it. */
+    readonly epicStatus: (epicId: string) => Effect.Effect<EpicSummary | null, ClientError>
     readonly inbox: Effect.Effect<ReadonlyArray<GateItem>, ClientError>
     readonly tasteRound: (epicId: string) => Effect.Effect<TasteRoundView | null, ClientError>
     readonly waves: (epicId: string) => Effect.Effect<ReadonlyArray<WaveView>, ClientError>
@@ -50,7 +62,7 @@ export class ExecutorAppClient extends Context.Service<
     readonly hindsight: Effect.Effect<ReadonlyArray<HindsightView>, ClientError>
     readonly resolveGate: (input: ResolveGateInput) => Effect.Effect<void, ClientError>
     readonly pickTaste: (input: PickTasteInput) => Effect.Effect<TasteRoundView, ClientError>
-    readonly steer: (input: SteerInput) => Effect.Effect<void, ClientError>
+    readonly steer: (input: SteerInput) => Effect.Effect<SteerAck, ClientError>
   }
 >()("jstack/ui/ExecutorAppClient") {}
 
@@ -60,6 +72,7 @@ export class ExecutorAppClient extends Context.Service<
 interface DemoState {
   readonly stage: string
   readonly rev: number
+  readonly notes: ReadonlyArray<SteerNote>
   readonly gates: ReadonlyArray<GateItem>
   readonly round: TasteRoundView
   readonly picked: boolean
@@ -100,6 +113,7 @@ const demoEpic = (s: DemoState): EpicSummary => ({
   tasksDone: s.stage === "wave_running" ? 4 : 3,
   tasksTotal: 8,
   pendingDecisions: s.gates.length,
+  notes: s.notes,
 })
 
 const demoWaves = (): ReadonlyArray<WaveView> => [
@@ -174,6 +188,7 @@ const demoHindsight = (): ReadonlyArray<HindsightView> => [
 const initialDemo = (): DemoState => ({
   stage: "taste_pick",
   rev: 7,
+  notes: [],
   gates: [
     {
       id: "gate-1",
@@ -200,6 +215,8 @@ export const DemoExecutorAppClient = (latencyMillis = 0): Layer.Layer<ExecutorAp
       const pause = latencyMillis > 0 ? Effect.sleep(`${latencyMillis} millis`) : Effect.void
       return ExecutorAppClient.of({
         epic: Ref.get(state).pipe(Effect.map(demoEpic)),
+        epics: Ref.get(state).pipe(Effect.map((s) => [{ epicId: "epic-demo", title: demoEpic(s).title, status: "active", stage: s.stage }])),
+        epicStatus: (epicId) => Ref.get(state).pipe(Effect.map((s) => (epicId === "epic-demo" ? demoEpic(s) : null))),
         inbox: Ref.get(state).pipe(Effect.map((s) => s.gates)),
         tasteRound: () => Ref.get(state).pipe(Effect.map((s) => s.round)),
         waves: () => Effect.succeed(demoWaves()),
@@ -214,7 +231,17 @@ export const DemoExecutorAppClient = (latencyMillis = 0): Layer.Layer<ExecutorAp
             ),
             Effect.map((s) => s.round),
           ),
-        steer: () => pause.pipe(Effect.andThen(Ref.update(state, (s) => ({ ...s, rev: s.rev + 1 })))),
+        steer: ({ note }) =>
+          pause.pipe(
+            Effect.andThen(
+              Ref.updateAndGet(state, (s) => ({
+                ...s,
+                rev: s.rev + 1,
+                notes: [{ id: `n-${s.rev + 1}`, note, createdAt: "just now" }, ...s.notes].slice(0, 20),
+              })),
+            ),
+            Effect.map((s) => ({ epicId: "epic-demo", rev: s.rev })),
+          ),
       })
     }),
   )

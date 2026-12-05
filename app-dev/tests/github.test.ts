@@ -5,14 +5,8 @@ import { GitHubGateway } from "../../app/github"
 
 const world = () => {
   const urls: Array<string> = []
-  const ctx = {
-    signal: new AbortController().signal,
-    accounts: { github: { token: "t" } },
-    fetch: (input: string | URL | Request) => {
-      urls.push(String(input))
-      return Promise.resolve(new Response(JSON.stringify({ head: { sha: "abc" } })))
-    },
-  }
+  const fetch = (input: string | URL | Request) => (urls.push(String(input)), Promise.resolve(new Response(JSON.stringify({ head: { sha: "abc" } }))))
+  const ctx = { signal: new AbortController().signal, accounts: { github: { token: "t" } }, fetch }
   return { urls, layer: GitHubGateway.live(ctx, "https://api.test") }
 }
 

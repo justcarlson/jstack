@@ -18,6 +18,7 @@ export const ShellMessage = UiSchema.TaggedEnum({
   /** From the pages below: a gate settled, the taste round was picked. */
   ChangedGates: {},
   PickedTaste: {},
+  SteeredEpic: {},
 })
 
 export class LoadShell extends Command.Service<LoadShell>()("jstack/ui/LoadShell", {
@@ -101,6 +102,7 @@ export const ShellLogic = ShellDef.logic({
     ClearedLog: ($) => $.evolve({ log: [] }),
     ChangedGates: ($) => $.evolve({ log: pushLog($.model.log, "GateSettled") }).run(LoadShell.make()),
     PickedTaste: ($) => $.evolve({ log: pushLog($.model.log, "TasteShipped") }).run(LoadShell.make()),
+    SteeredEpic: ($) => $.evolve({ log: pushLog($.model.log, "SteerSent") }).run(LoadShell.make()),
   },
   subscriptions: () => [
     Subscription.make("shell-refresh", "10s", () =>

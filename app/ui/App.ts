@@ -106,6 +106,7 @@ export const App = Html.component(ShellLogic, { message: WebMessage })
               key: "inbox",
               onEmit: {
                 ChangedGates: () => ShellMessage.ChangedGates(),
+                SteeredEpic: () => ShellMessage.SteeredEpic(),
                 RequestedTab: ({ tab }) => WebMessage.NavigatedTab({ tab }),
               },
               fallback: (result) => (Predicate.isTagged(result, "Failure") ? failed(h) : loading(h)),

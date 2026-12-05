@@ -5,18 +5,11 @@ import type { SqlRow, SqlValue } from "apps"
 import { Effect } from "effect"
 import { EpicStore, type SqlExec, type SqlLike } from "../../app/store"
 
-const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql"].map((name) =>
-  readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"),
-)
+const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql"].map((name) => readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"))
 
-const toInput = (value: SqlValue): SQLInputValue =>
-  value instanceof ArrayBuffer ? new Uint8Array(value) : value
-const fromOutput = (value: SQLOutputValue): SqlValue => {
-  if (typeof value === "bigint") return Number(value)
-  return value instanceof Uint8Array ? new Uint8Array(value).buffer : value
-}
-const toRow = (row: Record<string, SQLOutputValue>): SqlRow =>
-  Object.fromEntries(Object.entries(row).map(([key, value]) => [key, fromOutput(value)]))
+const toInput = (value: SqlValue): SQLInputValue => (value instanceof ArrayBuffer ? new Uint8Array(value) : value)
+const fromOutput = (value: SQLOutputValue): SqlValue => (typeof value === "bigint" ? Number(value) : value instanceof Uint8Array ? new Uint8Array(value).buffer : value)
+const toRow = (row: Record<string, SQLOutputValue>): SqlRow => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, fromOutput(value)]))
 
 /** A fresh in-memory database with the real migration applied. */
 export const makeMemorySql = (): SqlLike => {
@@ -49,15 +42,8 @@ export const makeMemorySql = (): SqlLike => {
 
 /** One epic with one task. Returns the ids the tests need. */
 export const seedTask = Effect.gen(function* () {
-  const store = yield* EpicStore
-  const { epicId, taskIds } = yield* store.createEpic({
-    title: "epic",
-    goal: "goal",
-    tasks: [{ title: "task", fileScope: [] }],
-  })
-  const taskId = taskIds[0] ?? ""
-  return { epicId, taskId }
+  const { epicId, taskIds } = yield* (yield* EpicStore).createEpic({ title: "epic", goal: "goal", tasks: [{ title: "task", fileScope: [] }] })
+  return { epicId, taskId: taskIds[0] ?? "" }
 })
 
-export const sign = (body: string, secret: string): string =>
-  `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
+export const sign = (body: string, secret: string): string => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`

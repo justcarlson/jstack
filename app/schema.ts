@@ -139,6 +139,8 @@ export const TaskView = Schema.Struct({
   prUrl: Schema.NullOr(Schema.String),
 })
 
+export const SteerNote = Schema.Struct({ id: Schema.String, note: Schema.String, createdAt: Schema.String })
+
 export const StatusResult = Schema.Struct({
   epicId: Schema.String,
   title: Schema.String,
@@ -151,6 +153,8 @@ export const StatusResult = Schema.Struct({
   paused: Schema.Boolean,
   aborted: Schema.Boolean,
   wakeReason: Schema.NullOr(Schema.String),
+  /** The newest steer notes, newest first. */
+  notes: Schema.Array(SteerNote),
 })
 
 const Strings = Schema.Record(Schema.String, Schema.String)

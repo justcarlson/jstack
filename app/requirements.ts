@@ -22,7 +22,18 @@ export const github = defineProvider({
   },
 })
 
-export const requirements = { app: { accounts: { github } } }
+/** A personal token that only a signed-in human holds. No `hosts`: app code reads it as plain text to hash it. */
+export const humanOperator = defineProvider({
+  name: "human-operator",
+  auth: {
+    token: secrets({
+      label: "Operator token",
+      fields: object({ token: string({ minLength: 1, description: "A personal token that proves a human is at the console." }) }),
+    }),
+  },
+})
+
+export const requirements = { app: { accounts: { github } }, user: { accounts: { humanOperator: humanOperator.many() } } }
 
 export type Reads = QueryContext<typeof requirements>
 export type Writes = MutationContext<typeof requirements>

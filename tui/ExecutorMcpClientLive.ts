@@ -3,7 +3,20 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { Effect, Layer, Option, Ref, Schema, Semaphore } from "effect"
 import { ClientError, DemoExecutorAppClient, ExecutorAppClient } from "../app/ui/ExecutorAppClient"
-import type { TasteRoundView } from "../app/ui/logic/types"
+import {
+  ServerEpics,
+  ServerInbox,
+  ServerRound,
+  ServerStatus,
+  ServerSteer,
+  ServerTask,
+  actionable,
+  isDone,
+  pickDefault,
+  toOption,
+  toRound,
+  toSummary,
+} from "../app/ui/serverView"
 
 /**
  * The terminal's live `ExecutorAppClient`: Executor V2 over MCP Streamable HTTP.
@@ -279,53 +292,9 @@ export const makeTransport = (config: {
 
 /* ---------------------------------------------------------------- mapping */
 
-const Task = Schema.Struct({ id: Schema.String, title: Schema.String, status: Schema.String })
-const ServerStatus = Schema.Struct({
-  epicId: Schema.String,
-  title: Schema.String,
-  status: Schema.String,
-  stage: Schema.String,
-  mode: Schema.String,
-  rev: Schema.Number,
-  tasks: Schema.Array(Task),
-  pendingDecisions: Schema.Number,
-})
-const ServerEpics = Schema.Struct({
-  epics: Schema.Array(Schema.Struct({ epicId: Schema.String, status: Schema.String })),
-})
-const ServerInbox = Schema.Struct({
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      kind: Schema.String,
-      epicId: Schema.String,
-      taskId: Schema.NullOr(Schema.String),
-      note: Schema.String,
-    }),
-  ),
-})
-const ServerRound = Schema.Struct({
-  roundId: Schema.String,
-  epicId: Schema.String,
-  round: Schema.Number,
-  status: Schema.String,
-  brief: Schema.String,
-  pickedKey: Schema.NullOr(Schema.String),
-  variants: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      direction: Schema.String,
-      htmlPreview: Schema.String,
-      verifiedMobile: Schema.Boolean,
-      verifiedDesktop: Schema.Boolean,
-      chosen: Schema.Boolean,
-      family: Schema.NullOr(Schema.String),
-    }),
-  ),
-})
 const ServerWaves = Schema.Struct({
   waves: Schema.Array(
-    Schema.Struct({ waveId: Schema.String, ordinal: Schema.Number, status: Schema.String, tasks: Schema.Array(Task) }),
+    Schema.Struct({ waveId: Schema.String, ordinal: Schema.Number, status: Schema.String, tasks: Schema.Array(ServerTask) }),
   ),
 })
 const ServerLeases = Schema.Struct({
@@ -346,26 +315,6 @@ const ServerReport = Schema.Struct({
   latestDigest: Schema.NullOr(Schema.Struct({ digestId: Schema.String, createdAt: Schema.String, summary: Schema.String })),
 })
 
-/** A merged task counts as done: the server moves `done` to `merged` after the PR lands. */
-const isDone = (t: { readonly status: string }): boolean => t.status === "done" || t.status === "merged"
-
-const toRound = (round: typeof ServerRound.Type): TasteRoundView => ({
-  roundId: round.roundId,
-  epicId: round.epicId,
-  round: round.round,
-  status: round.status,
-  brief: round.brief,
-  pickedKey: round.pickedKey,
-  cards: round.variants.map((v) => ({
-    key: v.key,
-    direction: v.direction,
-    verified: v.verifiedMobile && v.verifiedDesktop,
-    chosen: v.chosen,
-    family: v.family,
-    preview: v.htmlPreview,
-  })),
-})
-
 export const makeMcpClient = (transport: Transport) => {
   const call = transport.callTool
   const refused = (envelope: Envelope) => fail(envelope.error?.message ?? "The server refused the call.")
@@ -375,27 +324,32 @@ export const makeMcpClient = (transport: Transport) => {
       : Effect.fail(refused(envelope))
   const read = <A, I>(tool: string, input: object, schema: Schema.Codec<A, I>) =>
     call(tool, input).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
-  const write = (tool: string, input: object) =>
-    call(tool, input).pipe(Effect.flatMap((envelope) => (envelope.ok ? Effect.void : Effect.fail(refused(envelope)))))
+  const run = <A, I>(tool: string, input: object, schema: Schema.Codec<A, I>) =>
+    call(tool, input).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
+  // Executor denies a gate to any caller without a human operator token. Say where a human clears it.
+  const gateRefusal = /blocked|denied|forbidden|not allowed|approval|HumanGateRequiredError/i
+  const GATE_GUIDANCE = "Clear gates in the Soft Linen web UI (or use a personal operator token)."
+  const statusOf = (epicId: string) =>
+    call("status", { epic_id: epicId }).pipe(
+      Effect.flatMap((envelope) =>
+        !envelope.ok && envelope.error?.tag === "NotFoundError"
+          ? Effect.succeed(null)
+          : unwrap(ServerStatus, envelope).pipe(Effect.map(toSummary)),
+      ),
+    )
+  const listed = Effect.all({ list: read("list_epics", {}, ServerEpics), gates: read("inbox", {}, ServerInbox) }).pipe(
+    Effect.map(({ list, gates }) => actionable(list.epics, new Set(gates.items.map((i) => i.epicId)))),
+  )
 
   return ExecutorAppClient.of({
-    epic: Effect.gen(function* () {
-      const { epics } = yield* read("list_epics", {}, ServerEpics)
-      const active = epics.find((e) => e.status !== "done" && e.status !== "aborted")
-      if (active === undefined) return null
-      const s = yield* read("status", { epic_id: active.epicId }, ServerStatus)
-      return {
-        epicId: s.epicId,
-        title: s.title,
-        status: s.status,
-        stage: s.stage,
-        mode: s.mode,
-        rev: s.rev,
-        tasksDone: s.tasks.filter(isDone).length,
-        tasksTotal: s.tasks.length,
-        pendingDecisions: s.pendingDecisions,
-      }
-    }),
+    epic: listed.pipe(
+      Effect.flatMap((epics) => {
+        const pick = pickDefault(epics)
+        return pick === undefined ? Effect.succeed(null) : statusOf(pick.epicId)
+      }),
+    ),
+    epics: listed.pipe(Effect.map((epics) => epics.map(toOption))),
+    epicStatus: statusOf,
     inbox: read("inbox", {}, ServerInbox).pipe(
       Effect.map(({ items }) => items.map((i) => ({ id: i.id, kind: i.kind, epicId: i.epicId, taskId: i.taskId, title: i.note, note: i.kind }))),
     ),
@@ -459,13 +413,21 @@ export const makeMcpClient = (transport: Transport) => {
           : [{ digestId: latestDigest.digestId, createdAt: latestDigest.createdAt, title: "Nightly digest", summary: latestDigest.summary, categories: topCategories }],
       ),
     ),
-    resolveGate: ({ id, outcome, note }) => write("resolve_gate", { decision_id: id, outcome, note }),
-    pickTaste: (input) =>
-      write("pick_taste", { epic_id: input.epicId, round_id: input.roundId, variant_key: input.variantKey, steer: input.steer }).pipe(
-        Effect.flatMap(() => read("get_taste_round", { epic_id: input.epicId, round_id: input.roundId }, ServerRound)),
-        Effect.map(toRound),
+    resolveGate: ({ id, outcome, note }) =>
+      call("resolve_gate", { decision_id: id, outcome, note }).pipe(
+        // A tool-level refusal arrives as a ClientError; an HTTP 401 or 403 never matches the pattern.
+        Effect.catchTag("ClientError", (e) => Effect.fail(gateRefusal.test(e.message) ? fail(GATE_GUIDANCE) : e)),
+        Effect.flatMap((envelope) =>
+          envelope.ok ? Effect.void : Effect.fail(gateRefusal.test(envelope.error?.message ?? "") ? fail(GATE_GUIDANCE) : refused(envelope)),
+        ),
       ),
-    steer: ({ epicId, rev, note }) => write("steer", { epic_id: epicId, expected_rev: rev, note }),
+    pickTaste: (input) =>
+      run(
+        "pick_taste",
+        { epic_id: input.epicId, round_id: input.roundId, variant_key: input.variantKey, steer: input.steer },
+        ServerRound,
+      ).pipe(Effect.map(toRound)),
+    steer: ({ epicId, rev, note }) => run("steer", { epic_id: epicId, expected_rev: rev, note }, ServerSteer),
   })
 }
 

@@ -245,6 +245,7 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
             key: "inbox",
             onEmit: {
               ChangedGates: () => ShellMessage.ChangedGates(),
+              SteeredEpic: () => ShellMessage.SteeredEpic(),
               RequestedTab: ({ tab }) => ShellMessage.SelectedTab({ tab }),
             },
           }),

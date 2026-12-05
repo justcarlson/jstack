@@ -15,21 +15,17 @@ const world = () => {
 
 const epic = (scope: string[], approved = true) =>
   Effect.gen(function* () {
-    const store = yield* EpicStore
-    const { epicId, taskIds } = yield* store.createEpic({ title: "e", goal: "g", tasks: [{ title: "t", fileScope: scope }] })
+    const { epicId, taskIds } = yield* (yield* EpicStore).createEpic({ title: "e", goal: "g", tasks: [{ title: "t", fileScope: scope }] })
     if (approved) yield* (yield* EpicLifecycle).advance(epicId, { kind: "approve_plan" })
     return { epicId, taskId: taskIds[0] ?? "" }
   })
 
-const claim = (taskId: string, runnerId: string, ttlSeconds = 60) =>
-  Effect.flatMap(PullHarness, (h) => h.claim({ taskId, runnerId, harness: "generic", ttlSeconds }))
+const claim = (taskId: string, runnerId: string, ttlSeconds = 60) => Effect.flatMap(PullHarness, (h) => h.claim({ taskId, runnerId, harness: "generic", ttlSeconds }))
 
 describe("PullHarness", () => {
   it.effect("hands out disjoint scopes, refuses an overlap, and frees the scope on release", () => Effect.gen(function* () {
       const harness = yield* PullHarness
-      const a = yield* epic(["app/a"])
-      const b = yield* epic(["app/a/deep"])
-      const c = yield* epic(["app/c"])
+      const [a, b, c] = [yield* epic(["app/a"]), yield* epic(["app/a/deep"]), yield* epic(["app/c"])]
       const lease = yield* claim(a.taskId, "r1")
       yield* claim(c.taskId, "r2")
       expect(yield* Effect.flip(claim(b.taskId, "r3"))).toMatchObject({ _tag: "LeaseConflictError", paths: ["app/a/deep"] })
@@ -56,9 +52,7 @@ describe("PullHarness", () => {
     }).pipe(Effect.provide(world())))
 
   it.effect("completes only with the lease holder's runner_id and a proof for exactly this head", () => Effect.gen(function* () {
-      const harness = yield* PullHarness
-      const verifier = yield* ProofVerifier
-      const { taskId } = yield* epic(["app/a"])
+      const [harness, verifier, { taskId }] = [yield* PullHarness, yield* ProofVerifier, yield* epic(["app/a"])]
       yield* claim(taskId, "r1")
       yield* verifier.submit({ taskId, headSha: "h1", verifyExitCode: 0, level: "L1", summary: "" })
       expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1" }))).toMatchObject({ _tag: "LeaseConflictError" })
@@ -69,10 +63,7 @@ describe("PullHarness", () => {
     }).pipe(Effect.provide(world())))
 
   it.effect("completes an unleased task without a runner_id, and refuses claims while paused or waiting", () => Effect.gen(function* () {
-      const harness = yield* PullHarness
-      const lifecycle = yield* EpicLifecycle
-      const verifier = yield* ProofVerifier
-      const { epicId, taskId } = yield* epic(["app/a"], false)
+      const [harness, lifecycle, verifier, { epicId, taskId }] = [yield* PullHarness, yield* EpicLifecycle, yield* ProofVerifier, yield* epic(["app/a"], false)]
       yield* verifier.submit({ taskId, headSha: "h1", verifyExitCode: 0, level: "L1", summary: "" })
       yield* lifecycle.advance(epicId, { kind: "pause" })
       expect(yield* Effect.flip(claim(taskId, "r1"))).toMatchObject({ _tag: "EpicStoppedError" })
@@ -82,15 +73,12 @@ describe("PullHarness", () => {
     }).pipe(Effect.provide(world())))
 
   it.effect("abort releases live leases and reopens their tasks", () => Effect.gen(function* () {
-      const harness = yield* PullHarness
-      const lifecycle = yield* EpicLifecycle
-      const { epicId, taskId } = yield* epic(["app/a"])
+      const [harness, lifecycle, { epicId, taskId }] = [yield* PullHarness, yield* EpicLifecycle, yield* epic(["app/a"])]
       const lease = yield* claim(taskId, "r1")
       yield* lifecycle.advance(epicId, { kind: "abort" })
       expect((yield* harness.list(epicId))[0]?.status).not.toBe("active")
       expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r1", ttlSeconds: 60 }))).toMatchObject({ _tag: "LeaseExpiredError" })
       expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1" }))).toMatchObject({ _tag: "EpicStoppedError" })
-      const status = yield* (yield* EpicStore).epicStatus(epicId)
-      expect(status.tasks[0]?.status).toBe("open")
+      expect((yield* (yield* EpicStore).epicStatus(epicId)).tasks[0]?.status).toBe("open")
     }).pipe(Effect.provide(world())))
 })
