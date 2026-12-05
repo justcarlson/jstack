@@ -11,11 +11,7 @@ import { makeMemorySql, seedTask } from "./helpers"
 const world = (head: string) => {
   const merges: Array<{ repo: string; pr: number; sha: string }> = []
   const store = EpicStore.layer(makeMemorySql())
-  const layer = Layer.mergeAll(
-    store,
-    ProofVerifier.layer.pipe(Layer.provide(store)),
-    GitHubGateway.fake({ headSha: head, merges }),
-  )
+  const layer = Layer.mergeAll(store, ProofVerifier.layer.pipe(Layer.provide(store)), GitHubGateway.fake({ headSha: head, merges }))
   return { merges, layer }
 }
 

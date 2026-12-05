@@ -11,11 +11,7 @@ const SECRET = "hook-secret"
 const world = () => {
   const sql = makeMemorySql()
   const store = EpicStore.layer(sql)
-  const layer = Layer.mergeAll(
-    store,
-    ProofVerifier.layer.pipe(Layer.provide(store)),
-    PrBabysitter.layer.pipe(Layer.provide(store)),
-  )
+  const layer = Layer.mergeAll(store, ProofVerifier.layer.pipe(Layer.provide(store)), PrBabysitter.layer.pipe(Layer.provide(store)))
   return { sql, layer }
 }
 
@@ -39,16 +35,13 @@ const watched = Effect.gen(function* () {
 })
 
 describe("PrBabysitter", () => {
-  it.effect("rejects a missing, wrong or changed webhook signature and accepts the right one", () =>
-    Effect.gen(function* () {
+  it.effect("rejects a missing, wrong or changed webhook signature and accepts the right one", () => Effect.gen(function* () {
       yield* verifyGithubSignature("{}", sign("{}", SECRET), SECRET)
       for (const [body, header] of [["{}", undefined], ["{}", sign("{}", "other")], ['{"a":1}', sign("{}", SECRET)]] as const)
         expect(yield* Effect.flip(verifyGithubSignature(body, header, SECRET))).toBeInstanceOf(InvalidInputError)
-    }),
-  )
+    }))
 
-  it.effect("moves open, ready, blocked and merged; neutral and skipped checks pass; stale heads and reviews are ignored", () =>
-    Effect.gen(function* () {
+  it.effect("moves open, ready, blocked and merged; neutral and skipped checks pass; stale heads and reviews are ignored", () => Effect.gen(function* () {
       const { babysitter } = yield* watched
       expect((yield* babysitter.advance("check_suite", suite("old", "failure"))).state).toBe("open")
       yield* babysitter.advance("check_suite", suite("h1", "neutral"))
@@ -59,11 +52,9 @@ describe("PrBabysitter", () => {
       expect((yield* babysitter.advance("check_suite", suite("h1", "failure"))).state).toBe("blocked")
       expect((yield* babysitter.advance("check_suite", suite("h1", "success", 2))).state).toBe("blocked")
       expect((yield* babysitter.advance("pull_request", pull("closed", "h1", true))).state).toBe("merged")
-    }).pipe(Effect.provide(world().layer)),
-  )
+    }).pipe(Effect.provide(world().layer)))
 
-  it.effect("keeps one review state per reviewer: another approval or a comment never clears requested changes", () =>
-    Effect.gen(function* () {
+  it.effect("keeps one review state per reviewer: another approval or a comment never clears requested changes", () => Effect.gen(function* () {
       const { babysitter } = yield* watched
       yield* babysitter.advance("check_suite", suite("h1", "success"))
       yield* babysitter.advance("pull_request_review", review("CHANGES_REQUESTED", "h1", "submitted", "alice"))
@@ -73,8 +64,7 @@ describe("PrBabysitter", () => {
       expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h0", "dismissed", "Alice"))).state).toBe("blocked")
       expect((yield* babysitter.advance("pull_request_review", review("COMMENTED", null, "submitted", null))).state).toBe("blocked")
       expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1", "submitted", "alice"))).state).toBe("ready")
-    }).pipe(Effect.provide(world().layer)),
-  )
+    }).pipe(Effect.provide(world().layer)))
 
   it.effect("reopens a closed PR, and a re-watch at a new head keeps the watch id and one live gate", () => {
     const { sql, layer } = world()

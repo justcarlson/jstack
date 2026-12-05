@@ -19,16 +19,12 @@ const world = (replies: Array<string | ModelCallError>) => {
   const sql = makeMemorySql()
   const calls = { count: 0 }
   const store = EpicStore.layer(sql)
-  const council = CouncilEngine.layer.pipe(
-    Layer.provide(Layer.merge(store, ModelClient.scripted(replies, calls))),
-  )
+  const council = CouncilEngine.layer.pipe(Layer.provide(Layer.merge(store, ModelClient.scripted(replies, calls))))
   return { sql, calls, layer: Layer.merge(store, council) }
 }
 
 const review = (taskId: string, author: string, reviewer: string) =>
-  Effect.flatMap(CouncilEngine, (engine) =>
-    engine.run({ taskId, authorModel: author, reviewerModel: reviewer, round: 1, diff: "diff" }),
-  )
+  Effect.flatMap(CouncilEngine, (engine) => engine.run({ taskId, authorModel: author, reviewerModel: reviewer, round: 1, diff: "diff" }))
 
 describe("council", () => {
   it("puts models of one vendor in one family", () => {
