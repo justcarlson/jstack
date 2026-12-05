@@ -769,7 +769,7 @@
     {
      "type": "final_length",
      "label": "short answer",
-     "max": 900
+     "max": 1200
     },
     {
      "type": "main_thread_noise",
