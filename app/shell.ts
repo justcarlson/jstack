@@ -3,8 +3,13 @@ import { Effect, Layer, Schema } from "effect"
 import { CouncilEngine, ModelClient } from "./council"
 import { GitHubGateway } from "./github"
 import { PrBabysitter } from "./babysit"
+import { EpicLifecycle } from "./epic-lifecycle"
+import { HindsightService } from "./hindsight"
 import { ProofVerifier } from "./proof"
+import { PullHarness } from "./pull-harness"
 import { type ExecutorCtx, EpicStore } from "./store"
+import { TasteFanout, TasteVerifier } from "./taste-fanout"
+import { EpicViews } from "./views"
 
 /** The plain-JSON answer every tool returns. No Effect type crosses this boundary. */
 export interface Envelope {
@@ -50,6 +55,11 @@ export type JstackServices =
   | GitHubGateway
   | PrBabysitter
   | CouncilEngine
+  | EpicLifecycle
+  | TasteFanout
+  | PullHarness
+  | HindsightService
+  | EpicViews
 
 /** Wire every service over one invocation's plain context. */
 export const liveLayer = (
@@ -58,11 +68,17 @@ export const liveLayer = (
 ): Layer.Layer<JstackServices> => {
   const store = EpicStore.layer(ctx.sql)
   const models = ModelClient.http(ctx, options.modelBase)
+  const proof = ProofVerifier.layer.pipe(Layer.provide(store))
   return Layer.mergeAll(
     store,
-    ProofVerifier.layer.pipe(Layer.provide(store)),
+    proof,
     GitHubGateway.live(ctx, options.githubApi),
     PrBabysitter.layer.pipe(Layer.provide(store)),
     CouncilEngine.layer.pipe(Layer.provide(Layer.merge(store, models))),
+    EpicLifecycle.layer.pipe(Layer.provide(store)),
+    TasteFanout.layer.pipe(Layer.provide(Layer.mergeAll(store, models, TasteVerifier.static))),
+    PullHarness.layer.pipe(Layer.provide(Layer.merge(store, proof))),
+    HindsightService.layer.pipe(Layer.provide(store)),
+    EpicViews.layer.pipe(Layer.provide(store)),
   )
 }

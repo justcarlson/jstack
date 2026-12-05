@@ -23,8 +23,8 @@ const repository = { full_name: "o/r" }
 const check = (kind: "check_suite" | "check_run", sha: string, conclusion: string | null, id = 1) =>
   JSON.stringify({ action: "completed", repository, [kind]: { id, head_sha: sha, conclusion, pull_requests: [{ number: 7 }] } })
 const suite = (sha: string, conclusion: string | null, id = 1) => check("check_suite", sha, conclusion, id)
-const review = (state: string, commit_id?: string, action = "submitted") =>
-  JSON.stringify({ action, repository, pull_request: { number: 7, head: { sha: "h1" } }, review: { state, commit_id } })
+const review = (state: string, commit_id?: string, action = "submitted", login = "alice") =>
+  JSON.stringify({ action, repository, pull_request: { number: 7, head: { sha: "h1" } }, review: { state, commit_id, user: { login } } })
 const pull = (action: string, sha: string, merged = false) =>
   JSON.stringify({ action, repository, pull_request: { number: 7, merged, head: { sha } } })
 const at = (headSha: string) => ({ repo: "o/r", prNumber: 7, headSha })
@@ -59,6 +59,18 @@ describe("PrBabysitter", () => {
       expect((yield* babysitter.advance("check_suite", suite("h1", "failure"))).state).toBe("blocked")
       expect((yield* babysitter.advance("check_suite", suite("h1", "success", 2))).state).toBe("blocked")
       expect((yield* babysitter.advance("pull_request", pull("closed", "h1", true))).state).toBe("merged")
+    }).pipe(Effect.provide(world().layer)),
+  )
+
+  it.effect("keeps one review state per reviewer: another approval or a comment never clears requested changes", () =>
+    Effect.gen(function* () {
+      const { babysitter } = yield* watched
+      yield* babysitter.advance("check_suite", suite("h1", "success"))
+      yield* babysitter.advance("pull_request_review", review("CHANGES_REQUESTED", "h1", "submitted", "alice"))
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1", "submitted", "bob"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("COMMENTED", "h1", "submitted", "alice"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h1", "dismissed", "bob"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1", "submitted", "alice"))).state).toBe("ready")
     }).pipe(Effect.provide(world().layer)),
   )
 

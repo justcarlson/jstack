@@ -76,6 +76,14 @@ const DecisionRow = Schema.Struct({
 const CountRow = Schema.Struct({ n: Schema.Number })
 const IdRow = Schema.Struct({ id: Schema.String })
 
+const LifecycleRow = Schema.Struct({
+  mode: Schema.String,
+  stage: Schema.String,
+  paused: Schema.Number,
+  aborted: Schema.Number,
+  wake_reason: Schema.NullOr(Schema.String),
+})
+const decodeLifecycle = Schema.decodeUnknownEffect(Schema.Array(LifecycleRow))
 const decodeEpics = Schema.decodeUnknownEffect(Schema.Array(EpicRow))
 const decodeTasks = Schema.decodeUnknownEffect(Schema.Array(TaskRow))
 const decodeProofs = Schema.decodeUnknownEffect(Schema.Array(ProofRow))
@@ -146,6 +154,21 @@ export const bindMergeGate = (
 export interface NewTask {
   readonly title: string
   readonly fileScope: ReadonlyArray<string>
+  /** `ui` tasks trigger a taste showcase before their wave opens. */
+  readonly surface?: "ui" | "backend"
+}
+
+/** The paths where two tasks of one wave overlap. Empty means the scopes are disjoint. */
+export const findScopeClash = (
+  tasks: ReadonlyArray<NewTask>,
+): { readonly paths: ReadonlyArray<string>; readonly left: string; readonly right: string } | undefined => {
+  for (const [i, left] of tasks.entries()) {
+    for (const right of tasks.slice(i + 1)) {
+      const paths = left.fileScope.flatMap((a) => right.fileScope.filter((b) => scopesOverlap(a, b)))
+      if (paths.length > 0) return { paths, left: left.title, right: right.title }
+    }
+  }
+  return undefined
 }
 
 export class EpicStore extends Context.Service<
@@ -164,6 +187,7 @@ export class EpicStore extends Context.Service<
     readonly createEpic: (input: {
       readonly title: string
       readonly goal: string
+      readonly mode?: "default" | "full_auto"
       readonly tasks: ReadonlyArray<NewTask>
     }) => Effect.Effect<
       { epicId: string; waveId: string; taskIds: ReadonlyArray<string> },
@@ -177,9 +201,16 @@ export class EpicStore extends Context.Service<
         rev: number
         tasks: ReadonlyArray<{ id: string; title: string; status: string; prUrl: string | null }>
         pendingDecisions: number
+        mode: string
+        stage: string
+        paused: boolean
+        aborted: boolean
+        wakeReason: string | null
       },
       NotFoundError | StoreError
     >
+    /** The newest epic that is neither done nor aborted. */
+    readonly latestActiveEpic: Effect.Effect<string, NotFoundError | StoreError>
     readonly steer: (
       epicId: string,
       expectedRev: number,
@@ -281,21 +312,17 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
   const createEpic = Effect.fn("jstack.createEpic")(function* (input: {
     readonly title: string
     readonly goal: string
+    readonly mode?: "default" | "full_auto"
     readonly tasks: ReadonlyArray<NewTask>
   }) {
-    for (const [i, left] of input.tasks.entries()) {
-      for (const right of input.tasks.slice(i + 1)) {
-        const clash = left.fileScope.flatMap((a) =>
-          right.fileScope.filter((b) => scopesOverlap(a, b)),
-        )
-        if (clash.length > 0) {
-          return yield* new ScopeConflictError({
-            paths: clash,
-            message: `tasks "${left.title}" and "${right.title}" overlap in one wave`,
-          })
-        }
-      }
+    const clash = findScopeClash(input.tasks)
+    if (clash !== undefined) {
+      return yield* new ScopeConflictError({
+        paths: clash.paths,
+        message: `tasks "${clash.left}" and "${clash.right}" overlap in one wave`,
+      })
     }
+    const mode = input.mode ?? "default"
     const now = yield* stamp
     const epicId = yield* newId
     const waveId = yield* newId
@@ -303,10 +330,13 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     for (const _task of input.tasks) taskIds.push(yield* newId)
     yield* transact((tx) => {
       tx.exec(
-        "INSERT INTO epics (id, title, goal, status, rev, created_at, updated_at) VALUES (?, ?, ?, 'active', 1, ?, ?)",
+        "INSERT INTO epics (id, title, goal, status, rev, mode, stage, created_at, updated_at) VALUES (?, ?, ?, 'active', 1, ?, ?, ?, ?)",
         epicId,
         input.title,
         input.goal,
+        mode,
+        // Full-auto may not open a wave before its plan passes council.
+        mode === "full_auto" ? "council_pending" : "planning",
         now,
         now,
       )
@@ -318,12 +348,13 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       )
       for (const [i, task] of input.tasks.entries()) {
         tx.exec(
-          "INSERT INTO tasks (id, epic_id, wave_id, title, status, file_scope, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?)",
+          "INSERT INTO tasks (id, epic_id, wave_id, title, status, file_scope, surface, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?)",
           taskIds[i] ?? "",
           epicId,
           waveId,
           task.title,
           JSON.stringify(task.fileScope),
+          task.surface ?? "backend",
           now,
           now,
         )
@@ -348,6 +379,11 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       "SELECT COUNT(*) AS n FROM decisions WHERE epic_id = ? AND status = 'pending'",
       epicId,
     )
+    const lifecycle = (yield* all(
+      decodeLifecycle,
+      "SELECT mode, stage, paused, aborted, wake_reason FROM epics WHERE id = ?",
+      epicId,
+    ))[0]
     return {
       epicId: epic.id,
       title: epic.title,
@@ -355,7 +391,22 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       rev: epic.rev,
       tasks: tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, prUrl: t.pr_url })),
       pendingDecisions: pending[0]?.n ?? 0,
+      mode: lifecycle?.mode ?? "default",
+      stage: lifecycle?.stage ?? "planning",
+      paused: lifecycle?.paused === 1,
+      aborted: lifecycle?.aborted === 1,
+      wakeReason: lifecycle?.wake_reason ?? null,
     }
+  })
+
+  const latestActiveEpic = Effect.gen(function* () {
+    const rows = yield* all(
+      decodeIds,
+      "SELECT id FROM epics WHERE status = 'active' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    const row = rows[0]
+    if (row === undefined) return yield* new NotFoundError({ entity: "epic", id: "latest", message: "no active epic" })
+    return row.id
   })
 
   const steer = Effect.fn("jstack.steer")(function* (epicId: string, expectedRev: number, note: string) {
@@ -546,7 +597,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
       for (const [i, finding] of findings.entries()) {
         const minor = finding.severity === "minor" || finding.severity === "nit"
         tx.exec(
-          "INSERT INTO review_ledger (id, task_id, finding_id, finding_text, reviewer, round, severity, decision, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO review_ledger (id, task_id, finding_id, finding_text, reviewer, round, severity, category, decision, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           ids[i] ?? "",
           taskId,
           finding.id,
@@ -554,6 +605,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
           reviewer,
           round,
           finding.severity,
+          finding.category ?? "uncategorized",
           minor ? "declined" : "deferred",
           minor ? "minor or nit" : "awaiting author triage",
           now,
@@ -586,6 +638,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     transact,
     createEpic,
     epicStatus,
+    latestActiveEpic,
     steer,
     inbox,
     taskEpic,

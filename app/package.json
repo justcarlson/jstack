@@ -1,7 +1,11 @@
 {
   "name": "@justcarlson/jstack",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
+  "description": "Executor app that runs epics through council review, proof, pull-mode runners and a guarded merge.",
+  "license": "MIT",
   "type": "module",
+  "repository": { "type": "git", "url": "git+https://github.com/justcarlson/jstack.git", "directory": "app" },
+  "files": ["*.ts", "migrations", "skills", "ui"],
   "executor": { "title": "jstack" },
   "dependencies": { "apps": "0.0.1-beta.148", "effect": "4.2.0" },
   "overrides": { "effect": "4.2.0" }

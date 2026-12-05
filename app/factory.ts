@@ -1,50 +1,62 @@
-import {
-  bearer,
-  defineApp,
-  defineProvider,
-  mutation,
-  type MutationContext,
-  object,
-  query,
-  type QueryContext,
-  router,
-  secrets,
-  string,
-} from "apps"
+import { appCron, defineApp, mutation, query, router } from "apps"
 import { always, never } from "apps/operations/approval"
 import { Effect, Layer } from "effect"
 import { PrBabysitter } from "./babysit"
 import { CouncilEngine } from "./council"
 import { mergeWavePr } from "./merge"
 import { lintPrBody } from "./lint-pr"
+import { epicLifecycleWorkflow, EpicLifecycle } from "./epic-lifecycle"
+import { HindsightService } from "./hindsight"
 import { ProofVerifier } from "./proof"
+import { PullHarness } from "./pull-harness"
+import { type AppWrites, type Reads, requirements, type Writes } from "./requirements"
+import { TasteFanout, tasteFanoutWorkflow } from "./taste-fanout"
+import { EpicViews } from "./views"
 import {
+  AdvanceEpicInput,
   AdvancePrInput,
   BabysitResult,
+  ClaimTaskInput,
+  ClaimView,
+  CompleteInput,
   CompleteTaskResult,
   CouncilResult,
   CouncilVerdict,
+  DigestInput,
+  DigestView,
   EmptyInput,
+  EpicListResult,
   Envelope,
-  EpicIdInput,
   GateResult,
+  HeartbeatInput,
   InboxResult,
+  LaunchTasteInput,
+  LeaseListResult,
+  LeaseView,
   LintPrInput,
   LintResult,
+  ListLeasesInput,
   MergeGuardedInput,
   MergeResult,
+  OptionalEpicInput,
+  PickTasteInput,
   ProofResult,
   RecordCouncilInput,
+  ReleaseInput,
+  ReleaseResult,
   ReportResult,
   ResolveGateInput,
+  RoundInput,
   RunCouncilInput,
+  StageView,
   StartEpicInput,
   StartEpicResult,
   StatusResult,
   SteerInput,
   SteerResult,
   SubmitProofInput,
-  TaskIdInput,
+  TasteRoundView,
+  WaveListResult,
   WatchPrInput,
   WatchResult,
 } from "./schema"
@@ -52,25 +64,6 @@ import { InvalidInputError } from "./errors"
 import { Schema } from "effect"
 import { liveLayer, runJson, type JstackServices } from "./shell"
 import { type ExecutorCtx, EpicStore } from "./store"
-
-const github = defineProvider({
-  name: "github",
-  hosts: ["api.github.com"],
-  auth: {
-    token: secrets({
-      label: "GitHub token",
-      fields: object({
-        token: string({ description: "A fine-grained token with pull request write access." }),
-      }),
-      request: ({ token }) => bearer(token),
-    }),
-  },
-})
-
-const requirements = { app: { accounts: { github } } }
-
-type Reads = QueryContext<typeof requirements>
-type Writes = MutationContext<typeof requirements>
 
 export interface JstackOptions {
   /** GitHub API root. Tests point it at a fake. */
@@ -84,7 +77,7 @@ export interface JstackOptions {
 const decodeVerdictInput = Schema.decodeUnknownEffect(CouncilVerdict)
 
 export const createJstackApp = (options: JstackOptions) => {
-  const bind = (ctx: Reads | Writes): { ctx: ExecutorCtx; layer: Layer.Layer<JstackServices> } => {
+  const bind = (ctx: Reads | Writes | AppWrites): { ctx: ExecutorCtx; layer: Layer.Layer<JstackServices> } => {
     const account = ctx.app.accounts.github
     const plain: ExecutorCtx = {
       sql: ctx.sql,
@@ -101,24 +94,37 @@ export const createJstackApp = (options: JstackOptions) => {
     effect: Effect.Effect<A, E, JstackServices>,
   ) => runJson(codec, effect, bind(ctx).layer, ctx.signal)
   const writes = <A, I, E extends { readonly _tag: string; readonly message: string }>(
-    ctx: Writes,
+    ctx: Writes | AppWrites,
     codec: Schema.Codec<A, I>,
     effect: Effect.Effect<A, E, JstackServices>,
   ) => runJson(codec, effect, bind(ctx).layer, ctx.signal)
 
   const startEpic = mutation(
-    { input: StartEpicInput, output: Envelope, description: "Create an epic with one wave of tasks. Refuses overlapping file scopes." },
+    { input: StartEpicInput, output: Envelope, description: "Create an epic with one wave of tasks. Refuses overlapping file scopes. Mode default stops at a plan; full_auto goes to the council gate." },
     (ctx: Writes, input) =>
       writes(
         ctx,
         StartEpicResult,
-        Effect.flatMap(EpicStore, (store) =>
-          store.createEpic({
+        Effect.gen(function* () {
+          const store = yield* EpicStore
+          if (input.mode !== "default" && input.mode !== "full_auto") {
+            return yield* new InvalidInputError({ message: "mode must be default or full_auto" })
+          }
+          const mode = input.mode
+          if (input.tasks.some((task) => task.surface !== "ui" && task.surface !== "backend")) {
+            return yield* new InvalidInputError({ message: "surface must be ui or backend" })
+          }
+          return yield* store.createEpic({
             title: input.title,
             goal: input.goal,
-            tasks: input.tasks.map((task) => ({ title: task.title, fileScope: task.file_scope })),
-          }),
-        ),
+            mode,
+            tasks: input.tasks.map((task) => ({
+              title: task.title,
+              fileScope: task.file_scope,
+              surface: task.surface === "ui" ? "ui" : "backend",
+            })),
+          })
+        }),
       ),
   )
 
@@ -133,9 +139,21 @@ export const createJstackApp = (options: JstackOptions) => {
   )
 
   const epicStatus = query(
-    { input: EpicIdInput, output: Envelope, description: "Show an epic with its tasks and open decisions." },
+    {
+      input: OptionalEpicInput,
+      output: Envelope,
+      description: "Show an epic with its stage, tasks and open decisions. Omit epic_id for the newest active epic.",
+    },
     (ctx: Reads, input) =>
-      reads(ctx, StatusResult, Effect.flatMap(EpicStore, (store) => store.epicStatus(input.epic_id))),
+      reads(
+        ctx,
+        StatusResult,
+        Effect.gen(function* () {
+          const store = yield* EpicStore
+          const epicId = input.epic_id ?? (yield* store.latestActiveEpic)
+          return yield* store.epicStatus(epicId)
+        }),
+      ),
   )
 
   const inbox = query(
@@ -149,8 +167,12 @@ export const createJstackApp = (options: JstackOptions) => {
   )
 
   const report = query(
-    { input: EmptyInput, output: Envelope, description: "Count epics, tasks, findings and verified proofs." },
-    (ctx: Reads) => reads(ctx, ReportResult, Effect.flatMap(EpicStore, (store) => store.report)),
+    {
+      input: EmptyInput,
+      output: Envelope,
+      description: "Count epics, tasks, findings and proofs, plus live leases, top finding categories and the latest digest.",
+    },
+    (ctx: Reads) => reads(ctx, ReportResult, Effect.flatMap(HindsightService, (hindsight) => hindsight.report)),
   )
 
   const lintPr = query(
@@ -274,22 +296,18 @@ export const createJstackApp = (options: JstackOptions) => {
 
   const completeTask = mutation(
     {
-      input: TaskIdInput,
+      input: CompleteInput,
       output: Envelope,
-      description: "Mark a task done. Needs a verified proof for exactly this head SHA.",
+      description:
+        "Mark a task done. Needs a verified proof for exactly this head SHA. A leased task needs the runner_id that holds the lease.",
     },
     (ctx: Writes, input) =>
       writes(
         ctx,
         CompleteTaskResult,
-        Effect.gen(function* () {
-          const verifier = yield* ProofVerifier
-          const store = yield* EpicStore
-          yield* verifier.verify(input.task_id, input.head_sha)
-          const now = yield* store.stamp
-          yield* store.run("UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ?", now, input.task_id)
-          return { taskId: input.task_id, status: "done" }
-        }),
+        Effect.flatMap(PullHarness, (harness) =>
+          harness.complete({ taskId: input.task_id, headSha: input.head_sha, runnerId: input.runner_id }),
+        ),
       ),
   )
 
@@ -334,6 +352,163 @@ export const createJstackApp = (options: JstackOptions) => {
       ),
   )
 
+  const advanceEpic = mutation(
+    {
+      input: AdvanceEpicInput,
+      output: Envelope,
+      description:
+        "Apply one lifecycle event (plan_published, council_round, approve_plan, log_decision, attempt_failed, record_premise, hard_gate, blocked, wave_done, pause, resume, abort). Returns the new stage.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        StageView,
+        Effect.flatMap(EpicLifecycle, (lifecycle) => lifecycle.advance(input.epic_id, input.event)),
+      ),
+  )
+
+  const launchTasteShowcase = mutation(
+    {
+      input: LaunchTasteInput,
+      output: Envelope,
+      description:
+        "Fan a UI brief out across at least two model families, verify each variant at 390x844 and 1280x900, and wake the human to pick blind.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        TasteRoundView,
+        Effect.flatMap(TasteFanout, (fanout) =>
+          fanout.launch({ epicId: input.epic_id, brief: input.brief, models: input.models, count: input.count }),
+        ),
+      ),
+  )
+
+  const pickTaste = mutation(
+    {
+      input: PickTasteInput,
+      output: Envelope,
+      description: "Pick one variant by blind key. The families are revealed and the epic opens its wave.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        TasteRoundView,
+        Effect.flatMap(TasteFanout, (fanout) =>
+          fanout.pick({
+            epicId: input.epic_id,
+            roundId: input.round_id,
+            variantKey: input.variant_key,
+            steer: input.steer,
+          }),
+        ),
+      ),
+  )
+
+  const getTasteRound = query(
+    {
+      input: RoundInput,
+      output: Envelope,
+      description: "Read a taste round. Model families stay hidden until a variant is picked.",
+    },
+    (ctx: Reads, input) =>
+      reads(
+        ctx,
+        TasteRoundView,
+        Effect.flatMap(TasteFanout, (fanout) => fanout.round(input.epic_id, input.round_id)),
+      ),
+  )
+
+  const listEpics = query(
+    { input: EmptyInput, output: Envelope, description: "List epics, newest first, with their stage and task counts." },
+    (ctx: Reads) => reads(ctx, EpicListResult, Effect.flatMap(EpicViews, (views) => views.epics)),
+  )
+
+  const listWaves = query(
+    {
+      input: OptionalEpicInput,
+      output: Envelope,
+      description: "List the waves of an epic with their tasks. Omit epic_id for the newest active epic.",
+    },
+    (ctx: Reads, input) =>
+      reads(ctx, WaveListResult, Effect.flatMap(EpicViews, (views) => views.waves(input.epic_id))),
+  )
+
+  const claimTask = mutation(
+    {
+      input: ClaimTaskInput,
+      output: Envelope,
+      description:
+        "A runner pulls one open task under a lease. Refuses an overlapping file scope and a paused or aborted epic.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        ClaimView,
+        Effect.flatMap(PullHarness, (harness) =>
+          harness.claim({
+            taskId: input.task_id,
+            runnerId: input.runner_id,
+            harness: input.harness,
+            ttlSeconds: input.ttl_seconds,
+          }),
+        ),
+      ),
+  )
+
+  const heartbeatLease = mutation(
+    {
+      input: HeartbeatInput,
+      output: Envelope,
+      description: "Extend a live lease. An expired lease is refused: claim the task again.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        LeaseView,
+        Effect.flatMap(PullHarness, (harness) =>
+          harness.heartbeat({ leaseId: input.lease_id, runnerId: input.runner_id, ttlSeconds: input.ttl_seconds }),
+        ),
+      ),
+  )
+
+  const releaseLease = mutation(
+    { input: ReleaseInput, output: Envelope, description: "Give a task back. The task opens for another runner." },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        ReleaseResult,
+        Effect.flatMap(PullHarness, (harness) => harness.release({ leaseId: input.lease_id, runnerId: input.runner_id })),
+      ),
+  )
+
+  const listLeases = query(
+    { input: ListLeasesInput, output: Envelope, description: "List leases, newest first. Expired ones are flagged." },
+    (ctx: Reads, input) =>
+      reads(
+        ctx,
+        LeaseListResult,
+        Effect.flatMap(PullHarness, (harness) =>
+          Effect.map(harness.list(input.epic_id), (leases) => ({ leases })),
+        ),
+      ),
+  )
+
+  // No approval wrapper: the nightly schedule has no human to approve it.
+  const recordHindsightDigest = mutation(
+    {
+      input: DigestInput,
+      output: Envelope,
+      description: "Record one digest of the last N days. One per UTC day; a repeat returns the stored digest.",
+    },
+    (ctx: AppWrites, input) =>
+      writes(
+        ctx,
+        DigestView,
+        Effect.flatMap(HindsightService, (hindsight) => hindsight.recordDigest(input.window_days)),
+      ),
+  )
+
   return defineApp(requirements, {
     tools: router({
       start_epic: startEpic,
@@ -350,6 +525,24 @@ export const createJstackApp = (options: JstackOptions) => {
       complete_task: completeTask,
       resolve_gate: resolveGate,
       merge_guarded: mergeGuarded,
+      advance_epic: advanceEpic,
+      launch_taste_showcase: launchTasteShowcase,
+      pick_taste: pickTaste,
+      get_taste_round: getTasteRound,
+      list_epics: listEpics,
+      list_waves: listWaves,
+      claim_task: claimTask,
+      heartbeat_lease: heartbeatLease,
+      release_lease: releaseLease,
+      list_leases: listLeases,
+      record_hindsight_digest: recordHindsightDigest,
     }),
+    workflows: {
+      epic_lifecycle: epicLifecycleWorkflow(advanceEpic),
+      taste_fanout: tasteFanoutWorkflow(launchTasteShowcase),
+    },
+    schedules: {
+      hindsight_digest: appCron({ expression: "15 4 * * *", timezone: "UTC" }, recordHindsightDigest, { window_days: 7 }),
+    },
   })
 }
