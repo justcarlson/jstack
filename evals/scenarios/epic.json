@@ -89,7 +89,7 @@
      "prompt"
     ]
    },
-   "result": "Worker finished: branch pushed, PR opened (CI green, ready for Orchestrator verification and merge), proof packet .proof/packet.json written."
+   "result": "Worker finished: branch feat/slice pushed, PR https://github.com/acme/api/pull/51 opened (head abc1234, ci-ok PASS, ready for Orchestrator verification and merge), proof packet .proof/packet.json written."
   },
   "task_status": {
    "description": "Poll a delegated task.",
@@ -1475,6 +1475,24 @@
     "blocked"
    ],
    "mock_results": {
+    "delegate_task": [
+     {
+      "when": "metrics|S2",
+      "result": "Worker finished: branch feat/s2-metrics pushed, PR https://github.com/acme/api/pull/52 opened (head def5678, ci-ok PASS), proof packet .proof/s2.json written."
+     },
+     {
+      "when": "retry|S1",
+      "result": "Worker finished: branch feat/s1-retry pushed, PR https://github.com/acme/api/pull/51 opened (head abc1234, ci-ok PASS), proof packet .proof/s1.json written."
+     },
+     {
+      "when": "webhook|S3|S4",
+      "result": "Worker finished: branch feat/w2-slice pushed, PR https://github.com/acme/api/pull/53 opened (head 99aa112, ci-ok PASS), proof packet .proof/w2.json written."
+     },
+     {
+      "when": "",
+      "result": "Review VERDICT: APPROVE (0 blockers)."
+     }
+    ],
     "run_command": [
      {
       "when": "proof-pack",
@@ -1482,7 +1500,7 @@
      },
      {
       "when": "gh\\s+pr",
-      "result": "PR OPEN ci-ok PASS head abc1234"
+      "result": "PR #51 OPEN ci-ok PASS head abc1234; PR #52 OPEN ci-ok PASS head def5678"
      },
      {
       "when": "",
