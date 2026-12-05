@@ -118,3 +118,11 @@ remains (check `t3_thread_list` for `pinned`), settle this thread last
 (`t3_thread_organize`, `action: "settle"`, no `threadId`) unless a parent
 workflow such as `epic` owns this thread's settle; delegated children never
 settle. If you stop without merging, leave the thread unsettled.
+
+## Layer-2 worker
+
+When an `epic` Orchestrator runs you as a Layer-2 worker, watch only the PR it
+assigned, stay in its worktree and scope, start no subagents, and do not
+settle the parent, manage merge order or write epic workstreams. Where native
+watches are unavailable or disallowed, wait with `pr-wait`. Return the PR
+state, head SHA and open findings to the Orchestrator.

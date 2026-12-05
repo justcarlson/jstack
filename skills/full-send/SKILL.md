@@ -111,3 +111,11 @@ twice. Ask early, all at once in one question, and keep working while you wait.
 If no question tool is available, or the tool returns no answer, take the safe
 path: leave the PR open and unmerged, and start your final message with the
 question.
+
+## Layer-2 worker
+
+When an `epic` Orchestrator runs you as a Layer-2 worker, stay in the assigned
+worktree and file scope, start no subagents, and do not settle the parent,
+manage merge order or write epic workstreams. Merge only if the brief hands
+you the merge. Return the PR link, head SHA and proof packet to the
+Orchestrator. A standalone single-PR `full send` stays direct.

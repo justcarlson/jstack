@@ -77,3 +77,11 @@ even while editing the same file.
 
 Stop as soon as no verified in-scope blocker remains, or after three rounds.
 Record each accepted and declined finding with a one-line reason.
+
+## Layer-2 worker
+
+When an `epic` Orchestrator runs you as a Layer-2 worker, review only the
+assigned scope read-only, start no subagents beyond the three delegates, and
+do not settle the parent, manage merge order or write epic workstreams. Return
+the scores, accepted and declined findings, and proof to the Orchestrator.
+Standalone `council` stays direct.

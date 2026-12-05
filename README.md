@@ -55,9 +55,33 @@ codex plugin add jstack@jstack
 
 ## Skills
 
-### Core workflow
+Skills sit in three layers so the thread you talk to stays quiet. Main holds intent and taste. One Orchestrator runs the engineering. Workers do narrow slices and return proof. Utilities sit beside the layers.
 
-The nine tstack skills, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream commit and lists each patch in `patches/`.
+### Layer 0: Main (intent and taste)
+
+| Skill | Use it to |
+| --- | --- |
+| `epic` | Route `epic`, `ship epic` and `epic full auto`: turn a terse, voice or screenshot steer into a brief, start one async Orchestrator, and answer side questions without polling |
+
+`epic` wakes only on `plan_ready`, `taste_pick`, `needs_user`, `done` and `blocked`.
+
+### Layer 1: Orchestrator (multi-wave execution)
+
+The Orchestrator is not a separate skill. It reads `epic`'s references:
+
+| Reference | Covers |
+| --- | --- |
+| `skills/epic/references/orchestrator.md` | Stages 1–6: discovery, living plan, issues, worktree waves, sequential merge, live proof and handoff |
+| `skills/epic/references/taste-loop.md` | Multi-model Taste Showcase for UI, UX and feel work |
+| `skills/epic/references/full-auto.md` | `epic full auto`: council self-approval, hill-climb loop, strict autonomy gates |
+
+| Skill | Use it to |
+| --- | --- |
+| `t3-launch-worktrees` | Launch T3 Code threads in the right checkout |
+
+### Layer 2: Workers and quality gates
+
+The core tstack workflow, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream commit and lists each patch in `patches/`. Each skill works alone too: a standalone `full send` stays direct.
 
 | Skill | Use it to |
 | --- | --- |
@@ -67,31 +91,24 @@ The nine tstack skills, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream co
 | `sol-loop` | Loop a reviewer model over your diff until it approves |
 | `babysit-pr` | Watch a PR through review and CI |
 | `file-pr` | File a short, focused pull request |
+| `pr` | Write PR bodies as Summary, Evidence and Merge Danger, with a visual; ships a CI lint |
+| `prove` | Prove a change works with an L0-L4 evidence ladder and a mechanical proof packet |
 | `leaving-pr-comments` | Mark agent-written GitHub comments as agent-written |
 | `modernize` | Bring an old PR up to date, idea first and branch second |
 | `takeover` | Finish another agent's PR, branch or thread, keeping its credit |
+| `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |
+| `omarchy-dev` | Test Omarchy changes in throwaway Omarchy VMs, the way upstream does |
 
-### PR standard
-
-| Skill | Use it to |
-| --- | --- |
-| `pr` | Write PR bodies as Summary, Evidence and Merge Danger, with a visual; ships a CI lint |
-
-### Companions
+### Ops, setup and utilities
 
 | Skill | Use it to |
 | --- | --- |
-| `epic` | Plan and ship multi-issue or multi-repo work, from options to live proof, with optional FULL AUTO mode |
+| `jstack-setup` | Describe your local tools and fallback model once, and render them into deployed skills |
 | `hindsight` | Find agent mistakes that repeat across sessions and fix each at its source |
 | `hindsight-setup` | Choose which agent logs `hindsight` reads |
-| `prove` | Prove a change works with an L0-L4 evidence ladder and a mechanical proof packet |
-| `jstack-setup` | Describe your local tools and fallback model once, and render them into deployed skills |
 | `ci-retro` | Make CI faster from its own run history |
 | `bug` | Take an upstream bug from first error to a merged fix |
-| `omarchy-dev` | Test Omarchy changes in throwaway Omarchy VMs, the way upstream does |
 | `t3-ids` | Identify and resolve T3 Code thread, project, environment, run, scheduled-task, link and MCP/Executor IDs across hosts |
-| `t3-launch-worktrees` | Launch T3 Code threads in the right checkout |
-| `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |
 
 ## Make them yours
 
