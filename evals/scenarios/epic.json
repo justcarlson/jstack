@@ -667,7 +667,7 @@
     {
      "type": "final_length",
      "label": "one-line reply",
-     "max": 750
+     "max": 900
     },
     {
      "type": "main_thread_noise",
