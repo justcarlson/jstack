@@ -23,8 +23,8 @@ const repository = { full_name: "o/r" }
 const check = (kind: "check_suite" | "check_run", sha: string, conclusion: string | null, id = 1) =>
   JSON.stringify({ action: "completed", repository, [kind]: { id, head_sha: sha, conclusion, pull_requests: [{ number: 7 }] } })
 const suite = (sha: string, conclusion: string | null, id = 1) => check("check_suite", sha, conclusion, id)
-const review = (state: string, commit_id?: string, action = "submitted") =>
-  JSON.stringify({ action, repository, pull_request: { number: 7, head: { sha: "h1" } }, review: { state, commit_id } })
+const review = (state: string, commit_id?: string | null, action = "submitted", login: string | null = "alice") =>
+  JSON.stringify({ action, repository, pull_request: { number: 7, head: { sha: "h1" } }, review: { state, commit_id, user: login && { login } } })
 const pull = (action: string, sha: string, merged = false) =>
   JSON.stringify({ action, repository, pull_request: { number: 7, merged, head: { sha } } })
 const at = (headSha: string) => ({ repo: "o/r", prNumber: 7, headSha })
@@ -62,6 +62,20 @@ describe("PrBabysitter", () => {
     }).pipe(Effect.provide(world().layer)),
   )
 
+  it.effect("keeps one review state per reviewer: another approval or a comment never clears requested changes", () =>
+    Effect.gen(function* () {
+      const { babysitter } = yield* watched
+      yield* babysitter.advance("check_suite", suite("h1", "success"))
+      yield* babysitter.advance("pull_request_review", review("CHANGES_REQUESTED", "h1", "submitted", "alice"))
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1", "submitted", "bob"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("COMMENTED", "h1", "submitted", "alice"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h1", "dismissed", "bob"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h0", "dismissed", "Alice"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("COMMENTED", null, "submitted", null))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1", "submitted", "alice"))).state).toBe("ready")
+    }).pipe(Effect.provide(world().layer)),
+  )
+
   it.effect("reopens a closed PR, and a re-watch at a new head keeps the watch id and one live gate", () => {
     const { sql, layer } = world()
     return Effect.gen(function* () {
@@ -89,9 +103,7 @@ describe("PrBabysitter", () => {
       expect((yield* babysitter.advance("pull_request", pull("synchronize", "h2"))).state).toBe("open")
       expect(yield* Effect.flip(verifier.verify(taskId, "h1"))).toMatchObject({ _tag: "ProofMissingError" })
       expect(yield* Effect.flip(verifier.verify(taskId, "h2"))).toMatchObject({ _tag: "ProofMissingError" })
-      expect(yield* Effect.flip(store.clearGate(gateId, taskId, at("h2")))).toMatchObject({
-        _tag: "HumanGateRequiredError",
-      })
+      expect(yield* Effect.flip(store.clearGate(gateId, taskId, at("h2")))).toMatchObject({ _tag: "HumanGateRequiredError" })
     }).pipe(Effect.provide(layer))
   })
 })

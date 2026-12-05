@@ -64,7 +64,34 @@ export class ModelCallError extends Schema.TaggedError<ModelCallError>()("ModelC
   message: Schema.String,
 }) {}
 
+export class LeaseConflictError extends Schema.TaggedError<LeaseConflictError>()("LeaseConflictError", {
+  taskId: Schema.String,
+  paths: Schema.Array(Schema.String),
+  message: Schema.String,
+}) {}
+
+export class LeaseExpiredError extends Schema.TaggedError<LeaseExpiredError>()("LeaseExpiredError", {
+  taskId: Schema.String,
+  message: Schema.String,
+}) {}
+
+export class EpicStoppedError extends Schema.TaggedError<EpicStoppedError>()("EpicStoppedError", {
+  epicId: Schema.String,
+  message: Schema.String,
+}) {}
+
+export class TasteVerificationError extends Schema.TaggedError<TasteVerificationError>()(
+  "TasteVerificationError",
+  {
+    message: Schema.String,
+  },
+) {}
+
 export type JstackError =
+  | LeaseConflictError
+  | LeaseExpiredError
+  | EpicStoppedError
+  | TasteVerificationError
   | ModelCallError
   | ProofMissingError
   | ProofShaMismatchError

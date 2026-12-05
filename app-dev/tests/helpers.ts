@@ -5,9 +5,8 @@ import type { SqlRow, SqlValue } from "apps"
 import { Effect } from "effect"
 import { EpicStore, type SqlExec, type SqlLike } from "../../app/store"
 
-const migration = readFileSync(
-  new URL("../../app/migrations/0001_jstack_core.sql", import.meta.url),
-  "utf8",
+const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql"].map((name) =>
+  readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"),
 )
 
 const toInput = (value: SqlValue): SQLInputValue =>
@@ -22,7 +21,7 @@ const toRow = (row: Record<string, SQLOutputValue>): SqlRow =>
 /** A fresh in-memory database with the real migration applied. */
 export const makeMemorySql = (): SqlLike => {
   const db = new DatabaseSync(":memory:")
-  db.exec(migration)
+  for (const migration of migrations) db.exec(migration)
   const exec: SqlExec["exec"] = (query, ...bindings) => {
     const statement = db.prepare(query)
     const args = bindings.map(toInput)
