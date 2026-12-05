@@ -12,6 +12,15 @@ Compose `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`, `babysit-p
 - **Taste goes to Main.** For UI, UX, layout, copy or feel, follow [taste-loop.md](taste-loop.md) and wake Main once with `taste_pick`.
 - **Children stay leaves.** Give each worker a file scope, issue link, proof bar and merge order. Workers do not start subagents or message Main.
 
+## jstack control plane
+
+When `tools.jstack` is in the MCP catalog, route control-plane actions through it. Never track them only in chat or memory, and never run `gh pr merge` or `pull_request_merge`. Without the app, use the living plan, issues and `gh`.
+
+- **Layer 0 (Main):** reads `status` and `inbox` only. It never writes.
+- **You (Layer 1):** `start_epic` at Stage 3 (one task per file scope), then `advance_epic` for stage events. `steer` needs the `rev` you last read from `status`. UI showcases use `launch_taste_showcase` and `pick_taste` ([taste-loop.md](taste-loop.md)). After the PR opens, `lint_pr`, then `watch_pr`. Merge only as `resolve_gate` (a human clears it), then `merge_guarded`. An approval prompt is not a wake.
+- **Layer 2 workers:** `claim_task`, `heartbeat_lease` while working, `release_lease` on abort, `submit_proof` with the `proof-pack.py verify` exit code, then `complete_task`. Tell each worker so in its brief.
+- **Reviews:** `run_council` or `record_council` (from `council` and `sol-loop`).
+
 ## The 5 wake reasons
 
 A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan (and workstream store if configured), then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, workstream slug and user pick or answer.

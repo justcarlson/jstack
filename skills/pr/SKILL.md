@@ -35,6 +35,7 @@ Use this template for writing the PR body:
 ## Files
 
 - `scripts/check-pr-body.py`: the canonical body check. Stdlib Python; reads a file, `-` for stdin, or `PR_BODY`. `--require-new-tests` also wants `### New tests` when the diff adds net test lines. It also checks `## Review ledger` (below).
+- `tools.jstack.lint_pr`: the Executor app's parity linter. Use it with `scripts/check-pr-body.py` when `tools.jstack` is in the MCP catalog.
 - `templates/pr-body.yml`: optional. Copy it to `.github/workflows/pr-body.yml`, with the script at `.github/scripts/check-pr-body.py`, to enforce this format in CI. It has no `edited` trigger.
 
 ## Sections

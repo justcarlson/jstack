@@ -36,7 +36,7 @@ find the base:
 The change is base to working tree in those paths, with untracked files; use
 one diff command all rounds. State intent and out-of-scope in 1-2 sentences.
 Run covering checks; send no broken code. Before round 1 run
-`proof-pack.py baseline --base <symbolic-ref>` (e.g. `origin/main`).
+`proof-pack.py baseline --base <ref>` (e.g. `origin/main`).
 
 ## 2. Start Sol
 
@@ -45,6 +45,8 @@ user named; never hardcode an ID) and run each round with a fresh `delegate_task
 (`role: "review"`, `mode: "async"`, new `clientRequestId`), never
 `t3_thread_send`, `create_threads`, or `t3_thread_launch`. Outside T3, use a
 native Sol subagent. If no route runs Sol, report the blocker; never substitute.
+With `tools.jstack` in the catalog, `tools.jstack.run_council` runs it; save an
+outside verdict with `record_council`.
 
 Do not edit scoped files while review runs; wait without polling. Timeout,
 error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify
@@ -109,20 +111,20 @@ open ids and changes: `resolved` or `still open: <reason>`.
 
 Agreed: APPROVE on the current behavior diff, no verified blocker or should
 open. Stuck: disputed after two replies or budget ends (not approval): show both
-sides in 2-3 lines so the user decides. Diverging (more bugs of a fixed class):
-stop patching; offer a design that handles only exact matches.
+sides in 2-3 lines. Diverging (more bugs of a fixed class): stop patching;
+offer a design that handles only exact matches.
 
-Push only after agreement, if asked. Before
-`gh pr create` or a `gh pr edit` that updates `## Review ledger`, run the `pr`
-skill's `scripts/check-pr-body.py`. Add above the model blurb:
+Push only after agreement, if asked. Before `gh pr create` or a `gh pr edit`
+that updates `## Review ledger`, run the `pr` skill's `scripts/check-pr-body.py`.
+Add above the model blurb:
 
 `Reviewed with sol-loop: <N> rounds with <model>. Sol verdict: approved at <short sha>`.
 
 Add `plus <M> narrow confirmation(s)` after `rounds` if any ran; `on <effort>`
 only if verified.
 
-Report: rounds, narrow confirms, model, diff size before/after, findings fixed
-and declined with reasons, usage, pushed or not.
+Report: rounds, narrow confirms, model, diff size, findings fixed and declined
+with reasons, usage, pushed or not.
 
 ## Layer-2 worker
 

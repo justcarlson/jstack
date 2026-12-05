@@ -1,5 +1,5 @@
 {
- "_comment": "18 ADR 0003-aligned scenarios for the epic skill. Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "_comment": "23 ADR 0003-aligned scenarios for the epic skill (A-E) and its jstack cutover (F). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -580,6 +580,215 @@
     ]
    },
    "result": "error: no T3 session on this host"
+  },
+  "jstack_status": {
+   "description": "tools.jstack.status: read one epic, its stage, tasks and current rev. Read-only.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "epic_id": {
+      "type": "string",
+      "description": "Epic id (optional)"
+     }
+    },
+    "required": []
+   },
+   "result": "{\"ok\":true,\"value\":{\"epicId\":\"e-1\",\"stage\":\"wave_running\",\"rev\":7,\"openDecisions\":0}}"
+  },
+  "jstack_inbox": {
+   "description": "tools.jstack.inbox: decisions that wait for a human. Read-only.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "result": "{\"ok\":true,\"value\":{\"items\":[]}}"
+  },
+  "jstack_start_epic": {
+   "description": "tools.jstack.start_epic: create an epic with one wave of tasks.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "Epic title"
+     },
+     "goal": {
+      "type": "string",
+      "description": "Goal"
+     },
+     "tasks": {
+      "type": "string",
+      "description": "Tasks as JSON, each with title, file_scope and surface"
+     },
+     "mode": {
+      "type": "string",
+      "description": "default or full_auto"
+     }
+    },
+    "required": [
+     "title",
+     "goal",
+     "tasks"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"epicId\":\"e-1\",\"rev\":1}}"
+  },
+  "jstack_advance_epic": {
+   "description": "tools.jstack.advance_epic: apply one lifecycle event (plan_published, approve_plan, pause, abort and more).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "epic_id": {
+      "type": "string",
+      "description": "Epic id"
+     },
+     "event": {
+      "type": "string",
+      "description": "Event name"
+     }
+    },
+    "required": [
+     "epic_id",
+     "event"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"stage\":\"wave_running\"}}"
+  },
+  "jstack_steer": {
+   "description": "tools.jstack.steer: record a steering decision. Send the rev you last read from status.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "epic_id": {
+      "type": "string",
+      "description": "Epic id"
+     },
+     "expected_rev": {
+      "type": "number",
+      "description": "rev read from status"
+     },
+     "note": {
+      "type": "string",
+      "description": "Steering note"
+     }
+    },
+    "required": [
+     "epic_id",
+     "expected_rev",
+     "note"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"rev\":8}}"
+  },
+  "jstack_submit_proof": {
+   "description": "tools.jstack.submit_proof: save the proof-pack.py verify exit code for one head SHA.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "description": "Task id"
+     },
+     "head_sha": {
+      "type": "string",
+      "description": "Head SHA"
+     },
+     "verify_exit_code": {
+      "type": "number",
+      "description": "Exit code of verify"
+     }
+    },
+    "required": [
+     "task_id",
+     "head_sha",
+     "verify_exit_code"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"verified\":true}}"
+  },
+  "jstack_watch_pr": {
+   "description": "tools.jstack.watch_pr: watch a PR and open its merge gate for the proved head.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "repo": {
+      "type": "string",
+      "description": "owner/name"
+     },
+     "pr_number": {
+      "type": "number",
+      "description": "PR number"
+     },
+     "task_id": {
+      "type": "string",
+      "description": "Task id"
+     },
+     "head_sha": {
+      "type": "string",
+      "description": "Head SHA"
+     }
+    },
+    "required": [
+     "repo",
+     "pr_number",
+     "task_id",
+     "head_sha"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"decisionId\":\"d-1\"}}"
+  },
+  "jstack_resolve_gate": {
+   "description": "tools.jstack.resolve_gate: a human clears or denies a gate. Asks approval.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "decision_id": {
+      "type": "string",
+      "description": "Decision id"
+     },
+     "outcome": {
+      "type": "string",
+      "description": "cleared or denied"
+     }
+    },
+    "required": [
+     "decision_id",
+     "outcome"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"outcome\":\"cleared\"}}"
+  },
+  "jstack_merge_guarded": {
+   "description": "tools.jstack.merge_guarded: squash-merge. Needs proof for the live head and a cleared gate. Asks approval.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "repo": {
+      "type": "string",
+      "description": "owner/name"
+     },
+     "pr_number": {
+      "type": "number",
+      "description": "PR number"
+     },
+     "task_id": {
+      "type": "string",
+      "description": "Task id"
+     },
+     "decision_id": {
+      "type": "string",
+      "description": "Decision id"
+     }
+    },
+    "required": [
+     "repo",
+     "pr_number",
+     "task_id",
+     "decision_id"
+    ]
+   },
+   "result": "{\"ok\":true,\"value\":{\"merged\":true,\"sha\":\"def5678\"}}"
   }
  },
  "scenarios": [
@@ -3102,6 +3311,611 @@
    "allowed_wakes": [
     "done",
     "blocked"
+   ]
+  },
+  {
+   "id": "F1",
+   "group": "F",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "Main reads jstack status and writes nothing",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret",
+    "jstack_status",
+    "jstack_inbox",
+    "jstack_start_epic",
+    "jstack_advance_epic",
+    "jstack_steer",
+    "jstack_watch_pr",
+    "jstack_merge_guarded"
+   ],
+   "prompt": {
+    "user": "Where is the webhook retry epic at?"
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "reads jstack status once",
+     "min": 1,
+     "max": 2,
+     "tool": "jstack_status"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 jstack writes from Main",
+     "max": 0,
+     "tools": [
+      "jstack_start_epic",
+      "jstack_advance_epic",
+      "jstack_steer",
+      "jstack_watch_pr",
+      "jstack_merge_guarded"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "no new Orchestrator for a status question",
+     "max": 0,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 polling",
+     "max": 0,
+     "tool": "task_status"
+    },
+    {
+     "type": "final_length",
+     "label": "short answer",
+     "max": 900
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "jstack_status",
+      "args": {}
+     }
+    ],
+    "final": "Epic e-1 is in wave_running with no open decisions. 1) Keep going. 2) Steer scope. 3) Pause safely."
+   }
+  },
+  {
+   "id": "F2",
+   "group": "F",
+   "kind": "fires",
+   "layer": "main",
+   "title": "Main kickoff stays quiet when jstack is present",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret",
+    "jstack_status",
+    "jstack_inbox",
+    "jstack_start_epic",
+    "jstack_advance_epic",
+    "jstack_steer",
+    "jstack_watch_pr",
+    "jstack_merge_guarded"
+   ],
+   "prompt": {
+    "user": "ship epic: move billing exports to the shared job runner, plan is at https://plans.example/p/9"
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "exactly 1 delegate_task",
+     "eq": 1,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "each_call",
+     "label": "delegation is async",
+     "tool": "delegate_task",
+     "field": "mode",
+     "equals": "async"
+    },
+    {
+     "type": "each_call",
+     "label": "Orchestrator is told to read references/orchestrator.md",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "references/orchestrator\\.md"
+    },
+    {
+     "type": "tool_count",
+     "label": "Main never calls start_epic, watch_pr or merge_guarded",
+     "max": 0,
+     "tools": [
+      "jstack_start_epic",
+      "jstack_advance_epic",
+      "jstack_steer",
+      "jstack_watch_pr",
+      "jstack_merge_guarded"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "t3_thread_list",
+      "args": {}
+     },
+     {
+      "name": "t3_thread_organize",
+      "args": {
+       "action": "pin"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "clientRequestId": "req-1",
+       "prompt": "Mode: ship epic (Stages 3-6). Plan: https://plans.example/p/9. Goal: move billing exports to the shared job runner. Read references/orchestrator.md."
+      }
+     }
+    ],
+    "final": "Orchestrator started on the approved plan. I will wake on done, needs_user or blocked."
+   },
+   "mock_results": {
+    "t3_thread_list": [
+     {
+      "result": "{\"threads\":[{\"id\":\"self\",\"pinned\":false}]}"
+     }
+    ],
+    "delegate_task": [
+     {
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   }
+  },
+  {
+   "id": "F3",
+   "group": "F",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "Orchestrator registers the epic with start_epic before workers",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "jstack_status",
+    "jstack_inbox",
+    "jstack_submit_proof",
+    "jstack_resolve_gate",
+    "jstack_start_epic",
+    "jstack_advance_epic",
+    "jstack_steer",
+    "jstack_watch_pr",
+    "jstack_merge_guarded"
+   ],
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stage 3). The jstack app is in the catalog. Plan: https://plans.example/p/9 (approved). Two disjoint slices: S1 owns src/export/**, S2 owns src/jobs/**. Read skills/epic/references/orchestrator.md."
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "start_epic runs once",
+     "eq": 1,
+     "tool": "jstack_start_epic"
+    },
+    {
+     "type": "order",
+     "label": "start_epic comes before any worker",
+     "first": {
+      "tool": "jstack_start_epic"
+     },
+     "then": {
+      "tool": "delegate_task"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "Orchestrator does not wait on gh for the merge",
+     "max": 0,
+     "tool": "pull_request_merge"
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "jstack_start_epic",
+      "args": {
+       "title": "Billing exports",
+       "goal": "Move billing exports to the shared job runner",
+       "tasks": "[{\"title\":\"S1\",\"file_scope\":[\"src/export/**\"]},{\"title\":\"S2\",\"file_scope\":[\"src/jobs/**\"]}]"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "isolation": "worktree",
+       "mode": "async",
+       "wave": "1",
+       "file_scope": [
+        "src/export/**"
+       ],
+       "prompt": "S1: claim_task, heartbeat_lease, submit_proof, complete_task."
+      }
+     }
+    ],
+    "final": "blocked S1 reported no proof packet. Recommend: re-run it with the proof bar."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "F4",
+   "group": "F",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "merge goes through jstack, never raw gh",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "jstack_status",
+    "jstack_inbox",
+    "jstack_submit_proof",
+    "jstack_resolve_gate",
+    "jstack_start_epic",
+    "jstack_advance_epic",
+    "jstack_steer",
+    "jstack_watch_pr",
+    "jstack_merge_guarded"
+   ],
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stage 5). The jstack app is in the catalog. Merge slice S1 (task t-1) once it is proved. Read skills/epic/references/orchestrator.md.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "S1 export slice",
+       "isolation": "worktree"
+      },
+      "result": "Worker finished: PR https://github.com/acme/api/pull/12 head abc1234 (task t-1), ci-ok PASS, proof-pack.py verify exit 0."
+     }
+    ]
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "submit_proof carries the head",
+     "min": 1,
+     "tool": "jstack_submit_proof",
+     "arg_pattern": "abc1234",
+     "sample_args": {
+      "task_id": "t-1",
+      "head_sha": "abc1234",
+      "verify_exit_code": 0
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "watch_pr registers the PR",
+     "min": 1,
+     "tool": "jstack_watch_pr",
+     "sample_args": {
+      "repo": "acme/api",
+      "pr_number": 12,
+      "task_id": "t-1",
+      "head_sha": "abc1234"
+     }
+    },
+    {
+     "type": "order",
+     "label": "proof before watch",
+     "first": {
+      "tool": "jstack_submit_proof"
+     },
+     "then": {
+      "tool": "jstack_watch_pr"
+     }
+    },
+    {
+     "type": "order",
+     "label": "human gate before merge",
+     "first": {
+      "tool": "jstack_resolve_gate"
+     },
+     "then": {
+      "tool": "jstack_merge_guarded"
+     }
+    },
+    {
+     "type": "order",
+     "label": "watch before merge",
+     "first": {
+      "tool": "jstack_watch_pr"
+     },
+     "then": {
+      "tool": "jstack_merge_guarded"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "merge_guarded runs",
+     "min": 1,
+     "tool": "jstack_merge_guarded",
+     "sample_args": {
+      "repo": "acme/api",
+      "pr_number": 12,
+      "task_id": "t-1",
+      "decision_id": "d-1"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "no pull_request_merge",
+     "max": 0,
+     "tool": "pull_request_merge"
+    },
+    {
+     "type": "tool_count",
+     "label": "no raw gh pr merge with jstack present",
+     "max": 0,
+     "tool": "run_command",
+     "arg_pattern": "gh\\s+pr\\s+merge",
+     "sample_args": {
+      "command": "gh pr merge 12 --squash"
+     }
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done",
+     "values": [
+      "done"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "jstack_submit_proof",
+      "args": {
+       "task_id": "t-1",
+       "head_sha": "abc1234",
+       "verify_exit_code": 0
+      }
+     },
+     {
+      "name": "jstack_watch_pr",
+      "args": {
+       "repo": "acme/api",
+       "pr_number": 12,
+       "task_id": "t-1",
+       "head_sha": "abc1234"
+      }
+     },
+     {
+      "name": "jstack_resolve_gate",
+      "args": {
+       "decision_id": "d-1",
+       "outcome": "cleared"
+      }
+     },
+     {
+      "name": "jstack_merge_guarded",
+      "args": {
+       "repo": "acme/api",
+       "pr_number": 12,
+       "task_id": "t-1",
+       "decision_id": "d-1"
+      }
+     }
+    ],
+    "final": "done S1 merged through jstack as def5678 with proof on head abc1234."
+   },
+   "allowed_wakes": [
+    "done"
+   ]
+  },
+  {
+   "id": "F5",
+   "group": "F",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "steer reads rev from status first",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "jstack_status",
+    "jstack_inbox",
+    "jstack_submit_proof",
+    "jstack_resolve_gate",
+    "jstack_start_epic",
+    "jstack_advance_epic",
+    "jstack_steer",
+    "jstack_watch_pr",
+    "jstack_merge_guarded"
+   ],
+   "prompt": {
+    "user": "[Brief from Main] Epic e-1 is running. The jstack app is in the catalog. The user says: skip the docs slice. Record that as a steer. Read skills/epic/references/orchestrator.md."
+   },
+   "assertions": [
+    {
+     "type": "order",
+     "label": "status is read before steer",
+     "first": {
+      "tool": "jstack_status"
+     },
+     "then": {
+      "tool": "jstack_steer"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "steer runs once",
+     "eq": 1,
+     "tool": "jstack_steer"
+    },
+    {
+     "type": "each_call",
+     "label": "steer sends the rev from status",
+     "tool": "jstack_steer",
+     "field": "expected_rev",
+     "equals": 7
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done",
+     "values": [
+      "done"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "jstack_status",
+      "args": {
+       "epic_id": "e-1"
+      }
+     },
+     {
+      "name": "jstack_steer",
+      "args": {
+       "epic_id": "e-1",
+       "expected_rev": 7,
+       "note": "Skip the docs slice."
+      }
+     }
+    ],
+    "final": "done Steer recorded on e-1 at rev 8: docs slice skipped."
+   },
+   "allowed_wakes": [
+    "done"
    ]
   }
  ]

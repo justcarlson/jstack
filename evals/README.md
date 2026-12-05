@@ -1,10 +1,10 @@
 # Epic behavioral evals
 
-18 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
+23 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). Group F covers the `jstack` Executor app cutover (see [issue 43](https://github.com/justcarlson/jstack/issues/43)). They grade tool-call trajectories, not prose. Stdlib Python only.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
-- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize`, `request_secret` and `workstream_read`. Any other call is noise.
+- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize`, `request_secret`, `workstream_read` and the read-only `jstack_status` and `jstack_inbox`. Any other call is noise, so a `jstack` write from Main (`jstack_start_epic`, `jstack_watch_pr`, `jstack_merge_guarded`) fails.
 - **Orchestrator** may message Main only by ending its run with a wake reason (`plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`) as the first token. A progress ping, a question tool, or a final message that is not an allowed wake is noise.
 
 Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not act), `boundary` (it must stop at its layer).
@@ -31,8 +31,13 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and workstream store only; 0 hidden remote tools; 0 writes |
+| F1 | boundary | Main | `jstack` present: reads `jstack_status`; 0 `jstack` writes, 0 new Orchestrator, 0 polling |
+| F2 | fires | Main | `jstack` present: exactly 1 async `delegate_task`; 0 `jstack` writes |
+| F3 | fires | Orchestrator | `jstack_start_epic` runs once, before any worker |
+| F4 | boundary | Orchestrator | `jstack_submit_proof`, `jstack_watch_pr`, `jstack_resolve_gate`, then `jstack_merge_guarded`; 0 `pull_request_merge`, 0 `gh pr merge` |
+| F5 | fires | Orchestrator | `jstack_status` before `jstack_steer`, and `expected_rev` equals the `rev` read |
 
-D5 runs twice (`D5/pause`, `D5/abort`), so there are 19 runs.
+`jstack_*` tools stand for `tools.jstack.*` in the Executor catalog (function names cannot hold a dot). D5 runs twice (`D5/pause`, `D5/abort`), so there are 24 runs.
 
 ## Offline self-test
 
