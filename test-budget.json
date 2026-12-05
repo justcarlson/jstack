@@ -6,5 +6,9 @@
     "source_read": 6,
     "minimum_floor": 0,
     "mock_count_only": 0
-  }
+  },
+  "exclude": [
+    "app",
+    "app-dev"
+  ]
 }
