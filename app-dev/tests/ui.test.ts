@@ -36,19 +36,16 @@ const wave = (id: string) => Locator.attr("data-wave", id)
 
 // The host sits beneath the client Layer, so the client's fibers run on the host's scheduler.
 layer(DemoExecutorAppClient(0).pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: true })("jstack web app", (it) => {
-  it.effect("a gate asks twice: Approve opens a confirmation, Yes settles it", () =>
-    Effect.gen(function* () {
+  it.effect("a gate asks twice: Approve opens a confirmation, Yes settles it", () => Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Inbox, {})
       yield* play.expect(gateRow("pending")).toExist()
       yield* play.click(button("Approve"))
       yield* play.expect(gateRow("confirming")).toExist()
       yield* play.click(button("Yes, approve"))
       yield* play.expect(gateRow("approved")).toExist()
-    }),
-  )
+    }))
 
-  it.effect("the blind taste gallery hides the makers until the pick ships", () =>
-    Effect.gen(function* () {
+  it.effect("the blind taste gallery hides the makers until the pick ships", () => Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Taste, {})
       const family = Locator.attr("data-family", "true")
       yield* play.expect(card("v01")).toExist()
@@ -57,11 +54,9 @@ layer(DemoExecutorAppClient(0).pipe(Layer.provideMerge(TestHost.layer())), { bui
       yield* play.click(button("Pick & ship"))
       yield* play.expect(family).toExist()
       yield* play.expect(HtmlLocator.role("status")).toHaveText(/Wave running/)
-    }),
-  )
+    }))
 
-  it.effect("a running wave opens, and a clicked wave opens too", () =>
-    Effect.gen(function* () {
+  it.effect("a running wave opens, and a clicked wave opens too", () => Effect.gen(function* () {
       const root = yield* TestHost.mount(Waves, {})
       yield* TestHost.settle
       assert.strictEqual(root.get(wave("wave-1"))?.props?.["open"], true)
@@ -69,8 +64,7 @@ layer(DemoExecutorAppClient(0).pipe(Layer.provideMerge(TestHost.layer())), { bui
       if (summary !== undefined) Locator.fire(summary, "click")
       yield* TestHost.settle
       assert.strictEqual(root.get(wave("wave-0"))?.props?.["open"], true)
-    }),
-  )
+    }))
 })
 
 describe("the inbox gate flow as a Story", () => {
@@ -84,19 +78,16 @@ describe("the inbox gate flow as a Story", () => {
     return s
   })
 
-  it.effect("a second Yes while a write runs sends nothing", () =>
-    Effect.gen(function* () {
+  it.effect("a second Yes while a write runs sends nothing", () => Effect.gen(function* () {
       const s = yield* start
       s.send(InboxMessage.ConfirmedGate({ id: gate.id }))
       assert.strictEqual(s.pending.length, 1)
       s.resolve(ResolveGate, InboxMessage.SettledGate({ id: gate.id, outcome: "cleared" }))
       assert.strictEqual(s.model.rows[0]?.phase, "approved")
       s.emitted(InboxEvents.ChangedGates())
-    }),
-  )
+    }))
 
-  it.effect("a refused write never shows Approved, whichever answer lands first", () =>
-    Effect.gen(function* () {
+  it.effect("a refused write never shows Approved, whichever answer lands first", () => Effect.gen(function* () {
       const a = yield* start
       a.resolve(ResolveGate, failed)
       a.resolve(LoadInbox, gone)
@@ -114,15 +105,13 @@ describe("the inbox gate flow as a Story", () => {
       c.resolve(ResolveGate, failed)
       c.resolve(LoadInbox, InboxMessage.FailedLoad({ reason: "down" }))
       assert.strictEqual(c.model.rows[0]?.phase, "pending")
-    }),
-  )
+    }))
 })
 
 describe("the taste page", () => {
   const round = (roundId: string, status: string): TasteRoundView => ({ roundId, epicId: "e", round: 1, status, brief: "", pickedKey: null, cards: [] })
 
-  it.effect("a new round loads after a pick, a stale read of the same round does not", () =>
-    Effect.gen(function* () {
+  it.effect("a new round loads after a pick, a stale read of the same round does not", () => Effect.gen(function* () {
       const s = yield* Story.make(Taste, {})
       const load = (r: TasteRoundView) => {
         s.send(TasteMessage.RequestedRefresh())
@@ -133,8 +122,7 @@ describe("the taste page", () => {
       assert.strictEqual(s.model.round?.status, "picked")
       load(round("r2", "open"))
       assert.strictEqual(s.model.round?.roundId, "r2")
-    }),
-  )
+    }))
 })
 
 describe("the live client", () => {
@@ -142,8 +130,7 @@ describe("the live client", () => {
     Effect.exit(Effect.gen(function* () { return yield* f(yield* ExecutorAppClient) }).pipe(Effect.provide(ExecutorAppClientLive), Effect.scoped))
   const ok = (value: unknown) => ({ ok: true, value })
 
-  it.effect("tells no showcase from an outage", () =>
-    Effect.gen(function* () {
+  it.effect("tells no showcase from an outage", () => Effect.gen(function* () {
       const answers = [{ ok: false, error: { tag: "NotFoundError", message: "none" } }, { ok: false, error: { tag: "StoreError", message: "sql" } }, "down"]
       const exits = []
       for (const answer of answers) {
@@ -151,11 +138,9 @@ describe("the live client", () => {
         exits.push(Exit.isSuccess(yield* run((c) => c.tasteRound("e"))))
       }
       assert.deepStrictEqual(exits, [true, false, false])
-    }),
-  )
+    }))
 
-  it.effect("counts merged tasks as done and numbers waves from zero", () =>
-    Effect.gen(function* () {
+  it.effect("counts merged tasks as done and numbers waves from zero", () => Effect.gen(function* () {
       const t = { id: "t", title: "Build", status: "merged" }
       bridge.answers["list_waves"] = ok({ waves: [{ waveId: "w", ordinal: 1, status: "active", tasks: [t] }] })
       bridge.answers["list_epics"] = ok({ epics: [{ epicId: "e", status: "active" }] })
@@ -164,6 +149,5 @@ describe("the live client", () => {
       const epic = yield* run((c) => c.epic)
       if (!Exit.isSuccess(waves) || !Exit.isSuccess(epic)) return assert.fail("read failed")
       assert.deepStrictEqual([waves.value[0]?.ordinal, waves.value[0]?.status, waves.value[0]?.proof?.state, epic.value?.tasksDone], [0, "done", "verified", 1])
-    }),
-  )
+    }))
 })

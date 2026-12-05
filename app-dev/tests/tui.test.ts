@@ -11,8 +11,7 @@ const host = Layer.mergeAll(TestHost.layer(), TestOpenTuiEvents.layer, DemoExecu
 const press = (key: string) => TestOpenTuiEvents.pressKey(key).pipe(Effect.andThen(TestHost.settle))
 
 describe("jstack tui over the shared logic", () => {
-  it.effect("a gate needs a, then y: the keys walk pending -> confirming -> approved", () =>
-    Effect.gen(function* () {
+  it.effect("a gate needs a, then y: the keys walk pending -> confirming -> approved", () => Effect.gen(function* () {
       const root = yield* TestHost.mount(InboxScreen, {})
       yield* TestHost.settle
       expect(root.model()?.rows[0]?.phase).toBe("pending")
@@ -22,11 +21,9 @@ describe("jstack tui over the shared logic", () => {
 
       yield* press("y")
       expect(root.model()?.rows[0]?.phase).toBe("approved")
-    }).pipe(Effect.provide(host), Effect.scoped),
-  )
+    }).pipe(Effect.provide(host), Effect.scoped))
 
-  it.effect("the shell: 1-4 pick a tab and t cycles the theme auto -> light -> dark", () =>
-    Effect.gen(function* () {
+  it.effect("the shell: 1-4 pick a tab and t cycles the theme auto -> light -> dark", () => Effect.gen(function* () {
       const root = yield* TestHost.mount(TuiApp, { tab: "inbox", theme: "auto" })
       yield* TestHost.settle
       yield* press("3")
@@ -43,6 +40,5 @@ describe("jstack tui over the shared logic", () => {
       yield* press("l")
       expect(root.model()?.logOpen).toBe(true)
       expect(root.model()?.log).toContain("ThemeChanged auto")
-    }).pipe(Effect.provide(host), Effect.scoped),
-  )
+    }).pipe(Effect.provide(host), Effect.scoped))
 })

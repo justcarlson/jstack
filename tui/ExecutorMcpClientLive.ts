@@ -370,7 +370,7 @@ export const makeMcpClient = (transport: Transport) => {
       const { epics } = yield* read("list_epics", {}, ServerEpics)
       const active = epics.find((e) => e.status !== "done" && e.status !== "aborted")
       if (active === undefined) return null
-      const s = yield* read("epic_status", { epic_id: active.epicId }, ServerStatus)
+      const s = yield* read("status", { epic_id: active.epicId }, ServerStatus)
       return {
         epicId: s.epicId,
         title: s.title,
@@ -439,7 +439,7 @@ export const makeMcpClient = (transport: Transport) => {
         })),
       ),
     ),
-    hindsight: read("report", {}, ServerReport).pipe(
+    hindsight: read("hindsight_report", {}, ServerReport).pipe(
       Effect.map(({ latestDigest, topCategories }) =>
         latestDigest === null
           ? []

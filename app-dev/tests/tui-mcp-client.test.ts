@@ -36,61 +36,62 @@ const use = <A, E>(fetchImpl: FetchLike, f: (c: typeof ExecutorAppClient.Service
   Effect.gen(function* () { return yield* f(yield* ExecutorAppClient) }).pipe(Effect.provide(clientLayer(live, fetchImpl)))
 
 describe("the live MCP client", () => {
-  it.effect("reads JSON or an event stream with a bearer token, one session and the call meta-tool", () =>
-    Effect.gen(function* () {
+  it.effect("reads JSON or an event stream with a bearer token, one session and the call meta-tool", () => Effect.gen(function* () {
       const s = server(ok(gate))
       expect(yield* use(s.fetchImpl, (c) => c.inbox)).toEqual([{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, title: "Approve it", note: "hard_gate" }])
       expect(s.seen.map((r) => r.method)).toEqual(["initialize", "notifications/initialized", "tools/call"])
       expect(s.seen[2]).toMatchObject({ auth: "Bearer tok", session: "s1", path: "tools.jstack.inbox" })
       expect(yield* use(server(ok(gate), { sse: true }).fetchImpl, (c) => c.inbox)).toHaveLength(1)
-    }),
-  )
+    }))
 
-  it.effect("starts a new session once after a 404", () =>
-    Effect.gen(function* () {
+  it.effect("starts a new session once after a 404", () => Effect.gen(function* () {
       const s = server(ok(gate), { expire: true })
       expect(yield* use(s.fetchImpl, (c) => c.inbox)).toHaveLength(1)
       expect(s.seen.filter((r) => r.method === "initialize")).toHaveLength(2)
-    }),
-  )
+    }))
 
-  it.effect("a jstack error and an Executor error are ClientErrors; NotFoundError is no round", () =>
-    Effect.gen(function* () {
+  it.effect("a jstack error and an Executor error are ClientErrors; NotFoundError is no round", () => Effect.gen(function* () {
       const stale = server(ok({ ok: false, error: { tag: "NotFoundError", message: "stale rev" } }))
       expect(yield* use(stale.fetchImpl, (c) => c.steer({ epicId: "e1", rev: 1, note: "n" })).pipe(Effect.flip)).toMatchObject({ _tag: "ClientError", message: "stale rev" })
       expect(yield* use(stale.fetchImpl, (c) => c.tasteRound("e1"))).toBeNull()
       const gone = server((tool) => result(tool, false, { message: "no such tool" }))
       expect(yield* use(gone.fetchImpl, (c) => c.inbox).pipe(Effect.flip)).toMatchObject({ message: "no such tool" })
-    }),
-  )
+    }))
 
-  it.effect("--check sums up epic, inbox and digest, and reports a refusal as ok: false", () =>
-    Effect.gen(function* () {
+  it.effect("reads the epic through `status` and the digest through `hindsight_report`", () => Effect.gen(function* () {
+    const t = { id: "t", title: "T", status: "merged" }
+    const values: Record<string, unknown> = {
+      list_epics: { epics: [{ epicId: "e1", status: "active" }] },
+      status: { epicId: "e1", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 3, tasks: [t], pendingDecisions: 2 },
+      hindsight_report: { topCategories: [{ category: "c", count: 2 }], latestDigest: { digestId: "d", createdAt: "now", summary: "s" } },
+    }
+    const s = server((tool) => result(tool, true, { ok: true, value: values[tool] }))
+    expect(yield* use(s.fetchImpl, (c) => c.epic)).toMatchObject({ epicId: "e1", rev: 3, tasksDone: 1, tasksTotal: 1, pendingDecisions: 2 })
+    expect(yield* use(s.fetchImpl, (c) => c.hindsight)).toEqual([{ digestId: "d", createdAt: "now", title: "Nightly digest", summary: "s", categories: [{ category: "c", count: 2 }] }])
+    expect(s.seen.map((r) => r.path)).toEqual([undefined, undefined, "tools.jstack.list_epics", "tools.jstack.status", undefined, undefined, "tools.jstack.hindsight_report"])
+  }))
+
+  it.effect("--check sums up epic, inbox and digest, and reports a refusal as ok: false", () => Effect.gen(function* () {
       const run = (s: ReturnType<typeof server>) => checkLive.pipe(Effect.provide(clientLayer(live, s.fetchImpl)))
-      const values: Record<string, unknown> = { list_epics: { epics: [] }, inbox: gate.value, report: { topCategories: [], latestDigest: null } }
+      const values: Record<string, unknown> = { list_epics: { epics: [] }, inbox: gate.value, hindsight_report: { topCategories: [], latestDigest: null } }
       expect(yield* run(server((tool) => result(tool, true, { ok: true, value: values[tool] })))).toEqual({ ok: true, epic: null, inbox: 1, hindsight: 0 })
       expect(yield* run(server(ok({ ok: false, error: { tag: "X", message: "nope" } })))).toEqual({ ok: false, error: "nope" })
-    }),
-  )
+    }))
 })
 
 describe("client config", () => {
   const src = (over: Partial<ConfigSources>, files: Record<string, string> = {}): ConfigSources => ({ argv: [], env: {}, configDir: "/cfg", readText: (p) => files[p] ?? null, ...over })
 
-  it.effect("fails fast without host and token; only --demo selects demo data", () =>
-    Effect.gen(function* () {
+  it.effect("fails fast without host and token; only --demo selects demo data", () => Effect.gen(function* () {
       expect(yield* resolveClientConfig(src({})).pipe(Effect.flip)).toMatchObject({ message: NOT_CONFIGURED })
       expect(yield* resolveClientConfig(src({ argv: ["--host", "https://h"] })).pipe(Effect.flip)).toMatchObject({ message: NOT_CONFIGURED })
       expect(yield* resolveClientConfig(src({ argv: ["--demo"] }))).toEqual({ kind: "demo" })
-    }),
-  )
+    }))
 
-  it.effect("takes flag, then env, then file, and trims the token", () =>
-    Effect.gen(function* () {
+  it.effect("takes flag, then env, then file, and trims the token", () => Effect.gen(function* () {
       const files = { "/cfg/host": "https://file\n", "/cfg/token": " from-file \n" }
       expect(yield* resolveClientConfig(src({}, files))).toEqual({ kind: "live", host: "https://file", token: "from-file" })
       expect(yield* resolveClientConfig(src({ env: { EXECUTOR_API_KEY: "key" }, argv: ["--host=https://flag"] }, files))).toEqual({ kind: "live", host: "https://flag", token: "key" })
       expect(yield* resolveClientConfig(src({ env: { EXECUTOR_TOKEN: "t" } }, { "/cfg/config.json": '{"host":"https://json"}' }))).toEqual({ kind: "live", host: "https://json", token: "t" })
-    }),
-  )
+    }))
 })

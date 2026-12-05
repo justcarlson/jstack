@@ -12,8 +12,7 @@ const world = () => {
 }
 
 describe("HindsightService", () => {
-  it.effect("records one digest per UTC day and the report carries the latest one with the top categories", () =>
-    Effect.gen(function* () {
+  it.effect("records one digest per UTC day and the report carries the latest one with the top categories", () => Effect.gen(function* () {
       const store = yield* EpicStore
       const hindsight = yield* HindsightService
       const { taskId } = yield* seedTask
@@ -37,8 +36,7 @@ describe("HindsightService", () => {
       expect(report.activeLeases).toBe(0)
       expect(report.topCategories[0]).toEqual({ category: "tests", count: 2 })
       expect(report.latestDigest?.summary).toContain("4 findings")
-    }).pipe(Effect.provide(world())),
-  )
+    }).pipe(Effect.provide(world())))
 })
 
 const Calendar = Schema.Struct({ expression: Schema.String, timezone: Schema.String })
@@ -53,8 +51,7 @@ const Evaluated = Schema.Struct({
 })
 
 describe("jstack app wiring", () => {
-  it.effect("runs the digest nightly as an approval-free app mutation and exposes both workflows", () =>
-    Effect.gen(function* () {
+  it.effect("runs the digest nightly as an approval-free app mutation and exposes both workflows", () => Effect.gen(function* () {
       const raw = yield* Effect.promise(async () => Reflect.apply(Reflect.get(app, "evaluate"), app, [{ accounts: {} }]))
       const { schedules, workflows } = yield* Schema.decodeUnknownEffect(Evaluated)(raw)
       const digest = schedules.hindsight_digest
@@ -64,6 +61,5 @@ describe("jstack app wiring", () => {
         { expression: "15 4 * * *", timezone: "UTC" },
       ])
       expect(Object.keys(workflows).sort()).toEqual(["epic_lifecycle", "taste_fanout"])
-    }),
-  )
+    }))
 })
