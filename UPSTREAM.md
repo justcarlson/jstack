@@ -16,6 +16,7 @@
 | `11-default-decline-feedback-and-trim-guidance.patch` | decline non-material review feedback | upstream adopts it |
 | `12-test-bar-and-zero-ci.patch` | 0-CI `pr-wait` fix, local PR-body check in `file-pr`, test-bar gates in `full-send`, `sol-loop`, `council` | upstream adopts equivalent behavior |
 | `13-layered-orchestration.patch` | Layer-2 worker boundary lines in `babysit-pr`, `full-send`, `council`, `sol-loop`, and `sol-loop` wording trims to fit the body cap | upstream adopts equivalent behavior |
+| `14-review-scope-hygiene.patch` | stop-on-`APPROVE`, blocker/should-only reviewer briefs, `proof-pack.py baseline` and `check-pr-body.py` review-ledger gates in `sol-loop`, `council`, `file-pr`, `full-send`, `pr`, and `sol-loop` wording trims to fit the body cap | upstream adopts equivalent behavior |
 
 ## Sync policy
 

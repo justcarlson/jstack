@@ -33,7 +33,9 @@ system approval prompts.
    works. Fix the case that happened, not every case that could. Branch first
    if on the default branch.
 2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof".
-3. **Get feedback.** Use `sol-loop` with the proof packet.
+3. **Get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so
+   `verify --markdown` reports review-driven churn, then use `sol-loop` with
+   the proof packet.
 4. **File the PR** with `file-pr` after rebasing onto the default branch.
 5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
    decline nits and non-material comments. Prove each fix before pushing.

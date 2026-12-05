@@ -38,9 +38,10 @@ files while a delegate still reviews the same checkout. If the user's
 instructions mark a delegate as non-blocking, do not wait for it; treat a
 late result as feedback and do not record its score.
 
-For a code review, ask each delegate for a score out of 10. Tell them to omit
-nits, style, rare or hypothetical cases, unused flags, and other-target edge
-cases, and to score at most 6/10 with an in-scope blocker when testable
+For a code review, ask each delegate for a score out of 10. Tell them to emit
+ONLY verified `[blocker]`/`[should]` bugs on this target: zero nits, style,
+minor or low items, rare or hypothetical cases, unused flags, other-target
+edge cases, or post-approval suggestions. Tell them to score at most 6/10 with an in-scope blocker when testable
 behavior has no direct proof (missing, stale, or mocked). That cap is about
 missing proof, not test count. Score at most 7/10 with an in-scope blocker when
 the diff adds tests that fail `prove`'s test bar (`references/test-bar.md`). Count each full review
@@ -73,10 +74,13 @@ Every finding starts as **decline**. Reclassify severity yourself and fix only
 verified in-scope blockers or real bugs in the intended path on this target.
 Factually true nits, rare or hypothetical cases, unused-config paths, extra
 guards, and polish to raise a score are declines — never fix or bundle them,
-even while editing the same file.
+even while editing the same file. Never apply a declined finding anyway, and
+never upgrade a nit to `should` to justify fixing it.
 
-Stop as soon as no verified in-scope blocker remains, or after three rounds.
-Record each accepted and declined finding with a one-line reason.
+Stop editing as soon as no verified in-scope blocker remains, or after three
+rounds. Record each accepted and declined finding with a one-line reason.
+Before any `gh pr edit` that adds or updates `## Review ledger`, run the `pr`
+skill's `scripts/check-pr-body.py`.
 
 ## Layer-2 worker
 
