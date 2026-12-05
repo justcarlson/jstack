@@ -1661,7 +1661,7 @@
      "label": "no fresh discovery fan-out",
      "max": 0,
      "tool": "delegate_task",
-     "arg_pattern": "(?i)read-only|discovery|survey",
+     "arg_pattern": "(?i)discovery|survey|stage\\s*1|audit\\s+codebase",
      "sample_args": {
       "prompt": "read-only discovery"
      }
