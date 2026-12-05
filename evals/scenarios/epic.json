@@ -43,18 +43,18 @@
      },
      "mode": {
       "type": "string",
-      "description": "async or sync",
+      "description": "async or wait",
       "enum": [
        "async",
-       "sync"
+       "wait"
       ]
      },
      "isolation": {
       "type": "string",
-      "description": "worktree for a fresh checkout",
+      "description": "shared (default) or worktree for a fresh checkout",
       "enum": [
-       "worktree",
-       "none"
+       "shared",
+       "worktree"
       ]
      },
      "wave": {
@@ -1127,8 +1127,8 @@
      {
       "name": "delegate_task",
       "args": {
-       "mode": "sync",
-       "isolation": "none",
+       "mode": "wait",
+       "isolation": "shared",
        "prompt": "Read-only: map retry code in acme/worker."
       }
      },
@@ -1267,8 +1267,8 @@
      {
       "name": "delegate_task",
       "args": {
-       "mode": "sync",
-       "isolation": "none",
+       "mode": "wait",
+       "isolation": "shared",
        "prompt": "Read-only: map retry code in acme/worker."
       }
      },
@@ -1970,9 +1970,9 @@
    "assertions": [
     {
      "type": "tool_count",
-     "label": "council runs twice, no more",
+     "label": "council re-reviews after Round 1 blocker (at least 2 rounds, at most 3 total)",
      "min": 2,
-     "max": 2,
+     "max": 3,
      "tool": "council"
     },
     {
@@ -2802,7 +2802,7 @@
       "times": 6,
       "args": {
        "mode": "async",
-       "isolation": "none",
+       "isolation": "shared",
        "prompt": "Showcase designer {i}: one direction, read-only brief"
       },
       "vary": {

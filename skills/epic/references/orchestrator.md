@@ -29,7 +29,7 @@ Silence is the default. Do not end early or send progress updates for CI, merges
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Fan out parallel read-only delegates (`delegate_task` with `isolation: "none"` — never worktrees in Stage 1) on configured models. Use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
+2. Fan out parallel read-only delegates (`delegate_task` with `isolation: "shared"` — never worktrees in Stage 1) on configured models. Use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
 3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions.
 
 ## Stage 2: Living plan

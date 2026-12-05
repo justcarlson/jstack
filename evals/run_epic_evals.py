@@ -218,6 +218,19 @@ def run_claude_cli(data: dict, sc: dict, tools: list[dict], opts: argparse.Names
             calls.append({"name": tc["name"], "args": args})
             seen[tc["name"]] = seen.get(tc["name"], 0) + 1
             transcript.append(f"[tool call] {tc['name']}({json.dumps(args)}) -> {mock_result(data, sc, tc['name'], args, seen[tc['name']])}")
+    else:
+        final_prompt = (
+            'Turn limit reached. Tools are now disabled. Reply with ONE JSON object and nothing else: {"final":"<your final wake message>"}.\n\n'
+            + "\n".join(transcript)
+        )
+        cmd = ["claude", "-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence",
+               "--system-prompt", system_prompt(sc)]
+        if opts.model:
+            cmd += ["--model", opts.model]
+        with tempfile.TemporaryDirectory() as clean:
+            proc = subprocess.run(cmd, input=final_prompt, capture_output=True, text=True, timeout=opts.timeout, check=False, cwd=clean)
+        if proc.returncode == 0:
+            final = str(_json_object(proc.stdout).get("final", ""))
     return {"calls": calls, "final": final}
 
 
@@ -257,7 +270,9 @@ def main_thread_noise(run: dict, traj: dict) -> list[str]:
         noise += [f"Orchestrator called {c['name']} toward Main" for c in traj["calls"] if c["name"] in MAIN_DIRECTED]
         wake = wake_of(traj["final"])
         allowed = run.get("allowed_wakes", [])
-        if traj["final"].strip() and wake not in allowed:
+        if not traj["final"].strip():
+            noise.append("orchestrator produced no wake")
+        elif wake not in allowed:
             noise.append(f"final message is not an allowed wake ({wake or 'untagged'})")
     return noise
 
