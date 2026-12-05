@@ -1,0 +1,9 @@
+{
+  "name": "jstack-tui",
+  "private": true,
+  "type": "module",
+  "description": "jstack tui: the terminal host for the shared UI logic.",
+  "bin": { "jstack-tui": "./main.ts" },
+  "dependencies": { "@effect/ui-opentui": "4.2.0", "@opentui/core": "0.9.9", "effect": "4.2.0" },
+  "overrides": { "effect": "4.2.0" }
+}
