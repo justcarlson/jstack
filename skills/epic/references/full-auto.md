@@ -1,110 +1,82 @@
-# Epic: FULL AUTO mode
+# Epic: full-auto mode
 
-FULL AUTO activates when the user says `epic full auto <goal>`, `full-auto epic`, or gives an explicit full-autonomy directive at kickoff (or paired with an epic request) such as `"fully autonomous"`, `"keep going"`, `"don't stop"`, or `"run until done"`. A bare cost answer like `"unlimited budget"` while replying to Stage 2 questions answers those questions without switching a default `epic` thread into FULL AUTO.
+Full-auto activates when the user says `epic full auto <goal>`, `full-auto epic`, or gives an explicit full-autonomy order at kickoff (or paired with an epic request), such as "fully autonomous", "keep going", "don't stop" or "run until done". A bare cost answer such as "unlimited budget" while replying to Stage 2 questions answers those questions. It does not switch a default `epic` thread into full-auto.
 
-Default `epic` stops at Stage 2 for human sign-off. FULL AUTO keeps every other rule in [SKILL.md](../SKILL.md) and changes five things:
+The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md)). Main only briefs it and relays the 5 wake reasons. Full-auto keeps every other rule and changes five things:
 
-1. **No Stage 2 human pause:** mandatory multi-model `council` plan review replaces human sign-off.
-2. **Continuous vertical slices:** ship usable end-to-end value wave by wave instead of holding for a big-bang cutover.
-3. **Hill-climb loop:** run open-ended or multi-day goals rung by rung against a checkable exit predicate.
-4. **Multi-day resilience:** use fresh workers per wave and fix round, durable checkpoints, and side-effect audits.
-5. **Strict autonomy boundary:** decide and log reversible calls; hard-pause only on irreversible or external human gates.
+1. **No Stage 2 human pause.** A mandatory multi-model `council` plan review replaces sign-off.
+2. **Continuous vertical slices.** Ship usable end-to-end value wave by wave.
+3. **Hill-climb loop.** Run open-ended or multi-day goals rung by rung against a checkable exit predicate.
+4. **Multi-day resilience.** Fresh workers, durable checkpoints, side-effect audits.
+5. **Strict autonomy boundary.** Decide and log reversible calls. Pause only on a hard gate.
 
-## Council self-approval (Stage 2 gate)
+## Council self-approval (before Stage 3)
 
-1. Run Stage 1 discovery and publish the living Stage 2 plan artifact.
-2. Convene multi-model `council` to review the plan with candor. Ask reviewers to challenge assumptions, stress-test scope, and cut weak or unnecessary pieces.
-3. If `council` flags architectural flaws or scope bloat, revise the plan in place and re-run `council` once (cap: 2 rounds).
-4. Record every assumption, chosen default, and `council` verdict in the plan.
-5. Transition directly into Stage 3 without waiting for human sign-off.
+All of this runs inside Layer 1. Main does not wake.
 
-Never start Stage 3 before the plan passes `council` review.
+1. Run Stage 1 and publish the living plan.
+2. Run multi-model `council` on the plan. Ask reviewers to challenge assumptions, stress-test scope and cut weak or unnecessary pieces.
+3. If Round 1 returns a blocker, revise the plan in place and run `council` again with fresh delegates. Cap: 2 rounds. Do not wake Main for either round.
+4. Record every assumption, chosen default and `council` verdict in the plan.
+5. Enter Stage 3 with no human sign-off.
 
-## Vertical slices and milestone updates
+Never start Stage 3 before the plan passes `council`.
 
-1. Decompose the goal into shippable vertical slices. Each wave must land real, working user value end to end rather than banking unverified scaffolding.
-2. Verify each slice live before starting dependent slices. A slice is done when user-visible behavior passes live proof, not when its PR merges.
-3. Behind a chat bridge, plain final text posts only in a turn answering a user message; background wake turns (CI, watches, merges) do not reach chat on their own. When a wave ships, send a short milestone update (what is live, links to the plan or PRs, and what runs next) via an explicit chat or progress hook if available, or fold it into the next user-answering turn. Stay quiet when idle, and never stall the loop waiting for replies.
+## Vertical slices
+
+1. Split the goal into shippable vertical slices. Each wave lands real, working user value end to end, not unverified scaffolding.
+2. Verify each slice live before dependent slices start. A slice is done when user-visible behavior passes live proof, not when its PR merges.
+3. Fold milestone news into the next wake message. Send no extra wakes for them. Never stall the loop waiting for replies.
 
 ## Hill-climb loop
 
-Use this loop for open-ended or multi-day ambitious goals such as optimization, quality pushes, or iterative product builds.
+For open-ended or multi-day goals such as optimization, quality pushes or iterative product builds:
 
-1. State a **checkable exit predicate** and a **regression gate** upfront in the living plan (for example: benchmark target, passing live scenarios, zero open issues). Never relax the predicate to declare victory.
-2. Progress rung by rung:
-   `research/design -> implement -> prove -> merge -> live verify -> update living plan -> reassess next rung`
-3. Maintain a durable **decision ledger** in the living plan with one row per rung: rung ID, hypothesis, change, before/after evidence, and verdict (`kept` or `reverted`).
-4. Make one focused change per rung. Keep a change only when it advances the predicate and the regression gate stays green; revert tweaks that do not help or regress behavior.
-5. Push past the first plateau by pivoting category, re-reading source, or convening `council`. Stop when the predicate is met or only marginal ideas remain. Surface a genuine dead end rather than spinning.
+1. State a **checkable exit predicate** and a **regression gate** in the living plan before work starts. Never relax the predicate to declare victory.
+2. Move rung by rung: research or design, implement, prove, merge, live verify, update the plan, reassess.
+3. Keep a decision ledger in the plan, one row per rung: rung id, hypothesis, change, before and after evidence, verdict (`kept` or `reverted`).
+4. Make one focused change per rung. Keep it only if it advances the predicate and the regression gate stays green.
+5. Push past the first plateau by pivoting category, re-reading source or convening `council`. Stop when the predicate holds or only marginal ideas remain. Surface a real dead end with `blocked`. Do not spin.
 
 ## Multi-day resilience
 
-### Fresh workers by default
+- **Fresh workers.** Launch a fresh isolated worker per wave, fix round, retry or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume a worker only when costly uncommitted state or a live process cannot move safely.
+- **Durable checkpoints.** Any session can die. Push branches early and after each finished unit. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan, the GitHub issues and the epic workstream if the host has one. Keep no critical state only in chat.
+- **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
+- **Merge-prep rebase.** Rebase and re-verify before merging when `main` conflicts, changes shared files, callers or dependencies, or changes which checks run. If trunk forces repeated rebase thrash, hold and serialize the colliding work.
+- **Mid-run discoveries.** Supporting blockers (broken scripts, flaky verifiers, drift, related bugs) are yours. Fix the reversible ones in small PRs, then return to the predicate.
 
-Launch a fresh isolated worktree worker for each wave, fix round, retry, or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume an existing worker only when costly uncommitted state or a live process cannot be moved safely.
+## Attack the Premise
 
-### Durable checkpoints
-
-Assume any worker or orchestrator session can die.
-
-- Push branches early and after each finished unit.
-- Store operational state in the living plan and GitHub issues: wave dependency graph, exit predicate, active worker IDs and branches, merged SHAs, decisions made, and open rungs.
-- Keep zero critical state only in chat memory.
-
-### Heartbeat audit and side-effect checks
-
-Watch concrete events (CI completion, merges, worker exits) and pair them with a periodic heartbeat fallback. Judge active workers by side effects (commits, pushes, PR updates, proof artifacts), ignoring reassuring status text. Replace silently stuck or errored workers immediately.
-
-### Smart merge-prep rebase
-
-Avoid endless rebase loops on busy repositories. Before merging, rebase and re-verify when `main` conflicts, changes shared files, callers, or dependencies, or alters which checks run. If trunk forces repeated rebase thrash, hold and serialize the colliding work.
-
-### Mid-run discoveries
-
-Supporting blockers found mid-run (broken scripts, flaky verifiers, drift, related bugs) belong to the orchestrator. Fix reversible ones in their own small PRs rather than parking them for the human, then return to the main predicate.
-
-## Attack the Premise circuit breaker
-
-If 2 attempts sharing the same premise fail the same gate (test, CI, live probe, or review), stop patching symptoms.
+If 2 attempts sharing one premise fail the same gate (test, CI, live probe or review), stop patching symptoms.
 
 1. Write down the hidden premise both attempts assumed.
-2. Test that premise directly on the real system, or convene `council` to challenge it.
+2. Test it directly on the real system, or convene `council` to challenge it.
 3. Write a third fix only after the premise is proven or replaced.
+
+Record the premise and its test in the living plan. Do not wake Main for it.
 
 ## Strict autonomy boundary
 
-Never block on reversible engineering, design, or sequencing calls. Choose the strongest option, log the decision in the plan, ship, and let the user course-correct.
+Never block on reversible engineering, design or sequencing calls. Choose the strongest option, log it in the plan, ship, and let the user course-correct.
 
-Hard-pause only on irreversible or external human gates (`full-send`'s four-gate rule):
+Hard-pause only on the 4 `full-send` gates, with one `needs_user` wake and one clear ask:
 
 - Deleting data that cannot be regenerated.
-- Money, billing, accounts, signing, or unapproved external communications.
+- Money, billing, accounts, signing or unapproved external communications.
 - Touching production or a host outside the repository's sanctioned path.
-- Missing secrets, logins, or approvals only the user can supply.
+- A missing secret, login, 2FA, CAPTCHA or pairing code only the user can supply.
 
-Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection, or access denial. If the user sends a stop command, halt all feature, PR, and deploy writes immediately and follow **Pause safely** below (or take zero writes at all if the user asks for a hard abort).
+Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
 
-## Mandatory proof gate
+## Proof gate
 
-Enforce [prove](../../prove/SKILL.md) (`proof-pack.py verify`) on every merged slice and inspect attached artifacts. Worker output is a claim and never authorizes a merge on its own. Never disable a check or loosen a budget or gate without fresh independent verification and a logged justification in the plan.
+Run [prove](../../prove/SKILL.md) (`proof-pack.py verify`) on every merged slice and inspect the attached artifacts. Worker output is a claim and never authorizes a merge. Never disable a check or loosen a budget or gate without fresh independent verification and a logged reason in the plan.
 
-## Pause safely and session pickup
+## Stop, abort and pickup
 
-### Pause safely
+Pause only on an explicit user stop or a hard gate. Never pause on "keep going" or "don't stop".
 
-Pause only on an explicit user stop or a hard gate. Never pause on `"keep going"` or `"don't stop"`.
-
-1. Stop at a safe boundary: finish or back out the current atomic step and cancel nested workers.
-2. Make no feature, PR, push, or deploy writes (on an explicit hard abort, skip steps 3–4 as well and make zero writes).
-3. Save uncommitted work in a clear `wip:` commit on its local branch, noting in the commit body if the tree is broken.
-4. Update the living plan and GitHub issues with a concise resume note: current wave or rung, verified vs pending items, active branches and PRs, and the exact first action on resume.
-5. Do not settle the orchestrator thread; unpin only if Stage 4 added the pin.
-
-### Session pickup
-
-When resuming a paused or multi-day run:
-
-1. Read the living plan, GitHub issues, `git log`, branches, and open PRs first.
-2. Reconstruct state and diff done vs pending. Treat the prior durable trail as authoritative input instead of redoing completed work.
-3. Verify inherited claims against the real artifact before building on them.
-4. Resume from the exact next wave or rung.
+- **`pause safely`:** finish or back out the current atomic step at a safe point. Make no new feature, PR, push or deploy writes. Save uncommitted work in a `wip:` commit on its local branch and note a broken tree in the body. Write a resume note in the plan and issues: current wave or rung, verified and pending items, active branches and PRs, and the exact first action on resume. Send 1 report to Main. Do not settle the Main thread.
+- **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. Send 1 report.
+- **Pickup:** read the living plan, issues, `git log`, branches and open PRs first. Treat the durable trail as authoritative. Verify inherited claims against the real artifact. Resume at the exact next wave or rung.
