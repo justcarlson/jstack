@@ -72,7 +72,7 @@ describe("the live MCP client", () => {
 
   it.effect("a refused gate write points to the web UI, and other failures keep their own words", () => Effect.gen(function* () {
       const resolve = (fetchImpl: FetchLike) => use(fetchImpl, (c) => c.resolveGate({ id: "g1", outcome: "cleared", note: "" })).pipe(Effect.flip)
-      for (const s of [server(() => ({ structuredContent: { status: "approval-required" } })), server(ok({ ok: false, error: { tag: "HumanGateRequiredError", message: "blocked: not a human" } }))]) expect(yield* resolve(s.fetchImpl)).toMatchObject({ message: expect.stringContaining("Soft Linen web UI") })
+      for (const s of [server(() => ({ structuredContent: { status: "approval-required" } })), server(ok({ ok: false, error: { tag: "HumanGateRequiredError", message: "blocked: not a human" } })), server(ok({ ok: false, error: { tag: "HumanGateRequiredError", message: "Only a signed-in human operator can clear or deny a gate." } })), server(() => ({ structuredContent: { status: "completed", execution: { ok: false, error: { _tag: "HostToolBlocked" } } } }))]) expect(yield* resolve(s.fetchImpl)).toMatchObject({ message: expect.stringContaining("Soft Linen web UI") })
       expect(yield* resolve(server(ok({ ok: false, error: { tag: "NotFoundError", message: "no such gate" } })).fetchImpl)).toMatchObject({ message: "no such gate" })
     }))
 

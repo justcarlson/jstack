@@ -73,8 +73,6 @@ export interface JstackOptions {
   readonly modelBase: string
   /** When set, `advance_pr` demands a valid `X-Hub-Signature-256`. When unset, it asks approval. */
   readonly webhookSecret?: string
-  /** SHA-256 hex of the human operator's token. When set, only a caller who holds that token clears a gate. */
-  readonly gateVerifierHash?: string
 }
 
 const decodeVerdictInput = Schema.decodeUnknownEffect(CouncilVerdict)
@@ -316,9 +314,8 @@ export const createJstackApp = (options: JstackOptions) => {
 
   /**
    * A gate is cleared by a signed-in human only. The caller's personal operator tokens are hashed
-   * and compared with `gateVerifierHash`; anyone else is denied, and a call that still reaches the
-   * handler (such as an approval a host left pending before this check existed) is refused there.
-   * Without a hash, `resolve_gate` asks for approval as before.
+   * and compared with the app account `gateVerifier`; anyone else is denied, and a call that still
+   * reaches the handler (such as an approval a host left pending before this check existed) is refused there.
    */
   const makeResolveGate = (verifiedHuman: boolean) =>
     mutation(
@@ -326,14 +323,14 @@ export const createJstackApp = (options: JstackOptions) => {
         input: ResolveGateInput,
         output: Envelope,
         description: "A human clears or denies a gate.",
-        approval: options.gateVerifierHash === undefined ? always() : () => (verifiedHuman ? "approved" : "denied"),
+        approval: () => (verifiedHuman ? "approved" : "denied"),
       },
       (ctx: Writes, input) =>
         writes(
           ctx,
           GateResult,
           Effect.gen(function* () {
-            if (options.gateVerifierHash !== undefined && !verifiedHuman) {
+            if (!verifiedHuman) {
               return yield* new HumanGateRequiredError({
                 decisionId: input.decision_id,
                 message: "Only a signed-in human operator can clear or deny a gate.",
@@ -527,9 +524,10 @@ export const createJstackApp = (options: JstackOptions) => {
 
   return defineApp(requirements, async (ctx) => {
     // App-scope work (a schedule, a webhook) has no caller, so `user` can be absent.
-    const verifiedHuman =
-      options.gateVerifierHash !== undefined &&
-      (await verifyHumanOperator((ctx.user?.accounts.humanOperator ?? []).map((a) => a.fields.token), options.gateVerifierHash))
+    const verifiedHuman = await verifyHumanOperator(
+      (ctx.user?.accounts.humanOperator ?? []).map((a) => a.fields.token),
+      ctx.app.accounts.gateVerifier.fields.token,
+    )
     return {
       tools: router({
         start_epic: startEpic,

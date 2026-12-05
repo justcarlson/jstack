@@ -119,7 +119,7 @@ export const Inbox = Html.component(InboxLogic)
                     .class("field")
                     .attr("aria-label", "Target epic")
                     .attr("aria-disabled", model.steering ? "true" : "false")
-                    .value(model.epic.epicId)
+                    .value(model.selectedEpicId ?? model.epic?.epicId ?? "")
                     .on("change", ({ value }) => InboxMessage.SelectedEpic({ epicId: value }))
                     .children(model.epics.map((e) => h.option.attr("value", e.epicId).children(e.title))),
                 h.input

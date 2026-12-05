@@ -1,7 +1,7 @@
 import { Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ExecutorAppClient } from "../ExecutorAppClient"
-import { EpicOption, EpicSummary, GateItem, GateOutcome, TabId, targetEpic } from "./types"
+import { EpicOption, EpicSummary, GateItem, GateOutcome, TabId } from "./types"
 
 /** `pending -> confirming -> inflight -> approved | rejected`. */
 export const GatePhase = Schema.Literals(["pending", "confirming", "inflight", "approved", "rejected"])
@@ -52,10 +52,17 @@ export class LoadInbox extends Command.Service<LoadInbox>()("jstack/ui/LoadInbox
       const client = yield* ExecutorAppClient
       return ({ selectedEpicId }) =>
         Effect.gen(function* () {
-          const epics = yield* client.epics
-          const target = targetEpic(epics, selectedEpicId)
-          const epic = target === undefined ? null : yield* client.epicStatus(target.epicId)
-          return { epics, epic, items: yield* client.inbox }
+          const { epics, items } = yield* Effect.all({ epics: client.epics, items: client.inbox }, { concurrency: 2 })
+          // The user's pick wins; else the epic that has a gate waiting; else the newest active one.
+          const targetId =
+            selectedEpicId !== null && epics.some((e) => e.epicId === selectedEpicId)
+              ? selectedEpicId
+              : (items.find((i) => epics.some((e) => e.epicId === i.epicId))?.epicId ??
+                epics.find((e) => e.status !== "done")?.epicId ??
+                epics[0]?.epicId ??
+                null)
+          const epic = targetId === null ? null : yield* client.epicStatus(targetId)
+          return { epics, epic, items }
         }).pipe(
           Effect.match({
             onSuccess: ({ epics, epic, items }) => InboxMessage.LoadedInbox({ epics, epic, items }),
@@ -173,7 +180,9 @@ export const InboxLogic = InboxDef.logic({
         error: refused?.error ?? null,
         epics,
         epic,
-        selectedEpicId: epic?.epicId ?? null,
+        // Stays null until the user picks or sends; a pick that left the list clears.
+        selectedEpicId:
+          $.model.selectedEpicId !== null && epics.some((e) => e.epicId === $.model.selectedEpicId) ? $.model.selectedEpicId : null,
         rows: reconcile($.model.rows, items),
       })
     },
@@ -238,7 +247,7 @@ export const InboxLogic = InboxDef.logic({
     SubmittedSteer: ($) => {
       const epic = $.model.epic
       const note = $.model.steerNote.trim()
-      if ($.model.steering || epic === null || note === "") return $.model
+      if ($.model.steering || epic === null || ($.model.selectedEpicId !== null && epic.epicId !== $.model.selectedEpicId) || note === "") return $.model
       return $.evolve({ steering: true, steerError: null }).run(SteerEpic.make({ epicId: epic.epicId, rev: epic.rev, note }))
     },
     // The reply carries the new rev, so a second note sent before the next read is not stale.
@@ -248,6 +257,7 @@ export const InboxLogic = InboxDef.logic({
         steerNote: "",
         steerAcked: true,
         steerError: null,
+        selectedEpicId: epicId,
         epic: (epic) =>
           epic === null || epic.epicId !== epicId
             ? epic

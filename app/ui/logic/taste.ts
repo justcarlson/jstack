@@ -1,7 +1,7 @@
 import { Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ExecutorAppClient } from "../ExecutorAppClient"
-import { EpicSummary, TasteCard, TasteRoundView, targetEpic } from "./types"
+import { EpicSummary, TasteCard, TasteRoundView } from "./types"
 
 /** Which screen a card previews: the same direction on the inbox or on the waves page. */
 export const PreviewScreen = Schema.Literals(["inbox", "waves"])
@@ -26,17 +26,21 @@ export const TasteEvents = UiSchema.TaggedEnum({
 })
 
 export class LoadTaste extends Command.Service<LoadTaste>()("jstack/ui/LoadTaste", {
-  args: {},
+  args: { currentEpicId: Schema.NullOr(Schema.String) },
   success: TasteMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* ExecutorAppClient
-      return () =>
+      return ({ currentEpicId }) =>
         Effect.gen(function* () {
-          // A round waits on the epic at its taste step, which may not be the newest one.
+          // A round waits on the epic at its taste step; else keep the epic on screen; else the newest active one.
           const epics = yield* client.epics
-          const target = targetEpic(epics, null, "taste_pick")
+          const target =
+            epics.find((e) => e.stage === "taste_pick") ??
+            epics.find((e) => e.epicId === currentEpicId) ??
+            epics.find((e) => e.status !== "done") ??
+            epics[0]
           const epic = target === undefined ? null : yield* client.epicStatus(target.epicId)
           const round = epic === null ? null : yield* client.tasteRound(epic.epicId)
           return { epic, round }
@@ -111,7 +115,7 @@ export const TasteLogic = TasteDef.logic({
       steer: "",
       shipping: false,
       shipError: null,
-    }).run(LoadTaste.make()),
+    }).run(LoadTaste.make({ currentEpicId: null })),
   update: {
     LoadedTaste: ($, { epic, round }) => {
       const here = $.model.round
@@ -127,7 +131,7 @@ export const TasteLogic = TasteDef.logic({
       })
     },
     FailedLoad: ($, { reason }) => $.evolve({ loaded: true, error: reason }),
-    RequestedRefresh: ($) => ($.model.shipping ? $.model : $.run(LoadTaste.make())),
+    RequestedRefresh: ($) => ($.model.shipping ? $.model : $.run(LoadTaste.make({ currentEpicId: $.model.round?.epicId ?? null }))),
     FlippedPreview: ($) => $.evolve({ preview: (screen) => (screen === "inbox" ? "waves" : "inbox") }),
     SelectedCard: ($, { key }) =>
       !$.model.shipping && isOpen($.model.round) && $.model.round?.cards.some((c) => c.key === key) === true
@@ -138,7 +142,7 @@ export const TasteLogic = TasteDef.logic({
       if ($.model.shipping || !isOpen($.model.round) || cards.length === 0) return $.model
       const at = cards.findIndex((c) => c.key === $.model.selected)
       const next = (((at < 0 ? (delta > 0 ? -1 : 0) : at) + delta) % cards.length + cards.length) % cards.length
-      return $.evolve({ selected: cards[next]?.key ?? null })
+      return $.evolve({ selected: cards[next]?.key ?? null, shipError: null })
     },
     // A blur fires `change` with the text `input` already took: that is not an edit.
     ChangedSteer: ($, { note }) =>

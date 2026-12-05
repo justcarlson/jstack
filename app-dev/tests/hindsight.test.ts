@@ -35,7 +35,7 @@ const Evaluated = Schema.Struct({ schedules: Schema.Struct({ hindsight_digest: D
 
 describe("jstack app wiring", () => {
   it.effect("runs the digest nightly as an approval-free app mutation and exposes both workflows", () => Effect.gen(function* () {
-      const { schedules: { hindsight_digest: digest }, workflows } = yield* Schema.decodeUnknownEffect(Evaluated)(yield* Effect.promise(async () => Reflect.apply(Reflect.get(app, "evaluate"), app, [{ accounts: {} }])))
+      const { schedules: { hindsight_digest: digest }, workflows } = yield* Schema.decodeUnknownEffect(Evaluated)(yield* Effect.promise(async () => Reflect.apply(Reflect.get(app, "evaluate"), app, [{ app: { accounts: { gateVerifier: { fields: { token: "0".repeat(64) } } } } }])))
       expect([digest.scope, digest.operation.kind, digest.timing.calendar]).toEqual(["app", "mutation", { expression: "15 4 * * *", timezone: "UTC" }])
       expect(Object.keys(workflows).sort()).toEqual(["epic_lifecycle", "taste_fanout"])
     }))

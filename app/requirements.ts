@@ -33,7 +33,19 @@ export const humanOperator = defineProvider({
   },
 })
 
-export const requirements = { app: { accounts: { github } }, user: { accounts: { humanOperator: humanOperator.many() } } }
+/** App-scoped. Its `token` is the SHA-256 hex of the human operator's token, so only the hash lives in the app. */
+export const gateVerifier = defineProvider({
+  name: "jstack human gate verifier",
+  auth: {
+    token: secrets({
+      label: "Gate verifier hash",
+      fields: object({ token: string({ minLength: 1, description: "SHA-256 hex of the human operator's token." }) }),
+    }),
+  },
+  health: async () => ({ accountInfo: { externalId: "jstack-gate-verifier", displayName: "jstack human gate verifier" } }),
+})
+
+export const requirements = { app: { accounts: { github, gateVerifier } }, user: { accounts: { humanOperator: humanOperator.many() } } }
 
 export type Reads = QueryContext<typeof requirements>
 export type Writes = MutationContext<typeof requirements>

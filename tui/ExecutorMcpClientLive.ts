@@ -159,7 +159,19 @@ const textOf = (result: Record<string, unknown>): string | undefined => {
 }
 
 const messageOf = (value: unknown): string | undefined =>
-  typeof value === "string" ? value : isRecord(value) && typeof value["message"] === "string" ? value["message"] : undefined
+  typeof value === "string"
+    ? value
+    : isRecord(value)
+      ? typeof value["message"] === "string"
+        ? value["message"]
+        : tagOf(value)
+      : undefined
+
+/** Untyped wire JSON, not Effect data: a host error may carry only a `_tag`. */
+const tagOf = (value: Record<string, unknown>): string | undefined => {
+  const tag: unknown = Reflect.get(value, "_tag")
+  return typeof tag === "string" ? tag : undefined
+}
 
 /**
  * Peels Executor's `{ path, ok, value }` layer, then returns jstack's own envelope.
@@ -418,7 +430,13 @@ export const makeMcpClient = (transport: Transport) => {
         // A tool-level refusal arrives as a ClientError; an HTTP 401 or 403 never matches the pattern.
         Effect.catchTag("ClientError", (e) => Effect.fail(gateRefusal.test(e.message) ? fail(GATE_GUIDANCE) : e)),
         Effect.flatMap((envelope) =>
-          envelope.ok ? Effect.void : Effect.fail(gateRefusal.test(envelope.error?.message ?? "") ? fail(GATE_GUIDANCE) : refused(envelope)),
+          envelope.ok
+            ? Effect.void
+            : Effect.fail(
+                gateRefusal.test(envelope.error?.tag ?? "") || gateRefusal.test(envelope.error?.message ?? "")
+                  ? fail(GATE_GUIDANCE)
+                  : refused(envelope),
+              ),
         ),
       ),
     pickTaste: (input) =>
