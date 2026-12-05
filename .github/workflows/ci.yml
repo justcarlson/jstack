@@ -45,7 +45,20 @@ jobs:
       - name: Validate skills, manifests and size budget
         run: python3 scripts/validate_skills.py
       - name: Test budget
-        run: python3 scripts/test-budget.py
+        run: |
+          python3 scripts/test-budget.py
+          python3 scripts/test-budget.py --budget app-dev/test-budget.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - name: App typecheck, lint and tests
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          cd app-dev
+          bun run typecheck
+          bun run lint
+          bun run test
       - name: Epic evals self-test (offline)
         run: python3 evals/run_epic_evals.py --self-test
       - name: Epic evals live (manual dispatch only)

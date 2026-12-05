@@ -1,0 +1,8 @@
+{
+  "name": "@justcarlson/jstack",
+  "version": "1.0.0-alpha.1",
+  "type": "module",
+  "executor": { "title": "jstack" },
+  "dependencies": { "apps": "0.0.1-beta.148", "effect": "4.2.0" },
+  "overrides": { "effect": "4.2.0" }
+}

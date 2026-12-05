@@ -9,6 +9,8 @@ down: --write lowers a ceiling to the current value, never raises one.
   test-budget.py --repo DIR      check another repo
   test-budget.py --write         create test-budget.json, or ratchet it down
   test-budget.py --json          print the measured numbers as JSON
+  test-budget.py --budget FILE   use another budget; its "include" and "exclude"
+                                 path prefixes pick which files count
 
 Measured: non-blank test lines, non-blank source lines, their ratio, and a
 count per banned pattern. A banned count is the regex count. With ast-grep
@@ -105,8 +107,17 @@ def ast_grep_count(binary: str, repo: Path, files: list[str], spec: list[tuple[s
     return total
 
 
-def measure(repo: Path, engine: str = "auto") -> dict:
-    names = repo_files(repo)
+def in_scope(name: str, include: list[str], exclude: list[str]) -> bool:
+    """True when `name` sits under an include prefix (or none are set) and under no exclude prefix."""
+
+    def under(prefix: str) -> bool:
+        return name == prefix or name.startswith(prefix.rstrip("/") + "/")
+
+    return (not include or any(under(p) for p in include)) and not any(under(p) for p in exclude)
+
+
+def measure(repo: Path, engine: str = "auto", include: list[str] | None = None, exclude: list[str] | None = None) -> dict:
+    names = [n for n in repo_files(repo) if in_scope(n, include or [], exclude or [])]
     tests, sources = [], []
     for name in names:
         if is_code(repo, name):
@@ -178,6 +189,9 @@ def ratcheted(measured: dict, budget: dict | None) -> dict:
         "max_test_loc": min(measured["test_loc"], old.get("max_test_loc", measured["test_loc"])),
         "banned": {},
     }
+    for scope in ("include", "exclude"):
+        if old.get(scope):
+            new[scope] = old[scope]
     for key in BANNED:
         now = measured["banned"][key]
         new["banned"][key] = min(now, old.get("banned", {}).get(key, now))
@@ -196,12 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     if not repo.is_dir():
         print(f"error: {args.repo} is not a folder", file=sys.stderr)
         return 2
-    measured = measure(repo, args.engine)
+    path = args.budget or repo / BUDGET_FILE
+    budget = load_budget(path)
+    scope = budget or {}
+    measured = measure(repo, args.engine, scope.get("include"), scope.get("exclude"))
     if args.json:
         print(json.dumps(measured, indent=2, sort_keys=True))
         return 0
-    path = args.budget or repo / BUDGET_FILE
-    budget = load_budget(path)
     if args.write:
         new = ratcheted(measured, budget)
         path.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")

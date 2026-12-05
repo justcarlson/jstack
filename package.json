@@ -1,0 +1,7 @@
+{
+  "name": "jstack-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["app", "app-dev"],
+  "overrides": { "effect": "4.2.0" }
+}
