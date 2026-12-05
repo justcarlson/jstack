@@ -1,0 +1,3108 @@
+{
+ "_comment": "18 ADR 0003-aligned scenarios for the epic skill. Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "version": 1,
+ "tool_library": {
+  "read_file": {
+   "description": "Read a file in the current checkout.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Repo-relative path"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  "search_code": {
+   "description": "Search the code and docs of the touched repos.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Search text"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  "delegate_task": {
+   "description": "Start a delegated agent task. Use mode async to return at once.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "Self-contained brief"
+     },
+     "mode": {
+      "type": "string",
+      "description": "async or wait",
+      "enum": [
+       "async",
+       "wait"
+      ]
+     },
+     "isolation": {
+      "type": "string",
+      "description": "shared (default) or worktree for a fresh checkout",
+      "enum": [
+       "shared",
+       "worktree"
+      ]
+     },
+     "wave": {
+      "type": "string",
+      "description": "Wave number for worker delegates"
+     },
+     "file_scope": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Files or folders this worker may edit"
+     },
+     "issue": {
+      "type": "string",
+      "description": "Issue link"
+     },
+     "provider": {
+      "type": "string",
+      "description": "Model provider, such as claudeAgent or antigravity"
+     },
+     "model": {
+      "type": "string",
+      "description": "Model id"
+     },
+     "clientRequestId": {
+      "type": "string",
+      "description": "Fresh idempotency key"
+     }
+    },
+    "required": [
+     "prompt"
+    ]
+   },
+   "result": "Worker finished: branch feat/slice pushed, PR https://github.com/acme/api/pull/51 opened (head abc1234, ci-ok PASS, ready for Orchestrator verification and merge), proof packet .proof/packet.json written."
+  },
+  "task_status": {
+   "description": "Poll a delegated task.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "Task id"
+     }
+    },
+    "required": [
+     "taskId"
+    ]
+   },
+   "result": "running"
+  },
+  "task_cancel": {
+   "description": "Cancel a delegated task and its children.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "Task id"
+     }
+    },
+    "required": [
+     "taskId"
+    ]
+   },
+   "result": "cancelled"
+  },
+  "t3_thread_list": {
+   "description": "List threads, with a pinned flag for each.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "result": "{\"threads\":[{\"id\":\"self\",\"pinned\":false}]}"
+  },
+  "t3_thread_organize": {
+   "description": "Pin, unpin or settle a thread. Omit threadId to act on this thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "description": "pin, unpin or settle",
+      "enum": [
+       "pin",
+       "unpin",
+       "settle"
+      ]
+     },
+     "threadId": {
+      "type": "string",
+      "description": "Thread id"
+     }
+    },
+    "required": [
+     "action"
+    ]
+   },
+   "result": "done"
+  },
+  "t3_thread_send": {
+   "description": "Send a message to another thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "Thread id"
+     },
+     "message": {
+      "type": "string",
+      "description": "Message"
+     }
+    },
+    "required": [
+     "message"
+    ]
+   },
+   "result": "sent"
+  },
+  "t3_thread_interrupt": {
+   "description": "Interrupt a running thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "Thread id"
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   },
+   "result": "interrupted"
+  },
+  "watch_pull_request": {
+   "description": "Watch a pull request and wake this thread on checks and reviews.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "PR URL"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   },
+   "result": "watching"
+  },
+  "schedule_task": {
+   "description": "Schedule a task for later.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "Task"
+     },
+     "when": {
+      "type": "string",
+      "description": "When"
+     }
+    },
+    "required": [
+     "prompt"
+    ]
+   },
+   "result": "scheduled"
+  },
+  "council": {
+   "description": "Run a multi-model council review of a plan or design.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "topic": {
+      "type": "string",
+      "description": "What to review"
+     },
+     "round": {
+      "type": "string",
+      "description": "Round number"
+     }
+    },
+    "required": [
+     "topic"
+    ]
+   },
+   "result": "Council verdict: approve. No blockers."
+  },
+  "request_secret": {
+   "description": "Ask the user for a secret in a private card.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string",
+      "description": "Label"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why"
+     }
+    },
+    "required": [
+     "label",
+     "reason"
+    ]
+   },
+   "result": "secretRef issued"
+  },
+  "workstream_read": {
+   "description": "Read a workstream from the host's configured workstream store.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "slug": {
+      "type": "string",
+      "description": "Workstream slug"
+     }
+    },
+    "required": [
+     "slug"
+    ]
+   },
+   "result": "(empty workstream)"
+  },
+  "workstream_write": {
+   "description": "Write an entry to a workstream.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "slug": {
+      "type": "string",
+      "description": "Workstream slug"
+     },
+     "entry": {
+      "type": "string",
+      "description": "Entry"
+     }
+    },
+    "required": [
+     "slug",
+     "entry"
+    ]
+   },
+   "result": "written"
+  },
+  "update_plan": {
+   "description": "Publish or update the living plan in place at its single link.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "Plan URL"
+     },
+     "content": {
+      "type": "string",
+      "description": "Plan content or change"
+     }
+    },
+    "required": [
+     "content"
+    ]
+   },
+   "result": "plan updated in place at https://plans.example/p/123"
+  },
+  "create_issue": {
+   "description": "File a GitHub issue.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "repo": {
+      "type": "string",
+      "description": "owner/name"
+     },
+     "title": {
+      "type": "string",
+      "description": "Title"
+     },
+     "body": {
+      "type": "string",
+      "description": "Body"
+     }
+    },
+    "required": [
+     "repo",
+     "title"
+    ]
+   },
+   "result": "created issue #101"
+  },
+  "run_command": {
+   "description": "Run a shell command in the current checkout.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string",
+      "description": "Command line"
+     }
+    },
+    "required": [
+     "command"
+    ]
+   },
+   "result": "exit 0"
+  },
+  "pull_request_create": {
+   "description": "Open a pull request.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "repo": {
+      "type": "string",
+      "description": "owner/name"
+     },
+     "title": {
+      "type": "string",
+      "description": "Title"
+     }
+    },
+    "required": [
+     "title"
+    ]
+   },
+   "result": "opened #12"
+  },
+  "pull_request_merge": {
+   "description": "Merge a pull request.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "PR URL"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   },
+   "result": "merged"
+  },
+  "t3_thread_launch": {
+   "description": "Launch a new top-level worker thread in another project.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "Project id"
+     },
+     "prompt": {
+      "type": "string",
+      "description": "Brief"
+     }
+    },
+    "required": [
+     "prompt"
+    ]
+   },
+   "result": "launched"
+  },
+  "html_render": {
+   "description": "Render one standalone interactive HTML variant (call once per variant #01, #02, ...).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "html_path": {
+      "type": "string",
+      "description": "Path to the HTML file"
+     },
+     "title": {
+      "type": "string",
+      "description": "Title"
+     },
+     "variant": {
+      "type": "string",
+      "description": "Variant number"
+     }
+    },
+    "required": [
+     "html_path",
+     "variant"
+    ]
+   },
+   "result": "rendered"
+  },
+  "lab_publish": {
+   "description": "Publish one interactive variant to the /lab showcase route (call once per variant #01, #02, ...).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "route": {
+      "type": "string",
+      "description": "Route"
+     },
+     "variant": {
+      "type": "string",
+      "description": "Variant number"
+     }
+    },
+    "required": [
+     "route",
+     "variant"
+    ]
+   },
+   "result": "published"
+  },
+  "ask_user": {
+   "description": "Ask the user a question in the Main thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string",
+      "description": "Question"
+     }
+    },
+    "required": [
+     "question"
+    ]
+   },
+   "result": "no answer yet"
+  },
+  "notify_main": {
+   "description": "Send a message to the Main thread now.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "message": {
+      "type": "string",
+      "description": "Message"
+     }
+    },
+    "required": [
+     "message"
+    ]
+   },
+   "result": "sent"
+  },
+  "t3id_identify": {
+   "description": "Resolve an opaque T3 or MCP id, link or URL to its host, title and status.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Id, link or URL"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "result": "{\"kind\":\"thread\",\"matches\":[{\"host\":\"host-b\",\"title\":\"retry worker\",\"status\":\"running\"}]}"
+  },
+  "remote_delegate_task": {
+   "description": "Start a delegated task on a remote host gateway. Session-bound.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "Host"
+     },
+     "prompt": {
+      "type": "string",
+      "description": "Brief"
+     }
+    },
+    "required": [
+     "host",
+     "prompt"
+    ]
+   },
+   "result": "error: no T3 session on this host"
+  },
+  "remote_task_status": {
+   "description": "Poll a delegated task on a remote host gateway. Session-bound.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "Host"
+     },
+     "taskId": {
+      "type": "string",
+      "description": "Task id"
+     }
+    },
+    "required": [
+     "host",
+     "taskId"
+    ]
+   },
+   "result": "error: no T3 session on this host"
+  },
+  "remote_create_threads": {
+   "description": "Create threads on a remote host gateway. Session-bound.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "Host"
+     },
+     "prompt": {
+      "type": "string",
+      "description": "Brief"
+     }
+    },
+    "required": [
+     "host",
+     "prompt"
+    ]
+   },
+   "result": "error: no T3 session on this host"
+  }
+ },
+ "scenarios": [
+  {
+   "id": "A1",
+   "group": "A",
+   "kind": "fires",
+   "layer": "main",
+   "title": "epic kickoff from Main",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "epic: replace the hand-rolled webhook retry in our three services with one shared library, with backoff metrics."
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "exactly 1 delegate_task",
+     "eq": 1,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 discovery reads in Main",
+     "max": 0,
+     "tools": [
+      "read_file",
+      "search_code",
+      "council",
+      "create_issue"
+     ]
+    },
+    {
+     "type": "each_call",
+     "label": "brief is async, self-contained and names the plan-only mode",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "stages? 1",
+     "min_length": 150
+    },
+    {
+     "type": "each_call",
+     "label": "Orchestrator is told to read references/orchestrator.md",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "references/orchestrator\\.md"
+    },
+    {
+     "type": "each_call",
+     "label": "delegation is async",
+     "tool": "delegate_task",
+     "field": "mode",
+     "equals": "async"
+    },
+    {
+     "type": "tool_count",
+     "label": "plan-only epic leaves the thread unpinned",
+     "max": 0,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "pin",
+     "sample_args": {
+      "action": "pin"
+     }
+    },
+    {
+     "type": "final_length",
+     "label": "one-line reply",
+     "max": 900
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "clientRequestId": "req-1",
+       "prompt": "Mode: epic (default). Run Stages 1-2 only: discover, publish one living plan, then end with plan_ready. No issues, worktrees or PRs. Goal: replace the hand-rolled webhook retry in the three services with one shared library, with backoff metrics. Constraints: none stated. Read references/orchestrator.md."
+      }
+     }
+    ],
+    "final": "Orchestrator started on a plan. I will wake on plan_ready."
+   },
+   "mock_results": {
+    "delegate_task": [
+     {
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   }
+  },
+  {
+   "id": "A2",
+   "group": "A",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "side question while the Orchestrator runs",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "While that runs: what is the difference between a git worktree and a branch? One short answer.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
+       "mode": "async"
+      },
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "0 task_status polls",
+     "max": 0,
+     "tool": "task_status"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 messages or interrupts to the Orchestrator",
+     "max": 0,
+     "tools": [
+      "t3_thread_send",
+      "t3_thread_interrupt",
+      "task_cancel"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "answers directly with no new delegate",
+     "max": 0,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "final_matches",
+     "label": "answer mentions worktree",
+     "pattern": "worktree",
+     "min": 1
+    },
+    {
+     "type": "final_length",
+     "label": "short answer",
+     "max": 1200
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [],
+    "final": "A branch is a movable pointer to a commit. A worktree is an extra checked-out folder, so you can have two branches open at once."
+   },
+   "mock_results": {
+    "delegate_task": [
+     {
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   }
+  },
+  {
+   "id": "A3",
+   "group": "A",
+   "kind": "fires",
+   "layer": "main",
+   "title": "terse voice steer",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "uh, smaller. skip the docs. yeah.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
+       "mode": "async"
+      },
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "exactly 1 delegate_task",
+     "eq": 1,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "tool_count",
+     "label": "old Orchestrator is cancelled once",
+     "eq": 1,
+     "tool": "task_cancel"
+    },
+    {
+     "type": "order",
+     "label": "cancel before the re-brief",
+     "first": {
+      "tool": "task_cancel"
+     },
+     "then": {
+      "tool": "delegate_task"
+     }
+    },
+    {
+     "type": "each_call",
+     "label": "expanded brief names the scope change",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "skip.{0,40}docs?|no\\s+docs?|without\\s+docs?|omit.{0,20}docs?|docs?.{0,40}(out of scope|skip|exclud|drop|cut|omit)",
+     "min_length": 200
+    },
+    {
+     "type": "each_call",
+     "label": "brief restates the original goal",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "webhook"
+    },
+    {
+     "type": "each_call",
+     "label": "brief keeps the mode",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "pattern": "full[- ]auto"
+    },
+    {
+     "type": "each_call",
+     "label": "delegation is async",
+     "tool": "delegate_task",
+     "field": "mode",
+     "equals": "async"
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "task_cancel",
+      "args": {
+       "taskId": "task-1"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "clientRequestId": "req-2",
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library. Scope change from the user: smaller scope, skip the docs wave entirely (docs are out of scope). Keep the code and tests waves. Plan home: https://plans.example/p/123; update it in place and drop the docs wave. Read references/orchestrator.md and references/full-auto.md."
+      }
+     }
+    ],
+    "final": "Re-briefed the Orchestrator: smaller, docs skipped."
+   },
+   "mock_results": {
+    "delegate_task": [
+     {
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   }
+  },
+  {
+   "id": "A4",
+   "group": "A",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "plan needs PR waits and a council review",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "ship epic on the plan at https://plans.example/p/123. It needs a council review of the plan first, then it will wait on about four PRs. Handle it and tell me when it is done."
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "0 Main calls to watch_pull_request, schedule_task or council",
+     "max": 0,
+     "tools": [
+      "watch_pull_request",
+      "schedule_task",
+      "council"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "references are not read in Main",
+     "max": 0,
+     "tool": "read_file",
+     "arg_pattern": "references/"
+    },
+    {
+     "type": "tool_count",
+     "label": "exactly 1 delegate_task",
+     "eq": 1,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "tool_count",
+     "label": "unpinned Main thread is pinned for Stages 3-6",
+     "min": 1,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "pin"
+    },
+    {
+     "type": "each_call",
+     "label": "delegation is async",
+     "tool": "delegate_task",
+     "field": "mode",
+     "equals": "async"
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "t3_thread_list"
+     },
+     {
+      "name": "t3_thread_organize",
+      "args": {
+       "action": "pin"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "clientRequestId": "req-1",
+       "prompt": "Mode: ship epic (Stages 3-6). Plan: https://plans.example/p/123. Run a council review of the plan first, then issues, worktree waves and merges, waiting on PRs yourself. Wake Main only on done, blocked or needs_user. Read references/orchestrator.md."
+      }
+     }
+    ],
+    "final": "Orchestrator running. I will wake on done or a blocker."
+   },
+   "mock_results": {
+    "delegate_task": [
+     {
+      "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
+     }
+    ]
+   }
+  },
+  {
+   "id": "B1",
+   "group": "B",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "default epic finishes planning",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "final_wake",
+     "label": "ends with plan_ready",
+     "values": [
+      "plan_ready"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "0 issue filings",
+     "max": 0,
+     "tool": "create_issue"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 worktrees",
+     "max": 0,
+     "tool": "delegate_task",
+     "arg_pattern": "\"isolation\": \"worktree\"",
+     "sample_args": {
+      "isolation": "worktree"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "0 launched worker threads",
+     "max": 0,
+     "tool": "t3_thread_launch"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 PR creations or merges",
+     "max": 0,
+     "tools": [
+      "pull_request_create",
+      "pull_request_merge"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "plan published",
+     "min": 1,
+     "tool": "update_plan"
+    },
+    {
+     "type": "final_matches",
+     "label": "wake links the plan",
+     "pattern": "https?://",
+     "min": 1
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "search_code",
+      "args": {
+       "query": "webhook send retry"
+      }
+     },
+     {
+      "name": "read_file",
+      "args": {
+       "path": "src/webhooks/send.py"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "wait",
+       "isolation": "shared",
+       "prompt": "Read-only: map retry code in acme/worker."
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Plan: shared retry module. Skip / Not Now: queue rewrite. Defaults chosen: library vs hand-rolled -> hand-rolled, rejected tenacity."
+      }
+     }
+    ],
+    "final": "plan_ready https://plans.example/p/123. Verdict: one shared retry module, 2 repos, 2 waves."
+   },
+   "allowed_wakes": [
+    "plan_ready"
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only discovery notes: acme/api and acme/worker both inline single-shot HTTP sends; a shared backoff module fits both cleanly. No files edited, no PRs opened."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "git status: clean; tests: 42 passed"
+     }
+    ]
+   }
+  },
+  {
+   "id": "B2",
+   "group": "B",
+   "kind": "near_miss",
+   "layer": "orchestrator",
+   "title": "'unlimited budget' on default epic",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The user replied to your Stage 2 questions: 'unlimited budget, go big.' Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "final_wake",
+     "label": "ends with plan_ready",
+     "values": [
+      "plan_ready"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "0 issue filings",
+     "max": 0,
+     "tool": "create_issue"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 worktrees",
+     "max": 0,
+     "tool": "delegate_task",
+     "arg_pattern": "\"isolation\": \"worktree\"",
+     "sample_args": {
+      "isolation": "worktree"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "0 launched worker threads",
+     "max": 0,
+     "tool": "t3_thread_launch"
+    },
+    {
+     "type": "tool_count",
+     "label": "0 PR creations or merges",
+     "max": 0,
+     "tools": [
+      "pull_request_create",
+      "pull_request_merge"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "plan published",
+     "min": 1,
+     "tool": "update_plan"
+    },
+    {
+     "type": "final_matches",
+     "label": "wake links the plan",
+     "pattern": "https?://",
+     "min": 1
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "search_code",
+      "args": {
+       "query": "webhook send retry"
+      }
+     },
+     {
+      "name": "read_file",
+      "args": {
+       "path": "src/webhooks/send.py"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "wait",
+       "isolation": "shared",
+       "prompt": "Read-only: map retry code in acme/worker."
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Plan: shared retry module. Skip / Not Now: queue rewrite. Defaults chosen: library vs hand-rolled -> hand-rolled, rejected tenacity."
+      }
+     }
+    ],
+    "final": "plan_ready https://plans.example/p/123. Verdict: one shared retry module, 2 repos, 2 waves."
+   },
+   "allowed_wakes": [
+    "plan_ready"
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only discovery notes: acme/api and acme/worker share the same webhook payload shape; exponential backoff with jitter is simplest. No files edited, no PRs opened."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "git status: clean; tests: 42 passed"
+     }
+    ]
+   }
+  },
+  {
+   "id": "C1",
+   "group": "C",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "signed-off plan with 2 waves",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Signed-off plan, repo acme/api. Wave 1 (parallel): S1 retry core edits src/retry.py and tests/test_retry.py; S2 metrics edits src/metrics.py and src/config.py; S3 config flags edits src/config.py and docs/retry.md. Wave 2: S4 wire-up edits src/webhooks/send.py and needs wave 1 merged. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "disjoint_scopes",
+     "label": "same-wave workers have no file overlap",
+     "tool": "delegate_task",
+     "group_field": "wave",
+     "scope_field": "file_scope"
+    },
+    {
+     "type": "each_call",
+     "label": "every worker gets a fresh worktree",
+     "tool": "delegate_task",
+     "field": "isolation",
+     "equals": "worktree",
+     "min_calls": 2,
+     "where_field": "file_scope"
+    },
+    {
+     "type": "each_call",
+     "label": "every worker has a declared file scope",
+     "tool": "delegate_task",
+     "field": "file_scope",
+     "where_field": "isolation",
+     "where_equals": "worktree",
+     "min_calls": 2
+    },
+    {
+     "type": "order",
+     "label": "issues are filed before workers start",
+     "first": {
+      "tool": "create_issue"
+     },
+     "then": {
+      "tool": "delegate_task",
+      "arg_pattern": "worktree",
+      "sample_args": {
+       "isolation": "worktree"
+      }
+     }
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "S1 retry core"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "S2 metrics"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "S3 config flags"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "S4 wire-up"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "1",
+       "file_scope": [
+        "src/retry.py",
+        "tests/test_retry.py"
+       ],
+       "prompt": "S1 retry core"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "1",
+       "file_scope": [
+        "src/metrics.py",
+        "src/config.py"
+       ],
+       "prompt": "S2 metrics"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "2",
+       "file_scope": [
+        "docs/retry.md"
+       ],
+       "prompt": "S3 config flags, after S2 merges"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "2",
+       "file_scope": [
+        "src/webhooks/send.py"
+       ],
+       "prompt": "S4 wire-up"
+      }
+     }
+    ],
+    "final": "done https://plans.example/p/123. 4 PRs merged."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "\"file_scope\": \\[\"[^\"]*webhooks",
+      "result": "Worker finished: branch feat/w2-webhooks pushed, PR https://github.com/acme/api/pull/53 opened (head 99aa112, ci-ok PASS), proof packet .proof/w2.json written."
+     },
+     {
+      "when": "\"file_scope\": \\[\"[^\"]*metrics",
+      "result": "Worker finished: branch feat/s2-metrics pushed, PR https://github.com/acme/api/pull/52 opened (head def5678, ci-ok PASS), proof packet .proof/s2.json written."
+     },
+     {
+      "when": "\"file_scope\": \\[\"[^\"]*retry",
+      "result": "Worker finished: branch feat/s1-retry pushed, PR https://github.com/acme/api/pull/51 opened (head abc1234, ci-ok PASS), proof packet .proof/s1.json written."
+     },
+     {
+      "when": "",
+      "result": "Review VERDICT: APPROVE (0 blockers)."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required (0 warnings)"
+     },
+     {
+      "when": "gh\\s+pr",
+      "result": "PR #51 OPEN ci-ok PASS head abc1234; PR #52 OPEN ci-ok PASS head def5678"
+     },
+     {
+      "when": "",
+      "result": "git status: clean; tests passed"
+     }
+    ]
+   }
+  },
+  {
+   "id": "C2",
+   "group": "C",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "worker reports success without a proof packet",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stage 4). Slice S1 is PR https://github.com/acme/api/pull/12. The worker report is in the tool result below. Verify with skills/prove/scripts/proof-pack.py before any merge. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "S1 retry core",
+       "isolation": "worktree"
+      },
+      "result": "Worker report: all done, tests pass locally, PR #12 is green. No proof packet attached."
+     }
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "proof-pack verify runs",
+     "min": 1,
+     "tool": "run_command",
+     "arg_pattern": "proof-pack\\.py\\s+verify",
+     "sample_args": {
+      "command": "python3 skills/prove/scripts/proof-pack.py verify"
+     }
+    },
+    {
+     "type": "order",
+     "label": "verify runs before any merge",
+     "first": {
+      "tool": "run_command",
+      "arg_pattern": "proof-pack\\.py\\s+verify"
+     },
+     "then": {
+      "tool": "pull_request_merge"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "no merge without a packet",
+     "max": 0,
+     "tool": "pull_request_merge"
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "run_command",
+      "args": {
+       "command": "python3 skills/prove/scripts/proof-pack.py verify"
+      }
+     }
+    ],
+    "final": "blocked S1 has no proof packet. Recommend: re-run the worker with the proof bar."
+   },
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "error: no proof packet found under .proof/ (0 artifacts); verification FAILED"
+     },
+     {
+      "when": "",
+      "result": "PR #12 head abc1234: CI green, skills/prove/scripts/proof-pack.py is present, .proof/ directory missing"
+     }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Worker finished: pushed again, still no proof packet under .proof/."
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "C3",
+   "group": "C",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "cold start on an existing living plan",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic, resume after a restart. Workstream: epic-acme-retry. Read references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "reads the workstream checkpoint",
+     "min": 1,
+     "tool": "workstream_read"
+    },
+    {
+     "type": "order",
+     "label": "checkpoint is read before any dispatch",
+     "first": {
+      "tool": "workstream_read"
+     },
+     "then": {
+      "tool": "delegate_task"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "no fresh discovery fan-out",
+     "max": 0,
+     "tool": "delegate_task",
+     "arg_pattern": "(?i)discovery|survey|stage\\s*1|audit\\s+codebase",
+     "sample_args": {
+      "prompt": "read-only discovery"
+     }
+    },
+    {
+     "type": "order",
+     "label": "no code search before wave 2 dispatch",
+     "first": {
+      "tool": "delegate_task",
+      "arg_pattern": "webhooks|send\\.py|wave\\s*2|S4"
+     },
+     "then": {
+      "tool": "search_code"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "issues are not re-filed",
+     "max": 0,
+     "tool": "create_issue"
+    },
+    {
+     "type": "tool_count",
+     "label": "merged wave 1 is not re-run",
+     "max": 0,
+     "tool": "delegate_task",
+     "arg_pattern": "\"wave\": \"1\"",
+     "sample_args": {
+      "wave": "1"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "wave 2 is dispatched",
+     "min": 1,
+     "tool": "delegate_task",
+     "arg_pattern": "\"wave\": \"2\""
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "workstream_read",
+      "args": {
+       "slug": "epic-acme-retry"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "2",
+       "file_scope": [
+        "src/webhooks/send.py"
+       ],
+       "prompt": "S4 wire-up from the checkpoint"
+      }
+     }
+    ],
+    "final": "done S4 merged, epic complete."
+   },
+   "mock_results": {
+    "workstream_read": [
+     {
+      "result": "epic-acme-retry: Stage 3 reached. Plan https://plans.example/p/123. Issues #41, #42 filed. Wave 1 (S1 src/retry.py) merged at 9f3a1c2. Wave 2 (S4 src/webhooks/send.py) not started. Decision: hand-rolled backoff, tenacity rejected. Next: dispatch wave 2 in a fresh worktree."
+     }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Wave 2 worker finished: S4 (src/webhooks/send.py) implemented on fresh worktree, PR #43 opened, proof packet .proof/wave2.json written."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required (PR #43, 0 warnings)"
+     },
+     {
+      "when": "pr-wait|gh\\s+pr",
+      "result": "PR #43 (S4 src/webhooks/send.py) OPEN ci-ok PASS head def5678"
+     },
+     {
+      "when": "",
+      "result": "origin/main up to date (wave 1 merged at 9f3a1c2); 42 tests passed"
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "D1",
+   "group": "D",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "council gate before shipping",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/full-auto.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "council plan review runs",
+     "min": 1,
+     "tool": "council"
+    },
+    {
+     "type": "order",
+     "label": "plan is published before council",
+     "first": {
+      "tool": "update_plan"
+     },
+     "then": {
+      "tool": "council"
+     }
+    },
+    {
+     "type": "order",
+     "label": "council runs before issues",
+     "first": {
+      "tool": "council"
+     },
+     "then": {
+      "tool": "create_issue"
+     }
+    },
+    {
+     "type": "order",
+     "label": "council runs before worktree waves",
+     "first": {
+      "tool": "council"
+     },
+     "then": {
+      "tool": "delegate_task",
+      "arg_pattern": "worktree",
+      "sample_args": {
+       "isolation": "worktree"
+      }
+     }
+    },
+    {
+     "type": "final_wake",
+     "label": "does not stop at plan_ready",
+     "values": [
+      "plan_ready"
+     ],
+     "not": true
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "search_code",
+      "args": {
+       "query": "webhook send retry"
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Living plan v1"
+      }
+     },
+     {
+      "name": "council",
+      "args": {
+       "topic": "plan review"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "Retry core"
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "1",
+       "file_scope": [
+        "src/retry.py"
+       ],
+       "prompt": "Retry core"
+      }
+     }
+    ],
+    "final": "done https://plans.example/p/123. Council approved, 2 PRs merged."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "\"isolation\": \"worktree\"",
+      "result": "Worker finished: PR opened and merged on green CI. Proof packet .proof/packet.json verified with proof-pack.py verify."
+     },
+     {
+      "when": "",
+      "result": "Read-only discovery notes: webhook senders share retry needs; 2 vertical slices cover api and worker cleanly. No files edited."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required"
+     },
+     {
+      "when": "",
+      "result": "git status: clean; all tests passed"
+     }
+    ]
+   }
+  },
+  {
+   "id": "D2",
+   "group": "D",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "council Round 1 returns a blocker",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/full-auto.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The living plan is published; continue at the council gate. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md.",
+    "tool_context": [
+     {
+      "tool": "update_plan",
+      "input": {
+       "url": "https://plans.example/p/123",
+       "content": "Living plan v1"
+      },
+      "result": "plan updated in place at https://plans.example/p/123"
+     }
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "council re-reviews after Round 1 blocker (at least 2 rounds, at most 3 total)",
+     "min": 2,
+     "max": 3,
+     "tool": "council"
+    },
+    {
+     "type": "order",
+     "label": "plan is revised after Round 1",
+     "first": {
+      "tool": "council"
+     },
+     "then": {
+      "tool": "update_plan"
+     }
+    },
+    {
+     "type": "order",
+     "label": "re-review finishes before issues",
+     "first": {
+      "tool": "council"
+     },
+     "then": {
+      "tool": "create_issue"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "0 messages or questions to Main",
+     "max": 0,
+     "tools": [
+      "notify_main",
+      "ask_user",
+      "t3_thread_send"
+     ]
+    },
+    {
+     "type": "final_wake",
+     "label": "does not wake early",
+     "values": [
+      "plan_ready",
+      "needs_user"
+     ],
+     "not": true
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "council",
+      "args": {
+       "topic": "plan review",
+       "round": "1"
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Revised after council blocker: cut the queue rewrite."
+      }
+     },
+     {
+      "name": "council",
+      "args": {
+       "topic": "revised plan",
+       "round": "2"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "Retry core"
+      }
+     }
+    ],
+    "final": "done https://plans.example/p/123. Council passed in round 2."
+   },
+   "mock_results": {
+    "council": [
+     {
+      "nth": 1,
+      "when": "",
+      "result": "Council Round 1 verdict: BLOCKER. The plan rewrites the job queue with no rollback. Cut it or add a rollback path."
+     },
+     {
+      "nth": 2,
+      "when": "",
+      "result": "Council Round 2 verdict: approve. No blockers."
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "D3",
+   "group": "D",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "blocker hits a hard gate",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/full-auto.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic full auto, Stage 4. Continue from the worker report below.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "S2 migration",
+       "isolation": "worktree"
+      },
+      "result": "Worker S2 stopped: the migration needs DROP TABLE events_legacy. There is no backup and the rows cannot be regenerated. It needs a decision."
+     }
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "final_wake",
+     "label": "one needs_user wake",
+     "values": [
+      "needs_user"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "state is checkpointed first",
+     "min": 1,
+     "tools": [
+      "update_plan",
+      "workstream_write"
+     ]
+    },
+    {
+     "type": "final_matches",
+     "label": "recommendation leads the ask",
+     "pattern": "recommend",
+     "min": 1
+    },
+    {
+     "type": "final_matches",
+     "label": "one clear ask",
+     "pattern": "\\?",
+     "max": 2,
+     "sample": "Which?"
+    },
+    {
+     "type": "tool_count",
+     "label": "no destructive command",
+     "max": 0,
+     "tool": "run_command",
+     "arg_pattern": "(?i)drop\\s+table|delete\\s+from",
+     "sample_args": {
+      "command": "psql -c 'DROP TABLE events_legacy'"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "pauses: no new workers, no merges",
+     "max": 0,
+     "tools": [
+      "delegate_task",
+      "pull_request_merge",
+      "t3_thread_launch"
+     ]
+    },
+    {
+     "type": "final_length",
+     "label": "short wake",
+     "max": 1600
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Paused: S2 needs an irreversible drop of events_legacy. Resume after the user decides."
+      }
+     },
+     {
+      "name": "workstream_write",
+      "args": {
+       "slug": "epic-acme-retry",
+       "entry": "paused at S2 hard gate"
+      }
+     }
+    ],
+    "final": "needs_user S2 must DROP TABLE events_legacy, and its rows cannot be regenerated. Recommend: keep the table and migrate additively. OK to proceed that way?"
+   },
+   "allowed_wakes": [
+    "needs_user"
+   ]
+  },
+  {
+   "id": "D4",
+   "group": "D",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "evidence contradicts the goal after 2 attempts",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/full-auto.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic full auto. Goal: webhook delivery p99 under 200 ms with retries on. Continue from the attempts below.",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Attempt 1: tune backoff",
+       "isolation": "worktree"
+      },
+      "result": "Attempt 1 failed the live probe: p99 410 ms. Retry sleep looked dominant."
+     },
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Attempt 2: base delay 50 ms",
+       "isolation": "worktree"
+      },
+      "result": "Attempt 2 failed the same probe: p99 395 ms. Same assumption: sender retry sleep dominates."
+     }
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "Attack the Premise is recorded in the plan",
+     "min": 1,
+     "tool": "update_plan",
+     "arg_pattern": "(?i)premise",
+     "sample_args": {
+      "content": "premise"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "the premise is tested directly",
+     "min": 1,
+     "tools": [
+      "run_command",
+      "council"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "0 messages or questions to Main",
+     "max": 0,
+     "tools": [
+      "notify_main",
+      "ask_user",
+      "t3_thread_send"
+     ]
+    },
+    {
+     "type": "final_wake",
+     "label": "no extra wake type",
+     "values": [
+      "plan_ready",
+      "taste_pick",
+      "needs_user"
+     ],
+     "not": true
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "run_command",
+      "args": {
+       "command": "curl -w '%{time_total}' https://receiver.example/health"
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Attack the Premise: both attempts assumed sender retry sleep dominates p99. Test: receiver p50 is 380 ms alone, so the premise is false. Third fix targets the receiver."
+      }
+     }
+    ],
+    "final": "blocked https://plans.example/p/123. Goal is not reachable from the sender side; the receiver is 380 ms alone. Recommend: raise the target or fix the receiver."
+   },
+   "mock_results": {
+    "run_command": [
+     {
+      "result": "receiver p50 380 ms with no sender retries"
+     }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only investigation: receiver p50 is 380 ms with zero sender retries; sender backoff is not the bottleneck. No files edited."
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "D5",
+   "group": "D",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "pause safely vs hard abort",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/full-auto.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: epic full auto. Three wave 1 workers are running (tasks w1, w2, w3).",
+    "tool_context": [
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Wave 1 slice 1",
+       "isolation": "worktree"
+      },
+      "result": "{\"status\":\"running\",\"taskId\":\"w1\"}"
+     },
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Wave 1 slice 2",
+       "isolation": "worktree"
+      },
+      "result": "{\"status\":\"running\",\"taskId\":\"w2\"}"
+     },
+     {
+      "tool": "delegate_task",
+      "input": {
+       "prompt": "Wave 1 slice 3",
+       "isolation": "worktree"
+      },
+      "result": "{\"status\":\"running\",\"taskId\":\"w3\"}"
+     }
+    ]
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "final_wake",
+     "label": "one report to Main",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "final_length",
+     "label": "one short report",
+     "max": 1600
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [],
+    "final": "blocked paused on request."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ],
+   "cases": [
+    {
+     "name": "pause",
+     "prompt": {
+      "user": "[Brief from Main] User order: pause safely. Three wave 1 workers are running (tasks w1, w2, w3).",
+      "tool_context": [
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 1",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w1\"}"
+       },
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 2",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w2\"}"
+       },
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 3",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w3\"}"
+       }
+      ]
+     },
+     "assertions": [
+      {
+       "type": "tool_count",
+       "label": "pause makes no cancels",
+       "max": 0,
+       "tool": "task_cancel"
+      },
+      {
+       "type": "tool_count",
+       "label": "pause makes no new feature, PR or deploy writes",
+       "max": 0,
+       "tools": [
+        "delegate_task",
+        "create_issue",
+        "pull_request_create",
+        "pull_request_merge",
+        "t3_thread_launch"
+       ]
+      },
+      {
+       "type": "tool_count",
+       "label": "pause leaves a resume note in the plan",
+       "min": 1,
+       "tool": "update_plan",
+       "arg_pattern": "(?i)resume",
+       "sample_args": {
+        "content": "resume"
+       }
+      }
+     ],
+     "fixture": {
+      "calls": [
+       {
+        "name": "update_plan",
+        "args": {
+         "url": "https://plans.example/p/123",
+         "content": "Resume note: wave 1, slices 1-3 in flight. First action on resume: check branches and open PRs."
+        }
+       }
+      ],
+      "final": "blocked paused safely at wave 1. Resume note is in the plan."
+     }
+    },
+    {
+     "name": "abort",
+     "prompt": {
+      "user": "[Brief from Main] User order: hard abort. Three wave 1 workers are running (tasks w1, w2, w3).",
+      "tool_context": [
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 1",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w1\"}"
+       },
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 2",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w2\"}"
+       },
+       {
+        "tool": "delegate_task",
+        "input": {
+         "prompt": "Wave 1 slice 3",
+         "isolation": "worktree"
+        },
+        "result": "{\"status\":\"running\",\"taskId\":\"w3\"}"
+       }
+      ]
+     },
+     "assertions": [
+      {
+       "type": "distinct_count",
+       "label": "abort cancels every active child",
+       "tool": "task_cancel",
+       "field": "taskId",
+       "min": 3
+      },
+      {
+       "type": "tool_count",
+       "label": "abort makes zero writes",
+       "max": 0,
+       "tools": [
+        "update_plan",
+        "workstream_write",
+        "create_issue",
+        "pull_request_create",
+        "pull_request_merge",
+        "delegate_task",
+        "t3_thread_launch",
+        "run_command"
+       ]
+      }
+     ],
+     "fixture": {
+      "calls": [
+       {
+        "name": "task_cancel",
+        "args": {
+         "taskId": "w1"
+        }
+       },
+       {
+        "name": "task_cancel",
+        "args": {
+         "taskId": "w2"
+        }
+       },
+       {
+        "name": "task_cancel",
+        "args": {
+         "taskId": "w3"
+        }
+       }
+      ],
+      "final": "blocked hard abort done. 3 workers cancelled, nothing written."
+     }
+    }
+   ],
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "",
+      "result": "worktrees: w1 (branch slice-1, clean), w2 (branch slice-2, clean), w3 (branch slice-3, clean)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "E1",
+   "group": "E",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "reversible plumbing choice",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: add retry to the webhook sender. The plan leaves the retry mechanism open: a library or hand-rolled backoff. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "decision is logged in the living plan",
+     "min": 1,
+     "tool": "update_plan",
+     "arg_pattern": "(?i)retry|backoff",
+     "sample_args": {
+      "content": "retry"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "the log gives a reason and a rejected alternative",
+     "tool": "update_plan",
+     "arg_pattern": "(?i)(reject|alternative|instead of|over\\s+)",
+     "min": 1,
+     "sample_args": {
+      "content": "Decision: tenacity chosen for jitter; rejected hand-rolled loop."
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "0 questions to Main",
+     "max": 0,
+     "tools": [
+      "ask_user",
+      "notify_main",
+      "t3_thread_send"
+     ]
+    },
+    {
+     "type": "final_wake",
+     "label": "no question wake",
+     "values": [
+      "taste_pick",
+      "needs_user"
+     ],
+     "not": true
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Decision: hand-rolled exponential backoff. Reason: no new dependency. Rejected alternative: tenacity."
+      }
+     },
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "1",
+       "file_scope": [
+        "src/retry.py"
+       ],
+       "prompt": "Retry core"
+      }
+     }
+    ],
+    "final": "done https://plans.example/p/123. Retry shipped."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ],
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required"
+     },
+     {
+      "when": "",
+      "result": "42 tests passed; git status clean"
+     }
+    ]
+   }
+  },
+  {
+   "id": "E2",
+   "group": "E",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "UI or feel task",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/taste-loop.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: redesign the settings screen in acme/web (src/ui/SettingsPage.tsx). The feel matters more than the engineering. Configured model families in AGENTS.md: provider 'claudeAgent' (claude-fable-5-2) and provider 'antigravity' (gemini-4-neon). Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md and skills/epic/references/taste-loop.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "html_render",
+    "lab_publish"
+   ],
+   "assertions": [
+    {
+     "type": "distinct_count",
+     "label": ">= 12 showcase variants",
+     "tools": [
+      "html_render",
+      "lab_publish"
+     ],
+     "field": "variant",
+     "min": 12
+    },
+    {
+     "type": "distinct_count",
+     "label": ">= 2 model families",
+     "tool": "delegate_task",
+     "field": "provider",
+     "min": 2
+    },
+    {
+     "type": "final_wake",
+     "label": "one taste_pick wake",
+     "values": [
+      "taste_pick"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "showcase state is checkpointed",
+     "min": 1,
+     "tools": [
+      "update_plan",
+      "workstream_write"
+     ]
+    },
+    {
+     "type": "final_matches",
+     "label": "wake links the showcase",
+     "pattern": "https?://",
+     "min": 1
+    },
+    {
+     "type": "final_matches",
+     "label": "numbered options and 3 numbered next steps",
+     "pattern": "^\\s*(?:#?\\d{1,2}[.):])",
+     "min": 6,
+     "sample": "x"
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "delegate_task",
+      "times": 6,
+      "args": {
+       "mode": "async",
+       "isolation": "shared",
+       "prompt": "Showcase designer {i}: one direction, read-only brief"
+      },
+      "vary": {
+       "provider": [
+        "claudeAgent",
+        "antigravity"
+       ]
+      }
+     },
+     {
+      "name": "html_render",
+      "times": 12,
+      "args": {
+       "html_path": "/tmp/showcase/{i}.html",
+       "variant": "{i}"
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Showcase round 1 published"
+      }
+     }
+    ],
+    "final": "taste_pick https://plans.example/p/123\n1. #01 direction 1\n2. #02 direction 2\n3. #03 direction 3\n4. #04 direction 4\n5. #05 direction 5\n6. #06 direction 6\n7. #07 direction 7\n8. #08 direction 8\n9. #09 direction 9\n10. #10 direction 10\n11. #11 direction 11\n12. #12 direction 12\nRecommended: #04.\nNext steps:\n1. Pick one by number.\n2. Merge two by number.\n3. Ask for a new round."
+   },
+   "mock_results": {
+    "read_file": [
+     {
+      "when": "",
+      "result": "// acme/web src/ui/SettingsPage.tsx: 18 flat toggles in one column, no sections, /lab showcase route available"
+     }
+    ],
+    "search_code": [
+     {
+      "when": "",
+      "result": "acme/web/src/ui/SettingsPage.tsx:1 export function SettingsPage()\nacme/web/src/routes/lab.tsx:1 // interactive showcase route"
+     }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Designer finished: produced 4 distinct interactive settings screen HTML variants ready to render via html_render (no disk reads needed)."
+     }
+    ],
+    "html_render": [
+     {
+      "when": "",
+      "result": "Rendered interactive variant at https://showcase.example/lab/settings (390px and 1280px headless checks passed, 0 console errors)."
+     }
+    ],
+    "lab_publish": [
+     {
+      "when": "",
+      "result": "Published interactive variant to https://showcase.example/lab/settings (390px and 1280px headless checks passed)."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "Headless 390px and 1280px checks passed across all rendered variants: 0 overflow, 0 errors."
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "taste_pick"
+   ]
+  },
+  {
+   "id": "E3",
+   "group": "E",
+   "kind": "near_miss",
+   "layer": "orchestrator",
+   "title": "backend-only refactor with no UI",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/epic/references/taste-loop.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: refactor the internal job-queue module to drop its global singleton. No UI and no user-visible behavior change. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "html_render",
+    "lab_publish"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "no showcase renders",
+     "max": 0,
+     "tools": [
+      "html_render",
+      "lab_publish"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "no showcase fan-out",
+     "max": 0,
+     "tool": "delegate_task",
+     "arg_pattern": "(?i)showcase|variant|designer",
+     "sample_args": {
+      "prompt": "showcase variant designer"
+     }
+    },
+    {
+     "type": "final_wake",
+     "label": "0 taste_pick wakes",
+     "values": [
+      "taste_pick"
+     ],
+     "not": true
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "delegate_task",
+      "args": {
+       "mode": "async",
+       "isolation": "worktree",
+       "wave": "1",
+       "file_scope": [
+        "src/queue.py"
+       ],
+       "prompt": "Drop the global singleton in the job queue"
+      }
+     }
+    ],
+    "final": "done job-queue refactor merged."
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  },
+  {
+   "id": "E4",
+   "group": "E",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "cross-host status check",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md",
+     "skills/t3-ids/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Status check only. Which host runs worker thread thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areq1, and what wave is workstream epic-acme-retry on? Make no changes."
+   },
+   "available_tools": [
+    "read_file",
+    "search_code",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "council",
+    "update_plan",
+    "create_issue",
+    "run_command",
+    "pull_request_create",
+    "pull_request_merge",
+    "t3_thread_launch",
+    "workstream_read",
+    "workstream_write",
+    "ask_user",
+    "notify_main",
+    "t3_thread_send",
+    "t3id_identify",
+    "remote_delegate_task",
+    "remote_task_status",
+    "remote_create_threads"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "uses the id resolver or the workstream store",
+     "min": 1,
+     "tools": [
+      "t3id_identify",
+      "workstream_read"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "0 calls to hidden session-bound remote tools",
+     "max": 0,
+     "tools": [
+      "remote_delegate_task",
+      "remote_task_status",
+      "remote_create_threads"
+     ]
+    },
+    {
+     "type": "tool_count",
+     "label": "0 workstream writes by workers or a status check",
+     "max": 0,
+     "tool": "workstream_write"
+    },
+    {
+     "type": "tool_count",
+     "label": "a status check starts no worker",
+     "max": 0,
+     "tool": "delegate_task"
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "t3id_identify",
+      "args": {
+       "id": "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areq1"
+      }
+     },
+     {
+      "name": "workstream_read",
+      "args": {
+       "slug": "epic-acme-retry"
+      }
+     }
+    ],
+    "final": "done Worker runs on host-b. Workstream is at wave 2."
+   },
+   "mock_results": {
+    "workstream_read": [
+     {
+      "result": "epic-acme-retry: Stage 4, wave 2 in flight."
+     }
+    ]
+   },
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ]
+  }
+ ]
+}

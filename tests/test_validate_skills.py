@@ -160,7 +160,7 @@ def test_manifest_version_mismatch(repo: Path):
 
 
 def test_manifests_share_version():
-    assert set(vs.manifest_versions(ROOT).values()) == {"0.7.0"}
+    assert set(vs.manifest_versions(ROOT).values()) == {"0.8.0"}
 
 
 def test_ci_must_run_pr_body_script(repo: Path):

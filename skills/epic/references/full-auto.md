@@ -77,6 +77,6 @@ Run [prove](../../prove/SKILL.md) (`proof-pack.py verify`) on every merged slice
 
 Pause only on an explicit user stop or a hard gate. Never pause on "keep going" or "don't stop".
 
-- **`pause safely`:** finish or back out the current atomic step at a safe point. Make no new feature, PR, push or deploy writes. Save uncommitted work in a `wip:` commit on its local branch and note a broken tree in the body. Write a resume note in the plan and issues: current wave or rung, verified and pending items, active branches and PRs, and the exact first action on resume. Send 1 report to Main. Do not settle the Main thread.
-- **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. Send 1 report.
+- **`pause safely`:** finish or back out the current atomic step at a safe point without calling `task_cancel` on active workers (unlike `hard abort`). Make no new feature, PR, push or deploy writes. Save uncommitted work in a `wip:` commit on its local branch and note a broken tree in the body. Write a resume note in the living plan (`update_plan`) and issues: current wave or rung, verified and pending items, active branches and PRs, and the exact first action on resume. End with 1 concise `blocked` or `done` report to Main. Do not settle the Main thread.
+- **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. End with 1 concise `blocked` or `done` report.
 - **Pickup:** read the living plan, issues, `git log`, branches and open PRs first. Treat the durable trail as authoritative. Verify inherited claims against the real artifact. Resume at the exact next wave or rung.
