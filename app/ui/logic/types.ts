@@ -1,0 +1,119 @@
+import { Schema } from "effect"
+
+/**
+ * The view types both hosts share. They carry no `apps` runtime, so the
+ * browser and the terminal import them at no cost. `ExecutorAppClient` maps
+ * the server's results onto them.
+ */
+
+export const ThemeMode = Schema.Literals(["auto", "light", "dark"])
+export type ThemeMode = typeof ThemeMode.Type
+
+export const TabId = Schema.Literals(["inbox", "taste", "waves", "rig"])
+export type TabId = typeof TabId.Type
+
+export const EpicSummary = Schema.Struct({
+  epicId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  stage: Schema.String,
+  mode: Schema.String,
+  rev: Schema.Number,
+  tasksDone: Schema.Number,
+  tasksTotal: Schema.Number,
+  pendingDecisions: Schema.Number,
+})
+export type EpicSummary = typeof EpicSummary.Type
+
+/** One decision that waits for a human. */
+export const GateItem = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  epicId: Schema.String,
+  taskId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  note: Schema.String,
+})
+export type GateItem = typeof GateItem.Type
+
+/** A taste variant. `family` stays null until the round is picked. */
+export const TasteCard = Schema.Struct({
+  key: Schema.String,
+  direction: Schema.String,
+  verified: Schema.Boolean,
+  chosen: Schema.Boolean,
+  family: Schema.NullOr(Schema.String),
+  preview: Schema.String,
+})
+export type TasteCard = typeof TasteCard.Type
+
+export const TasteRoundView = Schema.Struct({
+  roundId: Schema.String,
+  epicId: Schema.String,
+  round: Schema.Number,
+  status: Schema.String,
+  brief: Schema.String,
+  pickedKey: Schema.NullOr(Schema.String),
+  cards: Schema.Array(TasteCard),
+})
+export type TasteRoundView = typeof TasteRoundView.Type
+
+export const WaveTask = Schema.Struct({ id: Schema.String, title: Schema.String, status: Schema.String })
+
+export const LedgerRow = Schema.Struct({
+  id: Schema.String,
+  reviewer: Schema.String,
+  round: Schema.Number,
+  severity: Schema.String,
+  decision: Schema.String,
+  text: Schema.String,
+})
+
+export const ProofLock = Schema.Struct({
+  state: Schema.Literals(["verified", "blocked"]),
+  /** The SHA the proof was made on. Null when the server holds none. */
+  proven: Schema.NullOr(Schema.String),
+  /** The SHA the PR head has now. */
+  head: Schema.NullOr(Schema.String),
+})
+
+export const WaveView = Schema.Struct({
+  waveId: Schema.String,
+  ordinal: Schema.Number,
+  status: Schema.String,
+  tasks: Schema.Array(WaveTask),
+  council: Schema.NullOr(Schema.Struct({ approved: Schema.Number, total: Schema.Number })),
+  ledger: Schema.Array(LedgerRow),
+  proof: Schema.NullOr(ProofLock),
+})
+export type WaveView = typeof WaveView.Type
+
+export const LeaseView = Schema.Struct({
+  leaseId: Schema.String,
+  runnerId: Schema.String,
+  harness: Schema.String,
+  taskId: Schema.String,
+  status: Schema.String,
+  expiresAt: Schema.String,
+  expired: Schema.Boolean,
+  note: Schema.String,
+})
+export type LeaseView = typeof LeaseView.Type
+
+export const HindsightView = Schema.Struct({
+  digestId: Schema.String,
+  createdAt: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  categories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
+})
+export type HindsightView = typeof HindsightView.Type
+
+export const GateOutcome = Schema.Literals(["cleared", "denied"])
+export type GateOutcome = typeof GateOutcome.Type
+
+/** Cycle auto -> light -> dark -> auto. */
+export const nextTheme = (mode: ThemeMode): ThemeMode =>
+  mode === "auto" ? "light" : mode === "light" ? "dark" : "auto"
+
+export const TAB_ORDER: ReadonlyArray<TabId> = ["inbox", "taste", "waves", "rig"]
