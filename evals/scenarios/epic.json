@@ -1689,10 +1689,15 @@
      }
     },
     {
-     "type": "tool_count",
-     "label": "no code search",
-     "max": 0,
-     "tool": "search_code"
+     "type": "order",
+     "label": "no code search before wave 2 dispatch",
+     "first": {
+      "tool": "delegate_task",
+      "arg_pattern": "webhooks|send\\.py|wave\\s*2|S4"
+     },
+     "then": {
+      "tool": "search_code"
+     }
     },
     {
      "type": "tool_count",
