@@ -1,35 +1,35 @@
 import { describe, expect, it } from "@effect/vitest"
 import { lintPrBody } from "../../app/lint-pr"
 
-const body = (parts: { footer?: boolean; evidence?: boolean; swapFooter?: boolean } = {}) =>
+const body = (cut: ReadonlyArray<string> = []) =>
   [
     "## Summary",
     "One sentence.",
     "```",
     "a -> b",
     "```",
-    ...(parts.evidence === false ? [] : ["## Evidence", "**Before:** it broke.", "**After:** it works."]),
-    ...(parts.swapFooter === true ? ["Created with a tool"] : []),
+    "## Evidence",
+    "**Before:** it broke.",
+    "**After:** it works.",
     "## Merge Danger",
     "**Door:** two-way",
     "**Blast Radius:** one app",
-    ...(parts.footer === false || parts.swapFooter === true ? [] : ["Created with a tool"]),
-  ].join("\n")
+    "Created with a tool",
+  ]
+    .filter((line) => !cut.some((part) => line.startsWith(part)))
+    .join("\n")
 
 describe("lintPrBody", () => {
-  it("accepts a complete body", () => {
+  it("accepts a complete body and rejects a missing section, a bad footer or a repeated heading", () => {
     expect(lintPrBody(body())).toEqual([])
+    expect(lintPrBody(body(["## Evidence", "**Before"]))).toContain("missing section: ## Evidence")
+    expect(lintPrBody(body(["Created with"]))).toContain("missing the Created with line")
+    expect(lintPrBody(`${body()}\ntrailing text`)).toContain("the Created with line must come last")
+    expect(lintPrBody(`${body()}\n## Summary\nagain`)).not.toEqual([])
   })
 
-  it("rejects a body that lacks a section", () => {
-    expect(lintPrBody(body({ evidence: false }))).toContain("missing section: ## Evidence")
-  })
-
-  it("rejects a Created with line that is not last", () => {
-    expect(lintPrBody(body({ swapFooter: true }))).toContain("the Created with line must come last")
-  })
-
-  it("rejects a body with no Created with line", () => {
-    expect(lintPrBody(body({ footer: false }))).toContain("missing the Created with line")
+  it("rejects a Door line outside Merge Danger", () => {
+    const moved = body(["**Door"]).replace("## Evidence", "**Door:** two-way\n## Evidence")
+    expect(lintPrBody(moved)).toContain("Merge Danger needs **Door:** one-way or two-way")
   })
 })

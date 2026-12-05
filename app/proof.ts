@@ -1,12 +1,24 @@
-import { Context, Effect, Layer } from "effect"
-import {
-  mintVerifiedProof,
-  ProofMissingError,
-  ProofShaMismatchError,
-  type StoreError,
-  type VerifiedProof,
-} from "./errors"
+import { Context, Effect, Layer, Schema } from "effect"
+import { ProofMissingError, ProofShaMismatchError, type StoreError } from "./errors"
 import { decodeProofs, EpicStore } from "./store"
+
+/**
+ * Capability token: `GitHubGateway.merge` demands one, so a caller cannot merge without passing
+ * through `ProofVerifier.verify`. The schema is private to this module, so nothing else can mint it.
+ */
+const VerifiedProofSchema = Schema.Struct({
+  taskId: Schema.String,
+  packetId: Schema.String,
+  headSha: Schema.String,
+}).pipe(Schema.brand("VerifiedProof"))
+
+export type VerifiedProof = typeof VerifiedProofSchema.Type
+
+const mintVerifiedProof = (input: {
+  readonly taskId: string
+  readonly packetId: string
+  readonly headSha: string
+}): VerifiedProof => VerifiedProofSchema.make(input)
 
 export class ProofVerifier extends Context.Service<
   ProofVerifier,

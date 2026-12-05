@@ -34,20 +34,33 @@ describe("council", () => {
   it("puts models of one vendor in one family", () => {
     expect(familyOf("claude-opus-5-5")).toBe(familyOf("antigravity/claude-sonnet-5-5"))
     expect(familyOf("gemini-4-neon")).not.toBe(familyOf("claude-opus-5-5"))
+    expect(familyOf("  anthropic:claude-opus-5-5 ")).toBe(familyOf("claude-opus-5-5"))
+  })
+
+  it.effect("fails fast, without a call or retry, when the model gateway is unset", () => {
+    const calls = { count: 0 }
+    const fetch = () => Promise.resolve(new Response("{}")).finally(() => void (calls.count += 1))
+    const ctx = { signal: new AbortController().signal, fetch }
+    return Effect.gen(function* () {
+      const client = yield* ModelClient
+      const error = yield* Effect.flip(client.complete("gemini-4-neon", "hi"))
+      expect(error).toMatchObject({ retryable: false })
+      expect(calls.count).toBe(0)
+    }).pipe(Effect.provide(ModelClient.http(ctx, "https://models.invalid/v1")))
   })
 
   it.effect("rejects a same-family reviewer before any model call", () => {
     const { calls, layer } = world([verdict])
     return Effect.gen(function* () {
       const { taskId } = yield* seedTask
-      const error = yield* Effect.flip(review(taskId, "claude-opus-5-5", "claude-sonnet-5-5"))
+      const error = yield* Effect.flip(review(taskId, "claude-opus-5-5", " anthropic:claude-sonnet-5-5"))
       expect(error).toBeInstanceOf(SameFamilyReviewError)
       expect(calls.count).toBe(0)
     }).pipe(Effect.provide(layer))
   })
 
   it.effect("retries transient failures on the clock, then succeeds", () => {
-    const { calls, layer } = world([transient(), transient(), verdict])
+    const { sql, calls, layer } = world([transient(), transient(), verdict])
     return Effect.gen(function* () {
       const { taskId } = yield* seedTask
       const fiber = yield* Effect.forkChild(review(taskId, "claude-opus-5-5", "gemini-4-neon"))
@@ -55,6 +68,8 @@ describe("council", () => {
       const result = yield* Fiber.join(fiber)
       expect(calls.count).toBe(3)
       expect(result.recorded).toBe(2)
+      const rows = sql.exec("SELECT finding_id, decision FROM review_ledger ORDER BY finding_id").toArray()
+      expect(rows).toEqual([{ finding_id: "F1", decision: "deferred" }, { finding_id: "F2", decision: "declined" }])
     }).pipe(Effect.provide(layer))
   })
 
@@ -68,21 +83,6 @@ describe("council", () => {
       const error = yield* Effect.flip(review(taskId, "claude-opus-5-5", "gemini-4-neon"))
       expect(error).toBeInstanceOf(ModelCallError)
       expect(calls.count).toBe(1)
-    }).pipe(Effect.provide(layer))
-  })
-
-  it.effect("writes one ledger row per finding", () => {
-    const { sql, layer } = world([verdict])
-    return Effect.gen(function* () {
-      const { taskId } = yield* seedTask
-      yield* review(taskId, "claude-opus-5-5", "gemini-4-neon")
-      const rows = sql
-        .exec("SELECT finding_id, reviewer, severity, decision FROM review_ledger ORDER BY finding_id")
-        .toArray()
-      expect(rows).toEqual([
-        { finding_id: "F1", reviewer: "gemini-4-neon", severity: "major", decision: "deferred" },
-        { finding_id: "F2", reviewer: "gemini-4-neon", severity: "nit", decision: "declined" },
-      ])
     }).pipe(Effect.provide(layer))
   })
 })

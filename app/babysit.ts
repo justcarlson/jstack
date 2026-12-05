@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import { InvalidInputError, NotFoundError, type StoreError } from "./errors"
 import { verifyGithubSignature } from "./github"
-import { EpicStore } from "./store"
+import { bindMergeGate, EpicStore } from "./store"
 
 const WatchRow = Schema.Struct({
   id: Schema.String,
@@ -20,20 +20,25 @@ const Pull = Schema.Struct({
   merged: Schema.optional(Schema.Boolean),
   head: Schema.Struct({ sha: Schema.String }),
 })
+const CheckSignal = Schema.Struct({
+  head_sha: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  pull_requests: Schema.Array(Schema.Struct({ number: Schema.Number })),
+})
 const Payload = Schema.Struct({
   action: Schema.optional(Schema.String),
   repository: Repo,
   pull_request: Schema.optional(Pull),
-  check_suite: Schema.optional(
-    Schema.Struct({
-      head_sha: Schema.String,
-      conclusion: Schema.NullOr(Schema.String),
-      pull_requests: Schema.Array(Schema.Struct({ number: Schema.Number })),
-    }),
+  check_suite: Schema.optional(CheckSignal),
+  check_run: Schema.optional(CheckSignal),
+  review: Schema.optional(
+    Schema.Struct({ state: Schema.String, commit_id: Schema.optional(Schema.String) }),
   ),
-  review: Schema.optional(Schema.Struct({ state: Schema.String })),
 })
 const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Payload))
+
+/** A conclusion that does not block a merge. */
+const NON_FAILING = new Set(["success", "neutral", "skipped"])
 
 /** Reduce the three signals to one state and one next step for the agent. */
 export const settle = (
@@ -92,23 +97,33 @@ export class PrBabysitter extends Context.Service<
       }) {
         const epicId = yield* store.taskEpic(input.taskId)
         const now = yield* store.stamp
-        const watchId = yield* store.newId
-        yield* store.run(
-          "INSERT INTO pr_watches (id, repo, pr_number, task_id, head_sha, state, checks, review, updated_at) VALUES (?, ?, ?, ?, ?, 'open', 'pending', 'pending', ?) ON CONFLICT (repo, pr_number) DO UPDATE SET task_id = excluded.task_id, head_sha = excluded.head_sha, updated_at = excluded.updated_at",
-          watchId,
-          input.repo,
-          input.prNumber,
-          input.taskId,
-          input.headSha,
-          now,
-        )
-        const decisionId = yield* store.openGate({
-          epicId,
-          taskId: input.taskId,
-          kind: "merge",
-          note: `merge ${input.repo}#${input.prNumber}`,
+        const newWatchId = yield* store.newId
+        const newGateId = yield* store.newId
+        return yield* store.transact((tx) => {
+          // A moved head or a closed PR starts the watch over; `RETURNING` hands back the persisted row.
+          const saved = tx
+            .exec(
+              "INSERT INTO pr_watches (id, repo, pr_number, task_id, head_sha, state, checks, review, updated_at) VALUES (?, ?, ?, ?, ?, 'open', 'pending', 'pending', ?) ON CONFLICT (repo, pr_number) DO UPDATE SET task_id = excluded.task_id, state = CASE WHEN pr_watches.head_sha <> excluded.head_sha OR pr_watches.state = 'closed' THEN 'open' ELSE pr_watches.state END, checks = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.checks END, review = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.review END, head_sha = excluded.head_sha, updated_at = excluded.updated_at RETURNING id",
+              newWatchId,
+              input.repo,
+              input.prNumber,
+              input.taskId,
+              input.headSha,
+              now,
+            )
+            .toArray()[0]
+          const watchId = typeof saved?.["id"] === "string" ? saved["id"] : newWatchId
+          const decisionId = bindMergeGate(tx, {
+            newId: newGateId,
+            now,
+            epicId,
+            taskId: input.taskId,
+            repo: input.repo,
+            prNumber: input.prNumber,
+            headSha: input.headSha,
+          })
+          return { watchId, decisionId }
         })
-        return { watchId, decisionId }
       })
 
       const find = Effect.fn("jstack.babysit.find")(function* (repo: string, prNumber: number) {
@@ -129,56 +144,81 @@ export class PrBabysitter extends Context.Service<
         return row
       })
 
-      const save = (id: string, patch: { state: string; checks: string; review: string; headSha: string }) =>
-        Effect.gen(function* () {
-          const now = yield* store.stamp
-          yield* store.run(
-            "UPDATE pr_watches SET state = ?, checks = ?, review = ?, head_sha = ?, updated_at = ? WHERE id = ?",
-            patch.state,
-            patch.checks,
-            patch.review,
-            patch.headSha,
-            now,
-            id,
-          )
-        })
-
       const advance = Effect.fn("jstack.babysit.advance")(function* (event: string, body: string) {
         const payload = yield* decodePayload(body).pipe(
           Effect.mapError(() => new InvalidInputError({ message: "webhook body is not a PR event" })),
         )
         const repo = payload.repository.full_name
-        const number =
-          payload.pull_request?.number ?? payload.check_suite?.pull_requests[0]?.number
+        const signal = payload.check_suite ?? payload.check_run
+        const number = payload.pull_request?.number ?? signal?.pull_requests[0]?.number
         if (number === undefined) {
           return yield* new InvalidInputError({ message: "event names no pull request" })
         }
         const row = yield* find(repo, number)
         let next = { state: row.state, checks: row.checks, review: row.review, headSha: row.head_sha }
+        let headMoved = false
         if (event === "pull_request" && payload.pull_request !== undefined) {
           const pull = payload.pull_request
           if (payload.action === "closed") {
             next = { ...next, state: pull.merged === true ? "merged" : "closed" }
-          } else if (pull.head.sha !== row.head_sha) {
-            // A new head voids every earlier proof and signal for this task.
-            yield* store.run(
-              "UPDATE proof_packets SET verified = 0 WHERE task_id = ? AND head_sha <> ?",
-              row.task_id,
-              pull.head.sha,
-            )
-            next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha }
+          } else {
+            if (payload.action === "reopened" && row.state === "closed") next = { ...next, state: "open" }
+            if (pull.head.sha !== row.head_sha) {
+              // A new head voids every earlier proof, gate and signal for this task.
+              headMoved = true
+              next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha }
+            }
           }
-        } else if (event === "check_suite" && payload.check_suite !== undefined) {
-          const suite = payload.check_suite
-          if (suite.head_sha === row.head_sha && suite.conclusion !== null) {
-            next = { ...next, checks: suite.conclusion === "success" ? "success" : "failure" }
+        } else if ((event === "check_suite" || event === "check_run") && signal !== undefined) {
+          if (signal.head_sha === row.head_sha && signal.conclusion !== null) {
+            const passed = NON_FAILING.has(signal.conclusion)
+            // One passing run says nothing about its siblings: only a suite can clear a failure.
+            if (!passed) next = { ...next, checks: "failure" }
+            else if (event === "check_suite") next = { ...next, checks: "success" }
           }
         } else if (event === "pull_request_review" && payload.review !== undefined) {
           const state = payload.review.state.toLowerCase()
-          if (state === "approved" || state === "changes_requested") next = { ...next, review: state }
+          const reviewed = payload.review.commit_id ?? payload.pull_request?.head.sha
+          if (payload.action === "dismissed" || state === "dismissed") {
+            next = { ...next, review: "pending" }
+          } else if (
+            reviewed === row.head_sha &&
+            (state === "approved" || state === "changes_requested")
+          ) {
+            next = { ...next, review: state }
+          }
         }
         const settled = settle({ state: next.state, checks: next.checks, review: next.review })
-        yield* save(row.id, { ...next, state: settled.state })
+        const now = yield* store.stamp
+        const epicId = headMoved ? yield* store.taskEpic(row.task_id) : ""
+        const gateId = yield* store.newId
+        yield* store.transact((tx) => {
+          if (headMoved) {
+            tx.exec(
+              "UPDATE proof_packets SET verified = 0 WHERE task_id = ? AND head_sha <> ?",
+              row.task_id,
+              next.headSha,
+            )
+            bindMergeGate(tx, {
+              newId: gateId,
+              now,
+              epicId,
+              taskId: row.task_id,
+              repo,
+              prNumber: number,
+              headSha: next.headSha,
+            })
+          }
+          tx.exec(
+            "UPDATE pr_watches SET state = ?, checks = ?, review = ?, head_sha = ?, updated_at = ? WHERE id = ?",
+            settled.state,
+            next.checks,
+            next.review,
+            next.headSha,
+            now,
+            row.id,
+          )
+        })
         return settled
       })
 

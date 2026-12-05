@@ -72,6 +72,9 @@ CREATE TABLE decisions (
   kind TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   note TEXT NOT NULL DEFAULT '',
+  repo TEXT,
+  pr_number INTEGER,
+  head_sha TEXT,
   created_at TEXT NOT NULL,
   resolved_at TEXT
 );

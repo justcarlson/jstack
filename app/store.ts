@@ -1,19 +1,38 @@
 import type { SqlRow, SqlValue } from "apps"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import {
-  type GateClearance,
   HumanGateRequiredError,
   InvalidInputError,
-  mintGateClearance,
   NotFoundError,
   ScopeConflictError,
   StoreError,
 } from "./errors"
 import type { Finding } from "./schema"
 
-/** The slice of `ctx.sql` the store needs. Both `SqlReader` and `Sql` satisfy it. */
-export interface SqlLike {
-  exec(query: string, ...bindings: SqlValue[]): { toArray(): ReadonlyArray<SqlRow> }
+/**
+ * Capability token: `GitHubGateway.merge` demands one, so a caller cannot merge without passing
+ * through `EpicStore.clearGate`. The schema is private to this module, so nothing else can mint it.
+ */
+const GateClearanceSchema = Schema.Struct({
+  decisionId: Schema.String,
+}).pipe(Schema.brand("GateClearance"))
+
+export type GateClearance = typeof GateClearanceSchema.Type
+
+const mintGateClearance = (input: { readonly decisionId: string }): GateClearance =>
+  GateClearanceSchema.make(input)
+
+/** One statement runner. A transaction hands out this slice of `ctx.sql`. */
+export interface SqlExec {
+  exec(
+    query: string,
+    ...bindings: SqlValue[]
+  ): { toArray(): ReadonlyArray<SqlRow>; readonly rowsWritten: number }
+}
+
+/** The slice of `ctx.sql` the store needs. `Sql` satisfies it; a read-only `SqlReader` has no `transaction`. */
+export interface SqlLike extends SqlExec {
+  transaction?<T>(work: (tx: SqlExec) => T): T
 }
 
 /** What the shell hands the Effect layers. A plain object: no Effect type here. */
@@ -50,6 +69,9 @@ const DecisionRow = Schema.Struct({
   kind: Schema.String,
   status: Schema.String,
   note: Schema.String,
+  repo: Schema.NullOr(Schema.String),
+  pr_number: Schema.NullOr(Schema.Number),
+  head_sha: Schema.NullOr(Schema.String),
 })
 const CountRow = Schema.Struct({ n: Schema.Number })
 const IdRow = Schema.Struct({ id: Schema.String })
@@ -70,6 +92,57 @@ export const scopesOverlap = (a: string, b: string): boolean => {
   return left === right || right.startsWith(`${left}/`) || left.startsWith(`${right}/`)
 }
 
+export interface GateBinding {
+  readonly repo: string
+  readonly prNumber: number
+  readonly headSha: string
+}
+
+/**
+ * Inside a transaction: void every pending or cleared merge gate of the task that is not bound to
+ * this PR head, then reuse the pending gate for this head or open one. Returns the live gate id.
+ */
+export const bindMergeGate = (
+  tx: SqlExec,
+  input: GateBinding & {
+    readonly newId: string
+    readonly now: string
+    readonly epicId: string
+    readonly taskId: string
+  },
+): string => {
+  tx.exec(
+    "UPDATE decisions SET status = 'invalidated', resolved_at = ? WHERE task_id = ? AND kind = 'merge' AND status IN ('pending', 'cleared') AND (repo IS NOT ? OR pr_number IS NOT ? OR head_sha IS NOT ?)",
+    input.now,
+    input.taskId,
+    input.repo,
+    input.prNumber,
+    input.headSha,
+  )
+  const existing = tx
+    .exec(
+      "SELECT id FROM decisions WHERE task_id = ? AND kind = 'merge' AND status = 'pending' AND repo = ? AND pr_number = ? AND head_sha = ? LIMIT 1",
+      input.taskId,
+      input.repo,
+      input.prNumber,
+      input.headSha,
+    )
+    .toArray()[0]
+  if (existing !== undefined && typeof existing["id"] === "string") return existing["id"]
+  tx.exec(
+    "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, repo, pr_number, head_sha, created_at, resolved_at) VALUES (?, ?, ?, 'merge', 'pending', ?, ?, ?, ?, ?, NULL)",
+    input.newId,
+    input.epicId,
+    input.taskId,
+    `merge ${input.repo}#${input.prNumber}`,
+    input.repo,
+    input.prNumber,
+    input.headSha,
+    input.now,
+  )
+  return input.newId
+}
+
 export interface NewTask {
   readonly title: string
   readonly fileScope: ReadonlyArray<string>
@@ -86,6 +159,8 @@ export class EpicStore extends Context.Service<
     readonly run: (query: string, ...bindings: SqlValue[]) => Effect.Effect<void, StoreError>
     readonly stamp: Effect.Effect<string>
     readonly newId: Effect.Effect<string>
+    /** Run synchronous statements as one atomic unit. A throw rolls every statement back. */
+    readonly transact: <T>(work: (tx: SqlExec) => T) => Effect.Effect<T, StoreError>
     readonly createEpic: (input: {
       readonly title: string
       readonly goal: string
@@ -126,17 +201,26 @@ export class EpicStore extends Context.Service<
       readonly taskId: string
       readonly kind: string
       readonly note: string
+      /** A merge gate binds to one PR head, so it cannot clear a merge of any other head. */
+      readonly binding?: GateBinding
     }) => Effect.Effect<string, StoreError>
     readonly resolveGate: (
       decisionId: string,
       outcome: "cleared" | "denied",
       note: string,
     ) => Effect.Effect<{ decisionId: string; status: string }, NotFoundError | StoreError>
-    /** A gate clears a merge only when a human cleared it for this very task. */
+    /** A gate clears a merge only when a human cleared it for this task, PR and head. */
     readonly clearGate: (
       decisionId: string,
       taskId: string,
+      binding: GateBinding,
     ) => Effect.Effect<GateClearance, HumanGateRequiredError | NotFoundError | StoreError>
+    /** Mark the task merged and consume its gate in one transaction, so the gate cannot be reused. */
+    readonly recordMerge: (input: {
+      readonly taskId: string
+      readonly decisionId: string
+      readonly mergedAt: string
+    }) => Effect.Effect<void, HumanGateRequiredError | StoreError>
     readonly report: Effect.Effect<
       {
         epics: number
@@ -181,6 +265,13 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     )
   const run = (query: string, ...bindings: SqlValue[]) =>
     exec(query, bindings).pipe(Effect.asVoid)
+  const transact = <T>(work: (tx: SqlExec) => T): Effect.Effect<T, StoreError> =>
+    sql.transaction === undefined
+      ? Effect.fail(new StoreError({ message: "sql is read-only here: no transaction" }))
+      : Effect.try({
+          try: () => sql.transaction?.(work) as T,
+          catch: () => new StoreError({ message: "sql transaction failed" }),
+        })
   const stamp = DateTime.now.pipe(Effect.map(DateTime.formatIso))
   const newId = Effect.sync(() => crypto.randomUUID())
 
@@ -205,35 +296,36 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     const now = yield* stamp
     const epicId = yield* newId
     const waveId = yield* newId
-    yield* run(
-      "INSERT INTO epics (id, title, goal, status, rev, created_at, updated_at) VALUES (?, ?, ?, 'active', 1, ?, ?)",
-      epicId,
-      input.title,
-      input.goal,
-      now,
-      now,
-    )
-    yield* run(
-      "INSERT INTO waves (id, epic_id, ordinal, status, created_at) VALUES (?, ?, 1, 'active', ?)",
-      waveId,
-      epicId,
-      now,
-    )
     const taskIds: string[] = []
-    for (const task of input.tasks) {
-      const taskId = yield* newId
-      taskIds.push(taskId)
-      yield* run(
-        "INSERT INTO tasks (id, epic_id, wave_id, title, status, file_scope, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?)",
-        taskId,
+    for (const _task of input.tasks) taskIds.push(yield* newId)
+    yield* transact((tx) => {
+      tx.exec(
+        "INSERT INTO epics (id, title, goal, status, rev, created_at, updated_at) VALUES (?, ?, ?, 'active', 1, ?, ?)",
         epicId,
-        waveId,
-        task.title,
-        JSON.stringify(task.fileScope),
+        input.title,
+        input.goal,
         now,
         now,
       )
-    }
+      tx.exec(
+        "INSERT INTO waves (id, epic_id, ordinal, status, created_at) VALUES (?, ?, 1, 'active', ?)",
+        waveId,
+        epicId,
+        now,
+      )
+      for (const [i, task] of input.tasks.entries()) {
+        tx.exec(
+          "INSERT INTO tasks (id, epic_id, wave_id, title, status, file_scope, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?)",
+          taskIds[i] ?? "",
+          epicId,
+          waveId,
+          task.title,
+          JSON.stringify(task.fileScope),
+          now,
+          now,
+        )
+      }
+    })
     return { epicId, waveId, taskIds }
   })
 
@@ -276,26 +368,36 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     }
     const now = yield* stamp
     const decisionId = yield* newId
-    yield* run(
-      "UPDATE epics SET rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?",
-      now,
-      epicId,
-      expectedRev,
-    )
-    yield* run(
-      "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, created_at, resolved_at) VALUES (?, ?, NULL, 'steer', 'cleared', ?, ?, ?)",
-      decisionId,
-      epicId,
-      note,
-      now,
-      now,
-    )
+    const applied = yield* transact((tx) => {
+      // The guarded update is the compare-and-swap: a concurrent steer already moved `rev`.
+      const bumped = tx.exec(
+        "UPDATE epics SET rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?",
+        now,
+        epicId,
+        expectedRev,
+      )
+      if (bumped.rowsWritten !== 1) return false
+      tx.exec(
+        "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, created_at, resolved_at) VALUES (?, ?, NULL, 'steer', 'cleared', ?, ?, ?)",
+        decisionId,
+        epicId,
+        note,
+        now,
+        now,
+      )
+      return true
+    })
+    if (!applied) {
+      return yield* new InvalidInputError({
+        message: `stale rev: epic moved past ${expectedRev}`,
+      })
+    }
     return { epicId, rev: expectedRev + 1 }
   })
 
   const inbox = all(
     decodeDecisions,
-    "SELECT id, epic_id, task_id, kind, status, note FROM decisions WHERE status = 'pending' ORDER BY created_at, id",
+    "SELECT id, epic_id, task_id, kind, status, note, repo, pr_number, head_sha FROM decisions WHERE status = 'pending' ORDER BY created_at, id",
   ).pipe(
     Effect.map((rows) =>
       rows.map((r) => ({ id: r.id, kind: r.kind, epicId: r.epic_id, taskId: r.task_id, note: r.note })),
@@ -316,16 +418,20 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     readonly taskId: string
     readonly kind: string
     readonly note: string
+    readonly binding?: GateBinding
   }) {
     const id = yield* newId
     const now = yield* stamp
     yield* run(
-      "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, created_at, resolved_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL)",
+      "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, repo, pr_number, head_sha, created_at, resolved_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, NULL)",
       id,
       input.epicId,
       input.taskId,
       input.kind,
       input.note,
+      input.binding?.repo ?? null,
+      input.binding?.prNumber ?? null,
+      input.binding?.headSha ?? null,
       now,
     )
     return id
@@ -334,7 +440,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
   const findDecision = Effect.fn("jstack.findDecision")(function* (decisionId: string) {
     const rows = yield* all(
       decodeDecisions,
-      "SELECT id, epic_id, task_id, kind, status, note FROM decisions WHERE id = ?",
+      "SELECT id, epic_id, task_id, kind, status, note, repo, pr_number, head_sha FROM decisions WHERE id = ?",
       decisionId,
     )
     const row = rows[0]
@@ -366,15 +472,55 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     return { decisionId, status: outcome }
   })
 
-  const clearGate = Effect.fn("jstack.clearGate")(function* (decisionId: string, taskId: string) {
+  const clearGate = Effect.fn("jstack.clearGate")(function* (
+    decisionId: string,
+    taskId: string,
+    binding: GateBinding,
+  ) {
     const decision = yield* findDecision(decisionId)
-    if (decision.status !== "cleared" || decision.kind !== "merge" || decision.task_id !== taskId) {
+    const bound =
+      decision.repo === binding.repo &&
+      decision.pr_number === binding.prNumber &&
+      decision.head_sha === binding.headSha
+    if (
+      decision.status !== "cleared" ||
+      decision.kind !== "merge" ||
+      decision.task_id !== taskId ||
+      !bound
+    ) {
       return yield* new HumanGateRequiredError({
         decisionId,
-        message: `gate ${decisionId} is ${decision.status}; a human must clear it`,
+        message: `gate ${decisionId} is ${decision.status}; a human must clear it for ${binding.repo}#${binding.prNumber} at ${binding.headSha}`,
       })
     }
     return mintGateClearance({ decisionId })
+  })
+
+  const recordMerge = Effect.fn("jstack.recordMerge")(function* (input: {
+    readonly taskId: string
+    readonly decisionId: string
+    readonly mergedAt: string
+  }) {
+    const consumed = yield* transact((tx) => {
+      const spent = tx.exec(
+        "UPDATE decisions SET status = 'consumed', resolved_at = ? WHERE id = ? AND status = 'cleared'",
+        input.mergedAt,
+        input.decisionId,
+      )
+      if (spent.rowsWritten !== 1) return false
+      tx.exec(
+        "UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?",
+        input.mergedAt,
+        input.taskId,
+      )
+      return true
+    })
+    if (!consumed) {
+      return yield* new HumanGateRequiredError({
+        decisionId: input.decisionId,
+        message: `gate ${input.decisionId} was already used`,
+      })
+    }
   })
 
   const appendLedger = Effect.fn("jstack.appendLedger")(function* (
@@ -423,6 +569,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     run,
     stamp,
     newId,
+    transact,
     createEpic,
     epicStatus,
     steer,
@@ -431,6 +578,7 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     openGate,
     resolveGate,
     clearGate,
+    recordMerge,
     report,
     appendLedger,
   })

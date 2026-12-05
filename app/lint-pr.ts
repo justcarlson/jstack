@@ -5,7 +5,23 @@ const FOOTER = /^Created with\b/
 const unfenced = (body: string): string =>
   body.replace(/^ {0,3}(```|~~~)[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "")
 
-/** Pure PR body linter. Returns the problems; an empty list means the body is fine. */
+/** The text under each `## heading`, up to the next one. A repeated heading adds to its first entry. */
+const sectionsOf = (text: string): ReadonlyMap<string, string> => {
+  const found = new Map<string, string>()
+  let current: string | undefined
+  for (const line of text.split("\n")) {
+    const heading = /^## +(.+?)\s*$/.exec(line)?.[1]
+    if (heading !== undefined) {
+      current = heading
+      if (!found.has(heading)) found.set(heading, "")
+    } else if (current !== undefined) {
+      found.set(current, `${found.get(current) ?? ""}${line}\n`)
+    }
+  }
+  return found
+}
+
+/** Pure PR body linter, in step with `skills/pr/scripts/check-pr-body.py`. An empty list means the body is fine. */
 export const lintPrBody = (rawBody: string): ReadonlyArray<string> => {
   const body = rawBody.replace(/\r\n/g, "\n")
   const problems: Array<string> = []
@@ -15,21 +31,24 @@ export const lintPrBody = (rawBody: string): ReadonlyArray<string> => {
   for (const section of SECTIONS) {
     if (!seen.includes(section)) problems.push(`missing section: ## ${section}`)
   }
-  const inOrder = SECTIONS.filter((section) => seen.includes(section))
-  if (seen.length === inOrder.length && seen.some((heading, i) => heading !== inOrder[i])) {
-    problems.push("sections out of order: use Summary, Evidence, Merge Danger")
+  const exact = seen.length === SECTIONS.length && seen.every((heading, i) => heading === SECTIONS[i])
+  if (!exact && problems.length === 0) {
+    problems.push("use the sections Summary, Evidence, Merge Danger once each and in that order")
   }
   if (!body.trimStart().startsWith("## Summary")) problems.push("body must start at ## Summary")
-  if (!/\*\*Before:\*\*\s*\S/.test(body) || !/\*\*After:\*\*\s*\S/.test(body)) {
+  const sections = sectionsOf(text)
+  const evidence = sections.get("Evidence") ?? ""
+  if (!/\*\*Before:\*\*\s*\S/.test(evidence) || !/\*\*After:\*\*\s*\S/.test(evidence)) {
     problems.push("Evidence needs filled **Before:** and **After:** lines")
   }
-  if (!/\*\*Door:\*\* *(one|two)-way\b/i.test(body)) {
+  const danger = sections.get("Merge Danger") ?? ""
+  if (!/\*\*Door:\*\* *(one|two)-way\b/i.test(danger)) {
     problems.push("Merge Danger needs **Door:** one-way or two-way")
   }
-  if (!/\*\*Blast Radius:\*\* *\S/.test(body)) {
+  if (!/\*\*Blast Radius:\*\* *\S/.test(danger)) {
     problems.push("Merge Danger needs a filled **Blast Radius:** line")
   }
-  const lines = body.split("\n").filter((line) => line.trim() !== "")
+  const lines = text.split("\n").filter((line) => line.trim() !== "")
   const footerAt = lines.findIndex((line) => FOOTER.test(line))
   if (footerAt === -1) problems.push("missing the Created with line")
   else if (footerAt !== lines.length - 1) problems.push("the Created with line must come last")

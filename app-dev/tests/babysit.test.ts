@@ -20,47 +20,30 @@ const world = () => {
 }
 
 const repository = { full_name: "o/r" }
-const suite = (sha: string, conclusion: string) =>
-  JSON.stringify({
-    action: "completed",
-    repository,
-    check_suite: { head_sha: sha, conclusion, pull_requests: [{ number: 7 }] },
-  })
-const review = (state: string) =>
-  JSON.stringify({
-    action: "submitted",
-    repository,
-    pull_request: { number: 7, head: { sha: "h1" } },
-    review: { state },
-  })
+const check = (kind: "check_suite" | "check_run", sha: string, conclusion: string) =>
+  JSON.stringify({ action: "completed", repository, [kind]: { head_sha: sha, conclusion, pull_requests: [{ number: 7 }] } })
+const suite = (sha: string, conclusion: string) => check("check_suite", sha, conclusion)
+const review = (state: string, commit_id?: string, action = "submitted") =>
+  JSON.stringify({ action, repository, pull_request: { number: 7, head: { sha: "h1" } }, review: { state, commit_id } })
 const pull = (action: string, sha: string, merged = false) =>
   JSON.stringify({ action, repository, pull_request: { number: 7, merged, head: { sha } } })
+const at = (headSha: string) => ({ repo: "o/r", prNumber: 7, headSha })
 
-/** Seed a proven task and watch its PR at head `h1`. */
 const watched = Effect.gen(function* () {
   const babysitter = yield* PrBabysitter
   const verifier = yield* ProofVerifier
   const { taskId } = yield* seedTask
   yield* verifier.submit({ taskId, headSha: "h1", verifyExitCode: 0, level: "L1", summary: "" })
-  yield* babysitter.watch({ repo: "o/r", prNumber: 7, taskId, headSha: "h1" })
-  return { babysitter, verifier, taskId }
+  const gate = yield* babysitter.watch({ ...at("h1"), taskId })
+  return { babysitter, verifier, taskId, gateId: gate.decisionId }
 })
 
 describe("webhook signature", () => {
-  it.effect("rejects a missing header and a wrong signature", () =>
-    Effect.gen(function* () {
-      const missing = yield* Effect.flip(verifyGithubSignature("{}", undefined, SECRET))
-      const wrong = yield* Effect.flip(verifyGithubSignature("{}", sign("{}", "other"), SECRET))
-      expect(missing).toBeInstanceOf(InvalidInputError)
-      expect(wrong).toBeInstanceOf(InvalidInputError)
-    }),
-  )
-
-  it.effect("accepts the right signature and rejects a changed body", () =>
+  it.effect("rejects a missing, wrong or changed signature and accepts the right one", () =>
     Effect.gen(function* () {
       yield* verifyGithubSignature("{}", sign("{}", SECRET), SECRET)
-      const changed = yield* Effect.flip(verifyGithubSignature('{"a":1}', sign("{}", SECRET), SECRET))
-      expect(changed).toBeInstanceOf(InvalidInputError)
+      for (const [body, header] of [["{}", undefined], ["{}", sign("{}", "other")], ['{"a":1}', sign("{}", SECRET)]] as const)
+        expect(yield* Effect.flip(verifyGithubSignature(body, header, SECRET))).toBeInstanceOf(InvalidInputError)
     }),
   )
 
@@ -68,51 +51,64 @@ describe("webhook signature", () => {
     const { sql, layer } = world()
     return Effect.gen(function* () {
       const { babysitter } = yield* watched
-      const error = yield* Effect.flip(
-        babysitter.ingest({ event: "check_suite", body: suite("h1", "failure"), signature: "sha256=00", secret: SECRET }),
-      )
-      expect(error).toBeInstanceOf(InvalidInputError)
+      const bad = { event: "check_suite", body: suite("h1", "failure"), signature: "sha256=00", secret: SECRET }
+      expect(yield* Effect.flip(babysitter.ingest(bad))).toBeInstanceOf(InvalidInputError)
       expect(sql.exec("SELECT checks FROM pr_watches").toArray()).toEqual([{ checks: "pending" }])
     }).pipe(Effect.provide(layer))
   })
 })
 
 describe("PrBabysitter", () => {
-  it.effect("moves open, ready, blocked and merged from webhook events", () => {
-    const { layer } = world()
-    return Effect.gen(function* () {
+  it.effect("moves open, ready, blocked and merged from webhook events", () =>
+    Effect.gen(function* () {
       const { babysitter } = yield* watched
-      const passed = yield* babysitter.advance("check_suite", suite("h1", "success"))
-      expect(passed.state).toBe("open")
-      const approved = yield* babysitter.advance("pull_request_review", review("APPROVED"))
-      expect(approved.state).toBe("ready")
-      const failed = yield* babysitter.advance("check_suite", suite("h1", "failure"))
-      expect(failed.state).toBe("blocked")
-      const merged = yield* babysitter.advance("pull_request", pull("closed", "h1", true))
-      expect(merged.state).toBe("merged")
+      expect((yield* babysitter.advance("check_suite", suite("h1", "success"))).state).toBe("open")
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED"))).state).toBe("ready")
+      expect((yield* babysitter.advance("check_suite", suite("h1", "failure"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request", pull("closed", "h1", true))).state).toBe("merged")
+    }).pipe(Effect.provide(world().layer)),
+  )
+
+  it.effect("counts neutral and skipped checks as passing, and ignores stale heads and stale reviews", () =>
+    Effect.gen(function* () {
+      const { babysitter } = yield* watched
+      expect((yield* babysitter.advance("check_suite", suite("old", "failure"))).state).toBe("open")
+      yield* babysitter.advance("check_suite", suite("h1", "neutral"))
+      yield* babysitter.advance("check_run", check("check_run", "h1", "skipped"))
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "old"))).state).toBe("open")
+      expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1"))).state).toBe("ready")
+      expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h1", "dismissed"))).state).toBe("open")
+    }).pipe(Effect.provide(world().layer)),
+  )
+
+  it.effect("reopens a closed PR, and a re-watch at a new head keeps the watch id and one live gate", () => {
+    const { sql, layer } = world()
+    return Effect.gen(function* () {
+      const { babysitter, taskId } = yield* watched
+      yield* babysitter.advance("pull_request", pull("closed", "h1"))
+      expect((yield* babysitter.advance("pull_request", pull("reopened", "h1"))).state).toBe("open")
+      const first = yield* babysitter.watch({ ...at("h1"), taskId })
+      const again = yield* babysitter.watch({ ...at("h2"), taskId })
+      expect(again.watchId).toBe(first.watchId)
+      const live = sql.exec("SELECT head_sha FROM decisions WHERE kind = 'merge' AND status = 'pending'")
+      expect(live.toArray()).toEqual([{ head_sha: "h2" }])
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("ignores a check result for a head that is not the watched one", () => {
+  it.effect("voids the proof and a cleared merge gate when the head moves", () => {
     const { layer } = world()
     return Effect.gen(function* () {
-      const { babysitter } = yield* watched
-      const stale = yield* babysitter.advance("check_suite", suite("old", "failure"))
-      expect(stale.state).toBe("open")
-    }).pipe(Effect.provide(layer))
-  })
-
-  it.effect("voids the proof when the head moves", () => {
-    const { layer } = world()
-    return Effect.gen(function* () {
-      const { babysitter, verifier, taskId } = yield* watched
+      const store = yield* EpicStore
+      const { babysitter, verifier, taskId, gateId } = yield* watched
+      yield* store.resolveGate(gateId, "cleared", "ok")
+      yield* store.clearGate(gateId, taskId, at("h1"))
       yield* verifier.verify(taskId, "h1")
-      const moved = yield* babysitter.advance("pull_request", pull("synchronize", "h2"))
-      expect(moved.state).toBe("open")
-      const again = yield* Effect.flip(verifier.verify(taskId, "h1"))
-      expect(again).toMatchObject({ _tag: "ProofMissingError" })
-      const next = yield* Effect.flip(verifier.verify(taskId, "h2"))
-      expect(next).toMatchObject({ _tag: "ProofMissingError" })
+      expect((yield* babysitter.advance("pull_request", pull("synchronize", "h2"))).state).toBe("open")
+      expect(yield* Effect.flip(verifier.verify(taskId, "h1"))).toMatchObject({ _tag: "ProofMissingError" })
+      expect(yield* Effect.flip(verifier.verify(taskId, "h2"))).toMatchObject({ _tag: "ProofMissingError" })
+      expect(yield* Effect.flip(store.clearGate(gateId, taskId, at("h2")))).toMatchObject({
+        _tag: "HumanGateRequiredError",
+      })
     }).pipe(Effect.provide(layer))
   })
 })

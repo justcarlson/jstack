@@ -1,11 +1,17 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import {
-  GitHubError,
-  type GateClearance,
-  InvalidInputError,
-  type VerifiedProof,
-} from "./errors"
-import type { ExecutorCtx } from "./store"
+import { GitHubError, InvalidInputError } from "./errors"
+import type { VerifiedProof } from "./proof"
+import type { ExecutorCtx, GateClearance } from "./store"
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/** Only `owner/name` and a positive PR number may reach a request path. */
+const pullPath = (repo: string, pr: number): Effect.Effect<string, InvalidInputError> =>
+  REPO.test(repo) && !repo.split("/").some((part) => part === "." || part === "..")
+    ? Number.isInteger(pr) && pr > 0
+      ? Effect.succeed(`/repos/${repo}/pulls/${pr}`)
+      : Effect.fail(new InvalidInputError({ message: "pull request number must be a positive integer" }))
+    : Effect.fail(new InvalidInputError({ message: "repo must look like owner/name" }))
 
 const PullResponse = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) })
 const MergeResponse = Schema.Struct({ sha: Schema.String })
@@ -15,14 +21,17 @@ const decodeMerge = Schema.decodeUnknownEffect(Schema.fromJsonString(MergeRespon
 export class GitHubGateway extends Context.Service<
   GitHubGateway,
   {
-    readonly headSha: (repo: string, pr: number) => Effect.Effect<string, GitHubError>
+    readonly headSha: (
+      repo: string,
+      pr: number,
+    ) => Effect.Effect<string, GitHubError | InvalidInputError>
     /** Merging demands a verified proof and a cleared gate: neither can be built outside this app. */
     readonly merge: (
       repo: string,
       pr: number,
       proof: VerifiedProof,
       gate: GateClearance,
-    ) => Effect.Effect<{ readonly sha: string }, GitHubError>
+    ) => Effect.Effect<{ readonly sha: string }, GitHubError | InvalidInputError>
   }
 >()("jstack/GitHubGateway") {
   static live = (
@@ -58,7 +67,8 @@ export class GitHubGateway extends Context.Service<
       GitHubGateway,
       GitHubGateway.of({
         headSha: Effect.fn("jstack.github.headSha")(function* (repo: string, pr: number) {
-          const text = yield* request("GET", `/repos/${repo}/pulls/${pr}`)
+          const path = yield* pullPath(repo, pr)
+          const text = yield* request("GET", path)
           const pull = yield* decodePull(text).pipe(Effect.mapError(badBody))
           return pull.head.sha
         }),
@@ -69,9 +79,10 @@ export class GitHubGateway extends Context.Service<
           _gate: GateClearance,
         ) {
           // GitHub refuses the merge itself when the head moved after the proof.
+          const path = yield* pullPath(repo, pr)
           const text = yield* request(
             "PUT",
-            `/repos/${repo}/pulls/${pr}/merge`,
+            `${path}/merge`,
             JSON.stringify({ sha: proof.headSha, merge_method: "squash" }),
           )
           const merged = yield* decodeMerge(text).pipe(Effect.mapError(badBody))

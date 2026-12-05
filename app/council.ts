@@ -1,18 +1,33 @@
-import { Context, Effect, Layer, Schedule, Schema } from "effect"
+import { Context, Effect, Layer, Predicate, Schedule, Schema } from "effect"
 import { ModelCallError, SameFamilyReviewError, type StoreError } from "./errors"
 import { CouncilVerdict } from "./schema"
 import { type ExecutorCtx, EpicStore } from "./store"
 
 const FAMILIES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/(^|\/)claude/i, "anthropic"],
-  [/(^|\/)gemini/i, "google"],
-  [/(^|\/)(gpt|o\d|codex)/i, "openai"],
-  [/(^|\/)qwen/i, "qwen"],
+  [/(^|[/:])claude/i, "anthropic"],
+  [/(^|[/:])gemini/i, "google"],
+  [/(^|[/:])(gpt|o\d|codex)/i, "openai"],
+  [/(^|[/:])qwen/i, "qwen"],
 ]
 
 /** Map a model id to its vendor family. An unknown id is its own family. */
-export const familyOf = (model: string): string =>
-  FAMILIES.find(([pattern]) => pattern.test(model))?.[1] ?? model.toLowerCase()
+export const familyOf = (model: string): string => {
+  const id = model.trim()
+  return FAMILIES.find(([pattern]) => pattern.test(id))?.[1] ?? id.toLowerCase()
+}
+
+const FINAL_ERRORS = new Set(["NetworkRefused", "AbortError"])
+
+/** A transport error that a retry cannot fix: the network refused the call, or the caller aborted it. */
+const isFinal = (error: unknown): boolean =>
+  Predicate.isObject(error) &&
+  ((Predicate.hasProperty(error, "name") && typeof error.name === "string" && FINAL_ERRORS.has(error.name)) ||
+    Predicate.isTagged(error, "NetworkRefused"))
+
+const modelHostUnset = (baseUrl: string): boolean => {
+  const url = baseUrl.trim()
+  return url === "" || /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*\.)?invalid([:/?#]|$)/i.test(url)
+}
 
 const ChatReply = Schema.Struct({
   choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
@@ -47,7 +62,15 @@ export class ModelClient extends Context.Service<
       ModelClient,
       ModelClient.of({
         complete: (model, text) =>
-          Effect.tryPromise({
+          modelHostUnset(baseUrl)
+            ? Effect.fail(
+                new ModelCallError({
+                  status: 0,
+                  retryable: false,
+                  message: "model gateway is not configured",
+                }),
+              )
+            : Effect.tryPromise({
             try: async () => {
               const response = await ctx.fetch(`${baseUrl}/chat/completions`, {
                 method: "POST",
@@ -57,8 +80,12 @@ export class ModelClient extends Context.Service<
               })
               return { status: response.status, body: await response.text() }
             },
-            catch: () =>
-              new ModelCallError({ status: 0, retryable: true, message: "model request failed" }),
+            catch: (error) =>
+              new ModelCallError({
+                status: 0,
+                retryable: !isFinal(error),
+                message: "model request failed",
+              }),
           }).pipe(
             Effect.flatMap((reply) => {
               if (reply.status >= 200 && reply.status < 300) return decodeChat(reply.body)

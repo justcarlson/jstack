@@ -33,13 +33,14 @@ export const runJson = <A, I, E extends { readonly _tag: string; readonly messag
     Effect.flatMap((value) => Schema.encodeUnknownEffect(codec)(value)),
     Effect.flatMap((encoded) => toJson(encoded)),
     Effect.map((value): Envelope => ({ ok: true, value })),
+    // Provide first: a layer that fails to build is a defect, and `catchDefect` below must see it.
+    Effect.provide(layer),
     Effect.catch((error) =>
       // The edge reports the tag as plain data; no caller branches on it.
       // oxlint-disable-next-line executor/no-manual-tag-check, executor/no-unknown-error-message
       Effect.succeed(failure(error._tag, error.message)),
     ),
     Effect.catchDefect(() => Effect.succeed(failure("UnknownError", "unexpected failure"))),
-    Effect.provide(layer),
     (program) => Effect.runPromise(program, { signal }),
   )
 

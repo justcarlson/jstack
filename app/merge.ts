@@ -5,7 +5,7 @@ import { EpicStore } from "./store"
 
 /**
  * The only path to a merge. It checks the live head, proves that exact head, and needs a human
- * gate cleared for this task. Each failure stops before `GitHubGateway.merge` runs.
+ * gate cleared for this task, PR and head. The gate is single-use. Each failure stops before `GitHubGateway.merge` runs.
  */
 export const mergeWavePr = Effect.fn("jstack.mergeWavePr")(function* (input: {
   readonly repo: string
@@ -18,13 +18,13 @@ export const mergeWavePr = Effect.fn("jstack.mergeWavePr")(function* (input: {
   const github = yield* GitHubGateway
   const head = yield* github.headSha(input.repo, input.prNumber)
   const proof = yield* verifier.verify(input.taskId, head)
-  const gate = yield* store.clearGate(input.decisionId, input.taskId)
+  const gate = yield* store.clearGate(input.decisionId, input.taskId, {
+    repo: input.repo,
+    prNumber: input.prNumber,
+    headSha: head,
+  })
   const merged = yield* github.merge(input.repo, input.prNumber, proof, gate)
   const mergedAt = yield* store.stamp
-  yield* store.run(
-    "UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?",
-    mergedAt,
-    input.taskId,
-  )
+  yield* store.recordMerge({ taskId: input.taskId, decisionId: input.decisionId, mergedAt })
   return { merged: true, sha: merged.sha, mergedAt }
 })

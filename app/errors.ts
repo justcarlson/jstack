@@ -75,31 +75,3 @@ export type JstackError =
   | InvalidInputError
   | StoreError
   | GitHubError
-
-/**
- * Capability tokens. `GitHubGateway.merge` demands both, so a caller cannot merge without
- * passing through `ProofVerifier` and `EpicStore.clearGate`. Only those two modules call the
- * `mint*` functions.
- */
-const VerifiedProofSchema = Schema.Struct({
-  taskId: Schema.String,
-  packetId: Schema.String,
-  headSha: Schema.String,
-}).pipe(Schema.brand("VerifiedProof"))
-
-export type VerifiedProof = typeof VerifiedProofSchema.Type
-
-export const mintVerifiedProof = (input: {
-  readonly taskId: string
-  readonly packetId: string
-  readonly headSha: string
-}): VerifiedProof => VerifiedProofSchema.make(input)
-
-const GateClearanceSchema = Schema.Struct({
-  decisionId: Schema.String,
-}).pipe(Schema.brand("GateClearance"))
-
-export type GateClearance = typeof GateClearanceSchema.Type
-
-export const mintGateClearance = (input: { readonly decisionId: string }): GateClearance =>
-  GateClearanceSchema.make(input)
