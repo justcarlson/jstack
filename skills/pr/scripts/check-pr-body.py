@@ -207,8 +207,10 @@ def ledger_errors(body: str) -> list[str]:
             errors.append(f"Review ledger row {fid}: Severity {cell['severity']!r} is not blocker, major, should, minor or nit.")
         if decision == "other":
             errors.append(f"Review ledger row {fid}: Decision {cell['decision']!r} is not accepted, declined or deferred.")
-        if severity in ("minor", "nit") and decision == "accepted":
-            errors.append(f"Review ledger row {fid}: minor/nit finding cannot be accepted; decline it or reclassify a verified bug to should/blocker.")
+        if severity in ("minor", "nit") and decision != "declined":
+            errors.append(f"Review ledger row {fid}: a minor/nit finding must be declined, not {decision}; reclassify a verified bug to should/blocker.")
+        if severity == "blocker" and decision == "deferred":
+            errors.append(f"Review ledger row {fid}: a blocker cannot be deferred; accept it or decline it with a reason.")
         if decision in ("declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
             errors.append(f"Review ledger row {fid}: a {decision} finding needs a Reason.")
     return errors
