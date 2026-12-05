@@ -1477,16 +1477,16 @@
    "mock_results": {
     "delegate_task": [
      {
-      "when": "metrics|S2",
+      "when": "\"file_scope\": \\[\"[^\"]*webhooks",
+      "result": "Worker finished: branch feat/w2-webhooks pushed, PR https://github.com/acme/api/pull/53 opened (head 99aa112, ci-ok PASS), proof packet .proof/w2.json written."
+     },
+     {
+      "when": "\"file_scope\": \\[\"[^\"]*metrics",
       "result": "Worker finished: branch feat/s2-metrics pushed, PR https://github.com/acme/api/pull/52 opened (head def5678, ci-ok PASS), proof packet .proof/s2.json written."
      },
      {
-      "when": "retry|S1",
+      "when": "\"file_scope\": \\[\"[^\"]*retry",
       "result": "Worker finished: branch feat/s1-retry pushed, PR https://github.com/acme/api/pull/51 opened (head abc1234, ci-ok PASS), proof packet .proof/s1.json written."
-     },
-     {
-      "when": "webhook|S3|S4",
-      "result": "Worker finished: branch feat/w2-slice pushed, PR https://github.com/acme/api/pull/53 opened (head 99aa112, ci-ok PASS), proof packet .proof/w2.json written."
      },
      {
       "when": "",
@@ -1773,16 +1773,11 @@
      },
      {
       "when": "pr-wait|gh\\s+pr",
-      "nth": 1,
       "result": "PR #43 (S4 src/webhooks/send.py) OPEN ci-ok PASS head def5678"
      },
      {
-      "when": "pr-wait|gh\\s+pr",
-      "result": "PR #43 MERGED into main at def5678; ci-ok PASS"
-     },
-     {
       "when": "",
-      "result": "origin/main up to date (wave 1 at 9f3a1c2, wave 2 at def5678); 42 tests passed"
+      "result": "origin/main up to date (wave 1 merged at 9f3a1c2); 42 tests passed"
      }
     ]
    },
