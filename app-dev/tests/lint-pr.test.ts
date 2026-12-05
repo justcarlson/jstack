@@ -2,20 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { lintPrBody } from "../../app/lint-pr"
 
 const body = (cut: ReadonlyArray<string> = []) =>
-  [
-    "## Summary",
-    "One sentence.",
-    "```",
-    "a -> b",
-    "```",
-    "## Evidence",
-    "**Before:** it broke.",
-    "**After:** it works.",
-    "## Merge Danger",
-    "**Door:** two-way",
-    "**Blast Radius:** one app",
-    "Created with a tool",
-  ]
+  "## Summary|One sentence.|```|a -> b|```|## Evidence|**Before:** it broke.|**After:** it works.|## Merge Danger|**Door:** two-way|**Blast Radius:** one app|Created with a tool"
+    .split("|")
     .filter((line) => !cut.some((part) => line.startsWith(part)))
     .join("\n")
 

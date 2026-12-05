@@ -27,7 +27,7 @@ export interface SqlExec {
   exec(
     query: string,
     ...bindings: SqlValue[]
-  ): { toArray(): ReadonlyArray<SqlRow>; readonly rowsWritten: number }
+  ): { toArray(): ReadonlyArray<SqlRow> }
 }
 
 /** The slice of `ctx.sql` the store needs. `Sql` satisfies it; a read-only `SqlReader` has no `transaction`. */
@@ -100,7 +100,7 @@ export interface GateBinding {
 
 /**
  * Inside a transaction: void every pending or cleared merge gate of the task that is not bound to
- * this PR head, then reuse the pending gate for this head or open one. Returns the live gate id.
+ * this PR head, then reuse the pending or cleared gate for this head or open one. Returns the live gate id.
  */
 export const bindMergeGate = (
   tx: SqlExec,
@@ -121,7 +121,7 @@ export const bindMergeGate = (
   )
   const existing = tx
     .exec(
-      "SELECT id FROM decisions WHERE task_id = ? AND kind = 'merge' AND status = 'pending' AND repo = ? AND pr_number = ? AND head_sha = ? LIMIT 1",
+      "SELECT id FROM decisions WHERE task_id = ? AND kind = 'merge' AND status IN ('pending', 'cleared') AND repo = ? AND pr_number = ? AND head_sha = ? LIMIT 1",
       input.taskId,
       input.repo,
       input.prNumber,
@@ -208,7 +208,10 @@ export class EpicStore extends Context.Service<
       decisionId: string,
       outcome: "cleared" | "denied",
       note: string,
-    ) => Effect.Effect<{ decisionId: string; status: string }, NotFoundError | StoreError>
+    ) => Effect.Effect<
+      { decisionId: string; status: string },
+      InvalidInputError | NotFoundError | StoreError
+    >
     /** A gate clears a merge only when a human cleared it for this task, PR and head. */
     readonly clearGate: (
       decisionId: string,
@@ -370,13 +373,14 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     const decisionId = yield* newId
     const applied = yield* transact((tx) => {
       // The guarded update is the compare-and-swap: a concurrent steer already moved `rev`.
+      // `RETURNING` counts matched rows; `rowsWritten` also counts index writes.
       const bumped = tx.exec(
-        "UPDATE epics SET rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?",
+        "UPDATE epics SET rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ? RETURNING rev",
         now,
         epicId,
         expectedRev,
       )
-      if (bumped.rowsWritten !== 1) return false
+      if (bumped.toArray().length !== 1) return false
       tx.exec(
         "INSERT INTO decisions (id, epic_id, task_id, kind, status, note, created_at, resolved_at) VALUES (?, ?, NULL, 'steer', 'cleared', ?, ?, ?)",
         decisionId,
@@ -461,14 +465,19 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
   ) {
     yield* findDecision(decisionId)
     const now = yield* stamp
-    yield* run(
-      "UPDATE decisions SET status = ?, note = CASE WHEN ? = '' THEN note ELSE ? END, resolved_at = ? WHERE id = ?",
+    // Only a pending gate can be resolved: a spent, voided or denied one stays that way.
+    const resolved = yield* all(
+      decodeIds,
+      "UPDATE decisions SET status = ?, note = CASE WHEN ? = '' THEN note ELSE ? END, resolved_at = ? WHERE id = ? AND status = 'pending' RETURNING id",
       outcome,
       note,
       note,
       now,
       decisionId,
     )
+    if (resolved.length !== 1) {
+      return yield* new InvalidInputError({ message: `gate ${decisionId} is not pending` })
+    }
     return { decisionId, status: outcome }
   })
 
@@ -503,11 +512,11 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
   }) {
     const consumed = yield* transact((tx) => {
       const spent = tx.exec(
-        "UPDATE decisions SET status = 'consumed', resolved_at = ? WHERE id = ? AND status = 'cleared'",
+        "UPDATE decisions SET status = 'consumed', resolved_at = ? WHERE id = ? AND status = 'cleared' RETURNING id",
         input.mergedAt,
         input.decisionId,
       )
-      if (spent.rowsWritten !== 1) return false
+      if (spent.toArray().length !== 1) return false
       tx.exec(
         "UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?",
         input.mergedAt,
@@ -530,22 +539,27 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
     findings: ReadonlyArray<typeof Finding.Type>,
   ) {
     const now = yield* stamp
-    for (const finding of findings) {
-      const minor = finding.severity === "minor" || finding.severity === "nit"
-      const id = yield* newId
-      yield* run(
-        "INSERT INTO review_ledger (id, task_id, finding_id, reviewer, round, severity, decision, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        id,
-        taskId,
-        finding.id,
-        reviewer,
-        round,
-        finding.severity,
-        minor ? "declined" : "deferred",
-        minor ? "minor or nit" : "awaiting author triage",
-        now,
-      )
-    }
+    const ids: string[] = []
+    for (const _finding of findings) ids.push(yield* newId)
+    // One transaction: a failed row leaves no half-written ledger.
+    yield* transact((tx) => {
+      for (const [i, finding] of findings.entries()) {
+        const minor = finding.severity === "minor" || finding.severity === "nit"
+        tx.exec(
+          "INSERT INTO review_ledger (id, task_id, finding_id, finding_text, reviewer, round, severity, decision, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          ids[i] ?? "",
+          taskId,
+          finding.id,
+          finding.text,
+          reviewer,
+          round,
+          finding.severity,
+          minor ? "declined" : "deferred",
+          minor ? "minor or nit" : "awaiting author triage",
+          now,
+        )
+      }
+    })
     return findings.length
   })
 

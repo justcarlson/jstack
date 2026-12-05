@@ -26,17 +26,24 @@ export const makeMemorySql = (): SqlLike => {
   const exec: SqlExec["exec"] = (query, ...bindings) => {
     const statement = db.prepare(query)
     const args = bindings.map(toInput)
-    if (statement.columns().length === 0) return { toArray: () => [], rowsWritten: Number(statement.run(...args).changes) }
+    if (statement.columns().length === 0) return statement.run(...args), { toArray: () => [] }
     const rows = statement.all(...args).map(toRow)
-    return { toArray: () => rows, rowsWritten: /^\s*(insert|update|delete)/i.test(query) ? rows.length : 0 }
+    return { toArray: () => rows }
   }
   return {
     exec,
     transaction: (work) => {
       db.exec("BEGIN")
-      const result = work({ exec })
-      db.exec("COMMIT")
-      return result
+      // oxlint-disable-next-line executor/no-try-catch-or-throw -- adapter boundary: a DO transaction rolls back on throw
+      try {
+        const result = work({ exec })
+        db.exec("COMMIT")
+        return result
+      } catch (e) {
+        db.exec("ROLLBACK")
+        // oxlint-disable-next-line executor/no-try-catch-or-throw -- rethrow after rollback
+        throw e
+      }
     },
   }
 }

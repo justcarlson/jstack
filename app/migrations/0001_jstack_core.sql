@@ -56,6 +56,7 @@ CREATE TABLE review_ledger (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL,
   finding_id TEXT NOT NULL,
+  finding_text TEXT NOT NULL DEFAULT '',
   reviewer TEXT NOT NULL,
   round INTEGER NOT NULL,
   severity TEXT NOT NULL,
@@ -90,6 +91,7 @@ CREATE TABLE pr_watches (
   state TEXT NOT NULL DEFAULT 'open',
   checks TEXT NOT NULL DEFAULT 'pending',
   review TEXT NOT NULL DEFAULT 'pending',
+  checks_json TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL,
   UNIQUE (repo, pr_number)
 );

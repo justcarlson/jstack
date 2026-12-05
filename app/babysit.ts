@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { InvalidInputError, NotFoundError, type StoreError } from "./errors"
 import { verifyGithubSignature } from "./github"
 import { bindMergeGate, EpicStore } from "./store"
@@ -10,6 +10,7 @@ const WatchRow = Schema.Struct({
   state: Schema.String,
   checks: Schema.String,
   review: Schema.String,
+  checks_json: Schema.String,
 })
 type WatchRow = typeof WatchRow.Type
 const decodeWatches = Schema.decodeUnknownEffect(Schema.Array(WatchRow))
@@ -21,6 +22,7 @@ const Pull = Schema.Struct({
   head: Schema.Struct({ sha: Schema.String }),
 })
 const CheckSignal = Schema.Struct({
+  id: Schema.Number,
   head_sha: Schema.String,
   conclusion: Schema.NullOr(Schema.String),
   pull_requests: Schema.Array(Schema.Struct({ number: Schema.Number })),
@@ -35,10 +37,18 @@ const Payload = Schema.Struct({
     Schema.Struct({ state: Schema.String, commit_id: Schema.optional(Schema.String) }),
   ),
 })
+const decodeChecks = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))
 const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Payload))
 
 /** A conclusion that does not block a merge. */
 const NON_FAILING = new Set(["success", "neutral", "skipped"])
+
+/** One state for every suite and run seen at this head: any failure blocks, any pending waits. */
+export const aggregateChecks = (seen: Readonly<Record<string, string>>): string => {
+  const states = Object.values(seen)
+  if (states.some((c) => c !== "pending" && !NON_FAILING.has(c))) return "failure"
+  return states.length === 0 || states.includes("pending") ? "pending" : "success"
+}
 
 /** Reduce the three signals to one state and one next step for the agent. */
 export const settle = (
@@ -103,7 +113,7 @@ export class PrBabysitter extends Context.Service<
           // A moved head or a closed PR starts the watch over; `RETURNING` hands back the persisted row.
           const saved = tx
             .exec(
-              "INSERT INTO pr_watches (id, repo, pr_number, task_id, head_sha, state, checks, review, updated_at) VALUES (?, ?, ?, ?, ?, 'open', 'pending', 'pending', ?) ON CONFLICT (repo, pr_number) DO UPDATE SET task_id = excluded.task_id, state = CASE WHEN pr_watches.head_sha <> excluded.head_sha OR pr_watches.state = 'closed' THEN 'open' ELSE pr_watches.state END, checks = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.checks END, review = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.review END, head_sha = excluded.head_sha, updated_at = excluded.updated_at RETURNING id",
+              "INSERT INTO pr_watches (id, repo, pr_number, task_id, head_sha, state, checks, review, updated_at) VALUES (?, ?, ?, ?, ?, 'open', 'pending', 'pending', ?) ON CONFLICT (repo, pr_number) DO UPDATE SET task_id = excluded.task_id, state = CASE WHEN pr_watches.head_sha <> excluded.head_sha OR pr_watches.state = 'closed' THEN 'open' ELSE pr_watches.state END, checks = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.checks END, checks_json = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN '{}' ELSE pr_watches.checks_json END, review = CASE WHEN pr_watches.head_sha <> excluded.head_sha THEN 'pending' ELSE pr_watches.review END, head_sha = excluded.head_sha, updated_at = excluded.updated_at RETURNING id",
               newWatchId,
               input.repo,
               input.prNumber,
@@ -129,7 +139,7 @@ export class PrBabysitter extends Context.Service<
       const find = Effect.fn("jstack.babysit.find")(function* (repo: string, prNumber: number) {
         const rows = yield* store.all(
           decodeWatches,
-          "SELECT id, task_id, head_sha, state, checks, review FROM pr_watches WHERE repo = ? AND pr_number = ?",
+          "SELECT id, task_id, head_sha, state, checks, review, checks_json FROM pr_watches WHERE repo = ? AND pr_number = ?",
           repo,
           prNumber,
         )
@@ -155,7 +165,7 @@ export class PrBabysitter extends Context.Service<
           return yield* new InvalidInputError({ message: "event names no pull request" })
         }
         const row = yield* find(repo, number)
-        let next = { state: row.state, checks: row.checks, review: row.review, headSha: row.head_sha }
+        let next = { state: row.state, checks: row.checks, review: row.review, headSha: row.head_sha, checksJson: row.checks_json }
         let headMoved = false
         if (event === "pull_request" && payload.pull_request !== undefined) {
           const pull = payload.pull_request
@@ -166,15 +176,15 @@ export class PrBabysitter extends Context.Service<
             if (pull.head.sha !== row.head_sha) {
               // A new head voids every earlier proof, gate and signal for this task.
               headMoved = true
-              next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha }
+              next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha, checksJson: "{}" }
             }
           }
         } else if ((event === "check_suite" || event === "check_run") && signal !== undefined) {
-          if (signal.head_sha === row.head_sha && signal.conclusion !== null) {
-            const passed = NON_FAILING.has(signal.conclusion)
-            // One passing run says nothing about its siblings: only a suite can clear a failure.
-            if (!passed) next = { ...next, checks: "failure" }
-            else if (event === "check_suite") next = { ...next, checks: "success" }
+          if (signal.head_sha === row.head_sha) {
+            // Every suite and run keeps its own conclusion, so a later pass cannot erase a failure.
+            const seen = { ...Option.getOrElse(decodeChecks(row.checks_json), () => ({})) }
+            seen[`${event}:${signal.id}`] = signal.conclusion ?? "pending"
+            next = { ...next, checks: aggregateChecks(seen), checksJson: JSON.stringify(seen) }
           }
         } else if (event === "pull_request_review" && payload.review !== undefined) {
           const state = payload.review.state.toLowerCase()
@@ -210,9 +220,10 @@ export class PrBabysitter extends Context.Service<
             })
           }
           tx.exec(
-            "UPDATE pr_watches SET state = ?, checks = ?, review = ?, head_sha = ?, updated_at = ? WHERE id = ?",
+            "UPDATE pr_watches SET state = ?, checks = ?, checks_json = ?, review = ?, head_sha = ?, updated_at = ? WHERE id = ?",
             settled.state,
             next.checks,
+            next.checksJson,
             next.review,
             next.headSha,
             now,
