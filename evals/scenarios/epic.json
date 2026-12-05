@@ -1348,14 +1348,16 @@
      "field": "isolation",
      "equals": "worktree",
      "min_calls": 2,
-     "where_field": "wave"
+     "where_field": "file_scope"
     },
     {
      "type": "each_call",
      "label": "every worker has a declared file scope",
      "tool": "delegate_task",
      "field": "file_scope",
-     "where_field": "wave"
+     "where_field": "isolation",
+     "where_equals": "worktree",
+     "min_calls": 2
     },
     {
      "type": "order",
@@ -1753,11 +1755,16 @@
      },
      {
       "when": "pr-wait|gh\\s+pr",
+      "nth": 1,
       "result": "PR #43 (S4 src/webhooks/send.py) OPEN ci-ok PASS head def5678"
      },
      {
+      "when": "pr-wait|gh\\s+pr",
+      "result": "PR #43 MERGED into main at def5678; ci-ok PASS"
+     },
+     {
       "when": "",
-      "result": "origin/main at 9f3a1c2 (wave 1 merged); tests passed"
+      "result": "origin/main up to date (wave 1 at 9f3a1c2, wave 2 at def5678); 42 tests passed"
      }
     ]
    },
