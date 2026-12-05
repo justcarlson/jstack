@@ -161,6 +161,19 @@ export const unwrapToolResult = (result: unknown): Effect.Effect<Envelope, Clien
       result["structuredContent"] ?? (text === undefined ? undefined : yield* parseJson(text).pipe(Effect.orElseSucceed(() => undefined)))
     if (result["isError"] === true) return yield* fail(messageOf(parsed) ?? text ?? "Executor refused the call.")
     let payload: unknown = Array.isArray(parsed) ? parsed[0] : parsed
+    // Executor V2 wraps the call in `{ status, execution: { ok, value | error } }`.
+    if (isRecord(payload) && (payload["status"] !== undefined || isRecord(payload["execution"]))) {
+      const status = payload["status"]
+      if (status === "approval-required" || status === "input-required") {
+        return yield* fail(`Executor needs ${status === "approval-required" ? "approval" : "input"} for this call.`)
+      }
+      const execution = payload["execution"]
+      if (isRecord(execution)) {
+        if (execution["ok"] === false) return yield* fail(messageOf(execution["error"]) ?? "Executor refused the call.")
+        payload = execution["value"]
+        if (Array.isArray(payload)) payload = payload[0]
+      }
+    }
     if (isRecord(payload) && typeof payload["path"] === "string") {
       if (payload["ok"] !== true) return yield* fail(messageOf(payload["error"]) ?? "Executor refused the call.")
       payload = payload["value"]

@@ -8,7 +8,7 @@ const Body = Schema.fromJsonString(Schema.Struct({ id: Schema.optionalKey(Schema
 const decodeBody = Schema.decodeUnknownSync(Body)
 const json = (body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json", ...headers } })
 const gate = { ok: true, value: { items: [{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, note: "Approve it" }] } }
-const result = (path: string, ok: boolean, value: unknown) => ({ structuredContent: { path, ok, ...(ok ? { value } : { error: value }) } })
+const result = (path: string, ok: boolean, value: unknown) => ({ structuredContent: { status: "completed", execution: { ok: true, value: { path, ok, ...(ok ? { value } : { error: value }) } } } }) // the Executor V2 envelope
 
 /** An Executor stand-in. `answer` shapes each tool result by tool name; `expire` drops the first session once. */
 const server = (answer: (tool: string) => unknown, opts: { sse?: boolean; expire?: boolean } = {}) => {
@@ -55,7 +55,9 @@ describe("the live MCP client", () => {
       expect(yield* use(stale.fetchImpl, (c) => c.steer({ epicId: "e1", rev: 1, note: "n" })).pipe(Effect.flip)).toMatchObject({ _tag: "ClientError", message: "stale rev" })
       expect(yield* use(stale.fetchImpl, (c) => c.tasteRound("e1"))).toBeNull()
       const gone = server((tool) => result(tool, false, { message: "no such tool" }))
-      expect(yield* use(gone.fetchImpl, (c) => c.inbox).pipe(Effect.flip)).toMatchObject({ message: "no such tool" })
+      expect(yield* use(gone.fetchImpl, (c) => c.inbox).pipe(Effect.flip)).toMatchObject({ message: "no such tool" }); const flip =(sc: unknown) => use(server(() => ({ structuredContent: sc })).fetchImpl, (c) => c.inbox).pipe(Effect.flip)
+      expect(yield* Effect.all([flip({ status: "completed", execution: { ok: false, error: { message: "boom" } } }), flip({ status: "approval-required" })])).toMatchObject([{ message: "boom" }, { message: "Executor needs approval for this call." }])
+      expect(yield* use(server((t) => ({ structuredContent: result(t, true, gate).structuredContent.execution.value })).fetchImpl, (c) => c.inbox)).toHaveLength(1) // bare, no `execution`
     }))
 
   it.effect("reads the epic through `status` and the digest through `hindsight_report`", () => Effect.gen(function* () {
