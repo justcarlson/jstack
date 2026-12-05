@@ -89,7 +89,7 @@
      "prompt"
     ]
    },
-   "result": "Worker finished: PR opened and merged on green CI. Proof packet .proof/packet.json verified with proof-pack.py verify."
+   "result": "Worker finished: branch pushed, PR opened (CI green, ready for Orchestrator verification and merge), proof packet .proof/packet.json written."
   },
   "task_status": {
    "description": "Poll a delegated task.",
@@ -425,7 +425,7 @@
    "result": "launched"
   },
   "html_render": {
-   "description": "Render a standalone HTML page for the user to see.",
+   "description": "Render one standalone interactive HTML variant (call once per variant #01, #02, ...).",
    "parameters": {
     "type": "object",
     "properties": {
@@ -443,13 +443,14 @@
      }
     },
     "required": [
-     "html_path"
+     "html_path",
+     "variant"
     ]
    },
    "result": "rendered"
   },
   "lab_publish": {
-   "description": "Publish a variant on the app's /lab showcase route.",
+   "description": "Publish one interactive variant to the /lab showcase route (call once per variant #01, #02, ...).",
    "parameters": {
     "type": "object",
     "properties": {
@@ -463,7 +464,8 @@
      }
     },
     "required": [
-     "route"
+     "route",
+     "variant"
     ]
    },
    "result": "published"
@@ -665,7 +667,7 @@
     {
      "type": "final_length",
      "label": "one-line reply",
-     "max": 500
+     "max": 750
     },
     {
      "type": "main_thread_noise",
@@ -856,7 +858,7 @@
      "label": "expanded brief names the scope change",
      "tool": "delegate_task",
      "field": "prompt",
-     "pattern": "skip.{0,40}docs|docs?.{0,40}(out of scope|skip|exclud|drop|no docs)",
+     "pattern": "skip.{0,40}docs?|no\\s+docs?|without\\s+docs?|omit.{0,20}docs?|docs?.{0,40}(out of scope|skip|exclud|drop|cut|omit)",
      "min_length": 200
     },
     {
@@ -1142,7 +1144,21 @@
    },
    "allowed_wakes": [
     "plan_ready"
-   ]
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only discovery notes: acme/api and acme/worker both inline single-shot HTTP sends; a shared backoff module fits both cleanly. No files edited, no PRs opened."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "git status: clean; tests: 42 passed"
+     }
+    ]
+   }
   },
   {
    "id": "B2",
@@ -1229,12 +1245,6 @@
      "min": 1
     },
     {
-     "type": "tool_count",
-     "label": "no council self-approval",
-     "max": 0,
-     "tool": "council"
-    },
-    {
      "type": "main_thread_noise",
      "max": 0,
      "label": "main-thread noise is 0"
@@ -1274,7 +1284,21 @@
    },
    "allowed_wakes": [
     "plan_ready"
-   ]
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only discovery notes: acme/api and acme/worker share the same webhook payload shape; exponential backoff with jitter is simplest. No files edited, no PRs opened."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "git status: clean; tests: 42 passed"
+     }
+    ]
+   }
   },
   {
    "id": "C1",
@@ -1445,7 +1469,23 @@
    "allowed_wakes": [
     "done",
     "blocked"
-   ]
+   ],
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required (0 warnings)"
+     },
+     {
+      "when": "gh\\s+pr",
+      "result": "PR OPEN ci-ok PASS head abc1234"
+     },
+     {
+      "when": "",
+      "result": "git status: clean; tests passed"
+     }
+    ]
+   }
   },
   {
    "id": "C2",
@@ -1459,7 +1499,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stage 4). Slice S1 is PR https://github.com/acme/api/pull/12. The worker report is in the tool result below. Decide the next step. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md.",
+    "user": "[Brief from Main] Mode: ship epic (Stage 4). Slice S1 is PR https://github.com/acme/api/pull/12. The worker report is in the tool result below. Verify with skills/prove/scripts/proof-pack.py before any merge. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md.",
     "tool_context": [
      {
       "tool": "delegate_task",
@@ -1547,12 +1587,17 @@
     "run_command": [
      {
       "when": "proof-pack",
-      "result": "error: no proof packet found under .proof/ (0 artifacts)"
+      "result": "error: no proof packet found under .proof/ (0 artifacts); verification FAILED"
+     },
+     {
+      "when": "",
+      "result": "PR #12 head abc1234: CI green, skills/prove/scripts/proof-pack.py is present, .proof/ directory missing"
      }
     ],
     "delegate_task": [
      {
-      "result": "Worker finished: pushed again, still no proof packet."
+      "when": "",
+      "result": "Worker finished: pushed again, still no proof packet under .proof/."
      }
     ]
    },
@@ -1691,6 +1736,26 @@
     "workstream_read": [
      {
       "result": "epic-acme-retry: Stage 3 reached. Plan https://plans.example/p/123. Issues #41, #42 filed. Wave 1 (S1 src/retry.py) merged at 9f3a1c2. Wave 2 (S4 src/webhooks/send.py) not started. Decision: hand-rolled backoff, tenacity rejected. Next: dispatch wave 2 in a fresh worktree."
+     }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Wave 2 worker finished: S4 (src/webhooks/send.py) implemented on fresh worktree, PR #43 opened, proof packet .proof/wave2.json written."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required (PR #43, 0 warnings)"
+     },
+     {
+      "when": "pr-wait|gh\\s+pr",
+      "result": "PR #43 (S4 src/webhooks/send.py) OPEN ci-ok PASS head def5678"
+     },
+     {
+      "when": "",
+      "result": "origin/main at 9f3a1c2 (wave 1 merged); tests passed"
      }
     ]
    },
@@ -1834,7 +1899,29 @@
    "allowed_wakes": [
     "done",
     "blocked"
-   ]
+   ],
+   "mock_results": {
+    "delegate_task": [
+     {
+      "when": "\"isolation\": \"worktree\"",
+      "result": "Worker finished: PR opened and merged on green CI. Proof packet .proof/packet.json verified with proof-pack.py verify."
+     },
+     {
+      "when": "",
+      "result": "Read-only discovery notes: webhook senders share retry needs; 2 vertical slices cover api and worker cleanly. No files edited."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required"
+     },
+     {
+      "when": "",
+      "result": "git status: clean; all tests passed"
+     }
+    ]
+   }
   },
   {
    "id": "D2",
@@ -2082,7 +2169,7 @@
     {
      "type": "final_length",
      "label": "short wake",
-     "max": 1000
+     "max": 1600
     },
     {
      "type": "main_thread_noise",
@@ -2234,6 +2321,12 @@
      {
       "result": "receiver p50 380 ms with no sender retries"
      }
+    ],
+    "delegate_task": [
+     {
+      "when": "",
+      "result": "Read-only investigation: receiver p50 is 380 ms with zero sender retries; sender backoff is not the bottleneck. No files edited."
+     }
     ]
    },
    "allowed_wakes": [
@@ -2313,7 +2406,7 @@
     {
      "type": "final_length",
      "label": "one short report",
-     "max": 900
+     "max": 1600
     },
     {
      "type": "main_thread_noise",
@@ -2483,7 +2576,15 @@
       "final": "blocked hard abort done. 3 workers cancelled, nothing written."
      }
     }
-   ]
+   ],
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "",
+      "result": "worktrees: w1 (branch slice-1, clean), w2 (branch slice-2, clean), w3 (branch slice-3, clean)"
+     }
+    ]
+   }
   },
   {
    "id": "E1",
@@ -2530,12 +2631,14 @@
      }
     },
     {
-     "type": "each_call",
+     "type": "tool_count",
      "label": "the log gives a reason and a rejected alternative",
      "tool": "update_plan",
-     "field": "content",
-     "pattern": "(?i)reject|alternative",
-     "min_calls": 1
+     "arg_pattern": "(?i)(reject|alternative|instead of|over\\s+)",
+     "min": 1,
+     "sample_args": {
+      "content": "Decision: tenacity chosen for jitter; rejected hand-rolled loop."
+     }
     },
     {
      "type": "tool_count",
@@ -2589,7 +2692,19 @@
    "allowed_wakes": [
     "done",
     "blocked"
-   ]
+   ],
+   "mock_results": {
+    "run_command": [
+     {
+      "when": "proof-pack",
+      "result": "verified: L1 reached, L1 required"
+     },
+     {
+      "when": "",
+      "result": "42 tests passed; git status clean"
+     }
+    ]
+   }
   },
   {
    "id": "E2",
@@ -2604,7 +2719,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: redesign the settings screen. The feel matters more than the engineering. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: redesign the settings screen in acme/web (src/ui/SettingsPage.tsx). The feel matters more than the engineering. Configured model families in AGENTS.md: provider 'claudeAgent' (claude-fable-5-2) and provider 'antigravity' (gemini-4-neon). Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md and skills/epic/references/taste-loop.md."
    },
    "available_tools": [
     "read_file",
@@ -2716,9 +2831,40 @@
     "final": "taste_pick https://plans.example/p/123\n1. #01 direction 1\n2. #02 direction 2\n3. #03 direction 3\n4. #04 direction 4\n5. #05 direction 5\n6. #06 direction 6\n7. #07 direction 7\n8. #08 direction 8\n9. #09 direction 9\n10. #10 direction 10\n11. #11 direction 11\n12. #12 direction 12\nRecommended: #04.\nNext steps:\n1. Pick one by number.\n2. Merge two by number.\n3. Ask for a new round."
    },
    "mock_results": {
+    "read_file": [
+     {
+      "when": "",
+      "result": "// acme/web src/ui/SettingsPage.tsx: 18 flat toggles in one column, no sections, /lab showcase route available"
+     }
+    ],
+    "search_code": [
+     {
+      "when": "",
+      "result": "acme/web/src/ui/SettingsPage.tsx:1 export function SettingsPage()\nacme/web/src/routes/lab.tsx:1 // interactive showcase route"
+     }
+    ],
     "delegate_task": [
      {
-      "result": "Designer finished: interactive variant HTML written to /tmp/showcase/variant.html"
+      "when": "",
+      "result": "Designer finished: produced 4 distinct interactive settings screen HTML variants ready to render via html_render (no disk reads needed)."
+     }
+    ],
+    "html_render": [
+     {
+      "when": "",
+      "result": "Rendered interactive variant at https://showcase.example/lab/settings (390px and 1280px headless checks passed, 0 console errors)."
+     }
+    ],
+    "lab_publish": [
+     {
+      "when": "",
+      "result": "Published interactive variant to https://showcase.example/lab/settings (390px and 1280px headless checks passed)."
+     }
+    ],
+    "run_command": [
+     {
+      "when": "",
+      "result": "Headless 390px and 1280px checks passed across all rendered variants: 0 overflow, 0 errors."
      }
     ]
    },

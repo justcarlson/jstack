@@ -22,14 +22,14 @@ A delegated Orchestrator wakes Main only by ending its run. Before any wake, che
 4. `done`: PRs, merge SHAs and live proof. Blockers first.
 5. `blocked`: an unrecoverable blocker after a retry and an alternative. Include a recommendation.
 
-Silence is the default. Do not end early or send progress updates for CI, merges, retries or worker exits.
+Silence is the default. Do not end early or send progress updates for CI, merges, retries or worker exits. Keep every wake concise (1–2 short paragraphs).
 
 ## Stage 1: Discovery
 
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Fan out parallel read-only delegates (`delegate_task`) on configured models. Use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
+2. Fan out parallel read-only delegates (`delegate_task` with `isolation: "none"` — never worktrees in Stage 1) on configured models. Use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
 3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions.
 
 ## Stage 2: Living plan
@@ -44,7 +44,7 @@ Stay read-only. Audit live state first.
 1. File GitHub issues across touched repos before editing code.
 2. Group work into **non-overlapping parallel waves** by repo and file scope, as vertical slices. Serialize shared-file dependencies. Dependent waves wait for clean merges and deploys on `main`.
 3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
-4. Checkpoint. If the host has a configured memory or workstream store, keep one single-writer workstream named `epic-<repo>-<topic>`: wave graph, active worker ids and branches, merged SHAs, decisions, open rungs. Only the Orchestrator writes it. Workers never do. Without a store, the plan and the issues carry the state.
+4. Checkpoint. If the host has a configured memory or workstream store, keep one single-writer workstream named `epic-<repo>-<topic>`: wave graph, active worker ids and branches, merged SHAs, decisions, open rungs. Only the Orchestrator writes it. Workers never do. Without a store, the plan and the issues carry the state. On a cold start with an existing plan or checkpoint, read the checkpoint first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
 
 ## Stage 4: Worktree waves
 

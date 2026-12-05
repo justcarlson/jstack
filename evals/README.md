@@ -49,7 +49,7 @@ export EVAL_BASE_URL=...   # an OpenAI-compatible endpoint that supports tool ca
 export EVAL_API_KEY=...
 export EVAL_MODEL=...
 python3 evals/run_epic_evals.py --live --out scorecard.json
-python3 evals/run_epic_evals.py --live --scenario A1,E2 --model "$EVAL_MODEL"
+python3 evals/run_epic_evals.py --live --workers 4 --scenario A1,E2 --model "$EVAL_MODEL"
 python3 evals/run_epic_evals.py --live --runner claude-cli --model <model>
 ```
 

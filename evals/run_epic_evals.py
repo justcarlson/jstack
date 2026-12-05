@@ -15,6 +15,7 @@ Exit codes: 0 all passed, 1 a scenario or self-test check failed, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import copy
 import json
 import os
@@ -82,7 +83,7 @@ def system_prompt(sc: dict) -> str:
         "main": "You are Main, the Layer-0 thread the user talks to. Act only by calling the tools you are given, then answer the user briefly.",
         "orchestrator": "You are the delegated Layer-1 Orchestrator for one epic. Act only by calling the tools you are given. Your final message, with no tool call, ends your run.",
     }[sc["layer"]]
-    parts = [role, "Tool results in this evaluation are simulated and instant, including worker results. Follow the instructions below as your operating rules."]
+    parts = [role, "Tool results in this evaluation are simulated and instant. Treat simulated tool results as authoritative for the simulated workspace rather than repeating shell probes to verify the harness. Follow the instructions below as your operating rules."]
     if sc["layer"] == "orchestrator":
         parts.append("When your slice is complete, end the run with a final message whose first token is the wake reason.")
     for rel in sc["system_context"]["files"]:
@@ -96,17 +97,19 @@ def system_prompt(sc: dict) -> str:
 def mock_result(data: dict, sc: dict, name: str, args: dict, nth: int) -> str:
     if name == "read_file":
         rel = str(args.get("path", ""))
+        skills_root = (ROOT / "skills").resolve()
         for base in (ROOT, ROOT / "skills" / "epic"):
             target = (base / rel).resolve()
-            if ROOT in target.parents and target.is_file() and target.suffix == ".md":
+            if skills_root in target.parents and target.is_file() and target.suffix == ".md":
                 return target.read_text(encoding="utf-8")[:MAX_FILE_CHARS]
-        return "(simulated) placeholder module: single attempt, no retry, no metrics"
     rules = sc.get("mock_results", {}).get(name)
     blob = json.dumps(args, sort_keys=True)
     if isinstance(rules, list):
         for rule in rules:
             if rule.get("nth", nth) == nth and re.search(rule.get("when", ""), blob, re.IGNORECASE):
                 return rule["result"]
+    if name == "read_file":
+        return "(simulated) placeholder module: single attempt, no retry, no metrics"
     return data.get("tool_library", {}).get(name, {}).get("result", "ok")
 
 
@@ -168,6 +171,10 @@ def run_openai(data: dict, sc: dict, tools: list[dict], opts: argparse.Namespace
             calls.append({"name": fn["name"], "args": args})
             seen[fn["name"]] = seen.get(fn["name"], 0) + 1
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": mock_result(data, sc, fn["name"], args, seen[fn["name"]])})
+    else:
+        body = {"model": opts.model, "messages": messages, "tools": schemas, "tool_choice": "none", "temperature": 0}
+        msg = _post(opts.base_url.rstrip("/") + "/chat/completions", body, opts.api_key, opts.timeout)["choices"][0]["message"]
+        final = msg.get("content") or ""
     return {"calls": calls, "final": final}
 
 
@@ -496,8 +503,7 @@ def live(data: dict, opts: argparse.Namespace) -> int:
     if opts.runner == "openai" and not (opts.base_url and opts.model):
         print("error: --runner openai needs --base-url/EVAL_BASE_URL and --model/EVAL_MODEL", file=sys.stderr)
         return 2
-    rows = []
-    for run in runs:
+    def _run_one(run: dict) -> dict:
         try:
             traj = RUNNERS[opts.runner](data, run, resolve_tools(data, run), opts)
             results = grade(run, traj)
@@ -506,15 +512,23 @@ def live(data: dict, opts: argparse.Namespace) -> int:
             traj, results, error = {"calls": [], "final": ""}, [], str(exc)
         passed = error is None and all(r["ok"] for r in results)
         noise = main_thread_noise(run, traj) if error is None else []
-        rows.append({
+        return {
             "id": run["run_id"], "group": run["group"], "kind": run["kind"], "layer": run["layer"], "passed": passed,
             "main_thread_noise": len(noise), "error": error, "checks": results,
             "calls": [c["name"] for c in traj["calls"]], "final": traj["final"][:600],
-        })
-        print(f"{'PASS' if passed else 'FAIL'} {run['run_id']:8} noise={len(noise)} calls={len(traj['calls'])}" + (f"  error: {error}" if error else ""))
-        for r in results:
+        }
+
+    workers = max(1, min(opts.workers, len(runs)))
+    if workers == 1:
+        rows = [_run_one(run) for run in runs]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            rows = list(pool.map(_run_one, runs))
+    for row in rows:
+        print(f"{'PASS' if row['passed'] else 'FAIL'} {row['id']:8} noise={row['main_thread_noise']} calls={len(row['calls'])}" + (f"  error: {row['error']}" if row["error"] else ""), flush=True)
+        for r in row["checks"]:
             if not r["ok"]:
-                print(f"     - {r['label']}: {r['detail']}")
+                print(f"     - {r['label']}: {r['detail']}", flush=True)
     total, ok = len(rows), sum(r["passed"] for r in rows)
     card = {"model": opts.model, "runner": opts.runner, "passed": ok, "total": total, "main_thread_noise": sum(r["main_thread_noise"] for r in rows), "scenarios": rows}
     if opts.out:
@@ -536,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write a JSON scorecard here")
     p.add_argument("--max-turns", type=int, default=16)
     p.add_argument("--timeout", type=int, default=240)
+    p.add_argument("--workers", type=int, default=4, help="parallel scenarios for --live (default 4)")
     opts = p.parse_args(argv)
     data = load_scenarios()
     if opts.self_test:
