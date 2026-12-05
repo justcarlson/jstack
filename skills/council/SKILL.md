@@ -51,6 +51,10 @@ and elsewhere a new subagent. Brief the new delegate as in round 1, with the
 current diff. Do not send earlier findings or your replies to them. Check the
 earlier findings against the code yourself.
 
+With `tools.jstack` in the MCP catalog, run cross-family review through
+`tools.jstack.run_council`, which refuses a reviewer of the author's own
+family. Save a verdict produced elsewhere with `tools.jstack.record_council`.
+
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:
 

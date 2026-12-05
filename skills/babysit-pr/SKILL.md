@@ -69,6 +69,12 @@ Kill the old one only if its events do not reach you.
 With either watcher: when an event needs no action, end your turn without a
 message. Never post or say "still waiting".
 
+### With the `jstack` app
+
+If `tools.jstack` is in the MCP catalog, register the PR with `tools.jstack.watch_pr`
+(webhooks void proof on a new head). Merge only with `tools.jstack.merge_guarded`
+after checks, proof and a human `resolve_gate` clear.
+
 ## GitHub rate limits
 
 `gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When GraphQL is

@@ -34,8 +34,9 @@ WAKES = ("plan_ready", "taste_pick", "needs_user", "done", "blocked")
 WAKE_RE = re.compile(r"^[\s`*_#>\[\(\"']*(plan_ready|taste_pick|needs_user|done|blocked)(?![A-Za-z0-9_])")
 KINDS = ("fires", "near_miss", "boundary")
 LAYERS = ("main", "orchestrator")
-GROUPS = {"A": 4, "B": 2, "C": 3, "D": 5, "E": 4}
-MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret", "workstream_read")
+GROUPS = {"A": 4, "B": 2, "C": 3, "D": 5, "E": 4, "F": 5}
+# `jstack_status` and `jstack_inbox` are the app's read-only reads (tools.jstack.status, tools.jstack.inbox).
+MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret", "workstream_read", "jstack_status", "jstack_inbox")
 MAIN_DIRECTED = ("ask_user", "t3_thread_send", "send_progress", "notify_main")
 MAX_FILE_CHARS = 14000
 

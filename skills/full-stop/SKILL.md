@@ -22,6 +22,10 @@ Disable existing auto-merge and remove the PR from any merge queue before
 work begins; check again before each push. Report these changes. If you
 cannot prevent automatic merging, report the blocker before proceeding.
 
+With `tools.jstack` in the MCP catalog, pause or abort an epic with
+`tools.jstack.advance_epic` (`pause` or `abort`), and free each active lease
+with `release_lease`. Never call `merge_guarded`.
+
 ## Stop at the gate
 
 Use full-send's merge gate as the readiness check. Replace its merge and
