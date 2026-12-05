@@ -122,7 +122,8 @@ const reconcile = (rows: ReadonlyArray<GateRow>, items: ReadonlyArray<GateItem>)
     const item = listed.get(row.item.id)
     if (item === undefined) {
       // A webhook can settle a gate before our write answers: take that as our choice.
-      if (row.phase === "inflight") return [{ ...row, phase: settledPhase(row.choice), error: null }]
+      // A write the server refused settled nothing: drop the row, never show "Approved".
+      if (row.phase === "inflight") return row.error === null ? [{ ...row, phase: settledPhase(row.choice), error: null }] : []
       return row.phase === "approved" || row.phase === "rejected" ? [row] : []
     }
     // A write that failed and left the gate listed: unlock it so the user can try again.
@@ -148,8 +149,21 @@ export const InboxLogic = InboxDef.logic({
       steerAcked: false,
     }).run(LoadInbox.make()),
   update: {
-    LoadedInbox: ($, { epic, items }) => $.evolve({ loaded: true, error: null, epic, rows: reconcile($.model.rows, items) }),
-    FailedLoad: ($, { reason }) => $.evolve({ loaded: true, error: reason }),
+    LoadedInbox: ($, { epic, items }) => {
+      // A refused write whose gate is gone keeps its reason on the page.
+      const listed = new Set(items.map((item) => item.id))
+      const refused = $.model.rows.find((row) => row.phase === "inflight" && row.error !== null && !listed.has(row.item.id))
+      return $.evolve({ loaded: true, error: refused?.error ?? null, epic, rows: reconcile($.model.rows, items) })
+    },
+    // An outage must not leave a refused write stuck on "Sending to the server…".
+    FailedLoad: ($, { reason }) =>
+      $.evolve({
+        loaded: true,
+        error: reason,
+        rows: $.model.rows.map((row) =>
+          row.phase === "inflight" && row.error !== null ? { ...row, phase: "pending", choice: null } : row,
+        ),
+      }),
     RequestedRefresh: ($) => $.run(LoadInbox.make()),
     ChoseGate: ($, { id, choice }) =>
       $.evolve({
@@ -181,10 +195,14 @@ export const InboxLogic = InboxDef.logic({
       }).emit(InboxEvents.ChangedGates())
     },
     // Keep the lock until a fresh read says whether the gate still waits.
+    // A row a read already settled while this write ran was settled by a guess: the write failed, so evict it.
     FailedGate: ($, { id, reason }) =>
-      $.evolve({ rows: mapRow($.model.rows, id, (r) => (r.phase === "inflight" ? { ...r, error: reason } : r)) }).run(
-        LoadInbox.make(),
-      ),
+      $.evolve({
+        error: reason,
+        rows: $.model.rows.flatMap((r): ReadonlyArray<GateRow> =>
+          r.item.id !== id ? [r] : r.phase === "inflight" ? [{ ...r, error: reason }] : r.phase === "approved" || r.phase === "rejected" ? [] : [r],
+        ),
+      }).run(LoadInbox.make()),
     ChangedSteer: ($, { note }) => $.evolve({ steerNote: note, steerAcked: false }),
     SubmittedSteer: ($) => {
       const epic = $.model.epic

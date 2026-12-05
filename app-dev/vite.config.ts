@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     // Only the page needs a static host. The repo's `app/ui` has nothing to copy.
     publicDir: false,
-    define: { __JSTACK_LIVE__: JSON.stringify(live) },
+    define: { __JSTACK_DEMO__: JSON.stringify(!live) },
     build: {
       outDir: fileURLToPath(new URL(live ? "./dist-ui-executor" : "./dist-ui", import.meta.url)),
       emptyOutDir: true,

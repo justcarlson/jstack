@@ -88,6 +88,9 @@ type M<I> = Operation<I, Envelope, "mutation">
 
 const fail = (message: string) => new ClientError({ message })
 
+/** A merged task counts as done: the server moves `done` to `merged` after the PR lands. */
+const isDone = (t: { readonly status: string }): boolean => t.status === "done" || t.status === "merged"
+
 /**
  * The live client: `apps/client` over the host bridge. The imports are dynamic,
  * so the pages of a demo or a terminal never load them.
@@ -112,11 +115,13 @@ export const ExecutorAppClientLive = Layer.effect(
       envelope.ok
         ? Schema.decodeUnknownEffect(schema)(envelope.value).pipe(Effect.mapError(() => fail("The server answered in an unknown shape.")))
         : Effect.fail(fail(envelope.error?.message ?? "The server refused the call."))
-    const read = <I extends object, A, E>(name: string, input: I, schema: Schema.Codec<A, E>) =>
+    const readEnvelope = <I extends object>(name: string, input: I) =>
       Effect.tryPromise({
         try: () => page.query(client.queryReference<Q<I>>(name), input, output),
         catch: () => fail(`Could not read ${name}.`),
-      }).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
+      })
+    const read = <I extends object, A, E>(name: string, input: I, schema: Schema.Codec<A, E>) =>
+      readEnvelope(name, input).pipe(Effect.flatMap((envelope) => unwrap(schema, envelope)))
     const write = <I extends object>(name: string, input: I) =>
       Effect.tryPromise({
         try: () => page.mutate(client.mutationReference<M<I>>(name), input, output),
@@ -155,7 +160,7 @@ export const ExecutorAppClientLive = Layer.effect(
           stage: s.stage,
           mode: s.mode,
           rev: s.rev,
-          tasksDone: s.tasks.filter((t) => t.status === "done").length,
+          tasksDone: s.tasks.filter(isDone).length,
           tasksTotal: s.tasks.length,
           pendingDecisions: s.pendingDecisions,
         }
@@ -166,35 +171,41 @@ export const ExecutorAppClientLive = Layer.effect(
         ),
       ),
       tasteRound: (epicId) =>
-        read("get_taste_round", { epic_id: epicId }, ServerRound).pipe(
-          Effect.map(toRound),
-          // An epic with no showcase answers with a failure: that is "no round", not an outage.
-          Effect.catch(() => Effect.succeed(null)),
+        readEnvelope("get_taste_round", { epic_id: epicId }).pipe(
+          Effect.flatMap((envelope) =>
+            // An epic with no showcase answers NotFoundError: that is "no round".
+            // Transport, store and decode failures stay failures.
+            !envelope.ok && envelope.error?.tag === "NotFoundError"
+              ? Effect.succeed(null)
+              : unwrap(ServerRound, envelope).pipe(Effect.map(toRound)),
+          ),
         ),
       waves: (epicId) =>
         read("list_waves", { epic_id: epicId }, ServerWaves).pipe(
           Effect.map(({ waves }) =>
             waves.map((w) => {
-              const done = w.tasks.filter((t) => t.status === "done").length
+              const tasks = w.tasks.map((t) => ({ ...t, status: isDone(t) ? "done" : t.status }))
+              const done = tasks.filter(isDone).length
               return {
                 waveId: w.waveId,
-                ordinal: w.ordinal,
-                status: w.status,
-                tasks: w.tasks,
+                // The server counts waves from 1, the page from 0.
+                ordinal: Math.max(0, w.ordinal - 1),
+                status: tasks.length > 0 && done === tasks.length ? "done" : w.status === "active" ? "running" : w.status,
+                tasks,
                 council: null,
                 // The server keeps no ledger list here, so each task stands for one review row.
-                ledger: w.tasks.map((t, i) => ({
+                ledger: tasks.map((t, i) => ({
                   id: t.id,
                   reviewer: "council",
                   round: i + 1,
                   severity: "should",
-                  decision: t.status === "done" ? "accepted" : "open",
+                  decision: isDone(t) ? "accepted" : "open",
                   text: t.title,
                 })),
                 proof:
-                  w.tasks.length === 0
+                  tasks.length === 0
                     ? null
-                    : { state: done === w.tasks.length ? ("verified" as const) : ("blocked" as const), proven: null, head: null },
+                    : { state: done === tasks.length ?("verified" as const) : ("blocked" as const), proven: null, head: null },
               }
             }),
           ),

@@ -27,6 +27,7 @@ export const Waves = Html.component(WavesLogic)
               .class("wave")
               .attr("data-wave", wave.waveId)
               .attr("data-open", open ? "true" : "false")
+              .open(open)
               .children(
                 // The Model owns the open state. The click is stopped so the browser does not flip it twice.
                 h.summary

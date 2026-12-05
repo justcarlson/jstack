@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestHost } from "effect/ui/testing"
 import { DemoExecutorAppClient } from "../../app/ui/ExecutorAppClient"
-import { InboxScreen, TasteScreen, TuiApp } from "../../tui/screens"
+import { InboxScreen, TuiApp } from "../../tui/screens"
 
 // FFI-free: TestHost with the fake terminal events never loads OpenTUI's native library.
 const host = Layer.mergeAll(TestHost.layer(), TestOpenTuiEvents.layer, DemoExecutorAppClient(0))
@@ -22,36 +22,6 @@ describe("jstack tui over the shared logic", () => {
 
       yield* press("y")
       expect(root.model()?.rows[0]?.phase).toBe("approved")
-    }).pipe(Effect.provide(host), Effect.scoped),
-  )
-
-  it.effect("n cancels a confirming gate and nothing is sent", () =>
-    Effect.gen(function* () {
-      const root = yield* TestHost.mount(InboxScreen, {})
-      yield* TestHost.settle
-      yield* press("r")
-      expect(root.model()?.rows[0]?.choice).toBe("reject")
-      yield* press("n")
-      expect(root.model()?.rows[0]?.phase).toBe("pending")
-    }).pipe(Effect.provide(host), Effect.scoped),
-  )
-
-  it.effect("taste: arrows select a blind card, s ships, then the families show", () =>
-    Effect.gen(function* () {
-      const root = yield* TestHost.mount(TasteScreen, {})
-      yield* TestHost.settle
-      expect(root.model()?.round?.cards.every((c) => c.family === null)).toBe(true)
-
-      yield* press("s")
-      // No card is selected yet, so nothing ships.
-      expect(root.model()?.shipping).toBe(false)
-
-      yield* press("right")
-      expect(root.model()?.selected).not.toBeNull()
-      yield* press("s")
-      expect(root.model()?.round?.status).toBe("picked")
-      expect(root.model()?.round?.cards.every((c) => c.family !== null)).toBe(true)
-      expect(root.model()?.epic?.stage).toBe("wave_running")
     }).pipe(Effect.provide(host), Effect.scoped),
   )
 

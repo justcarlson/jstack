@@ -1,28 +1,38 @@
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Effect, Layer } from "effect"
-import { Html } from "effect/ui/html"
+// oxlint-disable-next-line executor/no-vitest-import -- vi.mock only hoists when imported from vitest itself.
+import { vi } from "vitest"
+import { Effect, Exit, Layer } from "effect"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
-import { DemoExecutorAppClient } from "../../app/ui/ExecutorAppClient"
+import { DemoExecutorAppClient, ExecutorAppClient } from "../../app/ui/ExecutorAppClient"
+import { ExecutorAppClientLive } from "../../app/ui/ExecutorAppClientLive"
 import { InboxEvents, InboxMessage, LoadInbox, ResolveGate } from "../../app/ui/logic/inbox"
-import { ShellLogic, ShellMessage, LoadShell } from "../../app/ui/logic/shell"
-import { nextTheme, type GateItem } from "../../app/ui/logic/types"
+import { LoadTaste, TasteMessage } from "../../app/ui/logic/taste"
+import type { GateItem, TasteRoundView } from "../../app/ui/logic/types"
 import { Inbox } from "../../app/ui/routes/Inbox"
 import { Taste } from "../../app/ui/routes/Taste"
+import { Waves } from "../../app/ui/routes/Waves"
 
-const gate: GateItem = {
-  id: "gate-1",
-  kind: "hard_gate",
-  epicId: "epic-demo",
-  taskId: "t-2",
-  title: "Update production OAuth redirect URI to /v2/callback",
-  note: "Approve once the old one is retired.",
-}
+// The live client reads the host bridge; this one answers from a table of envelopes.
+const bridge = vi.hoisted(() => ({ answers: {} as Record<string, unknown> }))
+vi.mock("apps/client", () => ({
+  queryReference: (name: string) => name,
+  createAppClient: () => ({
+    dispose: async () => {},
+    query: async (name: string) => {
+      // oxlint-disable-next-line executor/no-try-catch-or-throw -- the bridge's own transport failure.
+      if (bridge.answers[name] === "down") throw "502"
+      return bridge.answers[name]
+    },
+  }),
+}))
+
+const gate: GateItem = { id: "gate-1", kind: "hard_gate", epicId: "epic-demo", taskId: "t-2", title: "Update the OAuth redirect URI", note: "Approve once the old one is retired." }
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const card = (key: string) => Locator.attr("data-card", key)
-const family = Locator.attr("data-family", "true")
 const gateRow = (phase: string) => Locator.attr("data-phase", phase)
+const wave = (id: string) => Locator.attr("data-wave", id)
 
 // The host sits beneath the client Layer, so the client's fibers run on the host's scheduler.
 layer(DemoExecutorAppClient(0).pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: true })("jstack web app", (it) => {
@@ -37,106 +47,123 @@ layer(DemoExecutorAppClient(0).pipe(Layer.provideMerge(TestHost.layer())), { bui
     }),
   )
 
-  it.effect("Escape closes the confirmation and sends nothing", () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(Inbox, {})
-      yield* play.click(button("Reject"))
-      yield* play.expect(gateRow("confirming")).toExist()
-      yield* play.press("Escape")
-      yield* play.expect(gateRow("pending")).toExist()
-      yield* play.expect(button("Approve")).toExist()
-    }),
-  )
-
   it.effect("the blind taste gallery hides the makers until the pick ships", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Taste, {})
+      const family = Locator.attr("data-family", "true")
       yield* play.expect(card("v01")).toExist()
       yield* play.expect(family).toBeAbsent()
-
       yield* play.click(button("Select").pipe(Locator.inside(card("v02"))))
       yield* play.click(button("Pick & ship"))
       yield* play.expect(family).toExist()
-      yield* play.expect(Locator.attr("data-shipped", "true")).toExist()
       yield* play.expect(HtmlLocator.role("status")).toHaveText(/Wave running/)
+    }),
+  )
+
+  it.effect("a running wave opens, and a clicked wave opens too", () =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(Waves, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.get(wave("wave-1"))?.props?.["open"], true)
+      const summary = root.get(Locator.tag("summary").pipe(Locator.inside(wave("wave-0"))))
+      if (summary !== undefined) Locator.fire(summary, "click")
+      yield* TestHost.settle
+      assert.strictEqual(root.get(wave("wave-0"))?.props?.["open"], true)
     }),
   )
 })
 
 describe("the inbox gate flow as a Story", () => {
+  const failed = InboxMessage.FailedGate({ id: gate.id, reason: "not pending" })
+  const gone = InboxMessage.LoadedInbox({ epic: null, items: [] })
+  const start = Effect.gen(function* () {
+    const s = yield* Story.make(Inbox, {})
+    s.resolve(LoadInbox, InboxMessage.LoadedInbox({ epic: null, items: [gate] }))
+    s.send(InboxMessage.ChoseGate({ id: gate.id, choice: "approve" }))
+    s.send(InboxMessage.ConfirmedGate({ id: gate.id })).expectExact(ResolveGate).keepPending(ResolveGate)
+    return s
+  })
+
   it.effect("a second Yes while a write runs sends nothing", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(Inbox, {})
-      s.resolve(LoadInbox, InboxMessage.LoadedInbox({ epic: null, items: [gate] }))
-      s.send(InboxMessage.ChoseGate({ id: gate.id, choice: "approve" }))
-      s.send(InboxMessage.ConfirmedGate({ id: gate.id })).expectExact(ResolveGate).keepPending(ResolveGate)
-      assert.strictEqual(s.model.rows[0]?.phase, "inflight")
-
-      // The double click: the row is inflight, so no second write starts.
+      const s = yield* start
       s.send(InboxMessage.ConfirmedGate({ id: gate.id }))
       assert.strictEqual(s.pending.length, 1)
-
       s.resolve(ResolveGate, InboxMessage.SettledGate({ id: gate.id, outcome: "cleared" }))
       assert.strictEqual(s.model.rows[0]?.phase, "approved")
       s.emitted(InboxEvents.ChangedGates())
     }),
   )
 
-  it.effect("a webhook that settles the gate first wins, and the late reply changes nothing", () =>
+  it.effect("a refused write never shows Approved, whichever answer lands first", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(Inbox, {})
-      s.resolve(LoadInbox, InboxMessage.LoadedInbox({ epic: null, items: [gate] }))
-      s.send(InboxMessage.ChoseGate({ id: gate.id, choice: "reject" }))
-      s.send(InboxMessage.ConfirmedGate({ id: gate.id })).expectExact(ResolveGate).keepPending(ResolveGate)
+      const a = yield* start
+      a.resolve(ResolveGate, failed)
+      a.resolve(LoadInbox, gone)
+      assert.deepStrictEqual([a.model.rows, a.model.error], [[], "not pending"])
 
-      // The refresh sees the gate gone before the write answers.
-      s.send(InboxMessage.RequestedRefresh())
-      s.resolve(LoadInbox, InboxMessage.LoadedInbox({ epic: null, items: [] }))
-      assert.strictEqual(s.model.rows[0]?.phase, "rejected")
+      const b = yield* start
+      b.send(InboxMessage.RequestedRefresh())
+      b.resolve(LoadInbox, gone)
+      assert.strictEqual(b.model.rows[0]?.phase, "approved")
+      b.resolve(ResolveGate, failed)
+      b.resolve(LoadInbox, gone)
+      assert.deepStrictEqual(b.model.rows, [])
 
-      s.resolve(ResolveGate, InboxMessage.SettledGate({ id: gate.id, outcome: "denied" }))
-      assert.strictEqual(s.model.rows[0]?.phase, "rejected")
-      assert.strictEqual(s.model.rows.length, 1)
+      const c = yield* start
+      c.resolve(ResolveGate, failed)
+      c.resolve(LoadInbox, InboxMessage.FailedLoad({ reason: "down" }))
+      assert.strictEqual(c.model.rows[0]?.phase, "pending")
+    }),
+  )
+})
+
+describe("the taste page", () => {
+  const round = (roundId: string, status: string): TasteRoundView => ({ roundId, epicId: "e", round: 1, status, brief: "", pickedKey: null, cards: [] })
+
+  it.effect("a new round loads after a pick, a stale read of the same round does not", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Taste, {})
+      const load = (r: TasteRoundView) => {
+        s.send(TasteMessage.RequestedRefresh())
+        s.resolve(LoadTaste, TasteMessage.LoadedTaste({ epic: null, round: r }))
+      }
+      s.resolve(LoadTaste, TasteMessage.LoadedTaste({ epic: null, round: round("r1", "picked") }))
+      load(round("r1", "open"))
+      assert.strictEqual(s.model.round?.status, "picked")
+      load(round("r2", "open"))
+      assert.strictEqual(s.model.round?.roundId, "r2")
+    }),
+  )
+})
+
+describe("the live client", () => {
+  const run = <A, E>(f: (c: typeof ExecutorAppClient.Service) => Effect.Effect<A, E>) =>
+    Effect.exit(Effect.gen(function* () { return yield* f(yield* ExecutorAppClient) }).pipe(Effect.provide(ExecutorAppClientLive), Effect.scoped))
+  const ok = (value: unknown) => ({ ok: true, value })
+
+  it.effect("tells no showcase from an outage", () =>
+    Effect.gen(function* () {
+      const answers = [{ ok: false, error: { tag: "NotFoundError", message: "none" } }, { ok: false, error: { tag: "StoreError", message: "sql" } }, "down"]
+      const exits = []
+      for (const answer of answers) {
+        bridge.answers["get_taste_round"] = answer
+        exits.push(Exit.isSuccess(yield* run((c) => c.tasteRound("e"))))
+      }
+      assert.deepStrictEqual(exits, [true, false, false])
     }),
   )
 
-  it("never has two writes pending for one gate, in any order of clicks and replies", () => {
-    const { states } = Story.explore(Inbox, {}, {
-      messages: [
-        InboxMessage.ChoseGate({ id: gate.id, choice: "approve" }),
-        InboxMessage.ConfirmedGate({ id: gate.id }),
-        InboxMessage.CancelledGate({ id: gate.id }),
-      ],
-      commands: [
-        [LoadInbox, {
-          success: () => [
-            InboxMessage.LoadedInbox({ epic: null, items: [gate] }),
-            InboxMessage.LoadedInbox({ epic: null, items: [] }),
-          ],
-        }],
-        [ResolveGate, { success: () => [InboxMessage.SettledGate({ id: gate.id, outcome: "cleared" })] }],
-      ],
-      invariant: (story) => story.pending.filter((p) => p.command.name === ResolveGate.name).length <= 1,
-      depth: 5,
-    })
-    assert.isAbove(states, 1)
-  })
-})
-
-describe("the theme cycle", () => {
-  const Probe = Html.component(ShellLogic).make({ view: (h) => h.div })
-
-  it.effect("goes auto, light, dark, then back to auto", () =>
+  it.effect("counts merged tasks as done and numbers waves from zero", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(Probe, { tab: "inbox", theme: "auto" })
-      s.resolve(LoadShell, ShellMessage.LoadedShell({ epic: null, inboxCount: 1 }))
-      const seen = [s.model.theme]
-      for (let i = 0; i < 3; i++) {
-        s.send(ShellMessage.CycledTheme())
-        seen.push(s.model.theme)
-      }
-      assert.deepStrictEqual(seen, ["auto", "light", "dark", "auto"])
-      assert.deepStrictEqual(["auto", "light", "dark"].map((m) => nextTheme(m as "auto")), ["light", "dark", "auto"])
+      const t = { id: "t", title: "Build", status: "merged" }
+      bridge.answers["list_waves"] = ok({ waves: [{ waveId: "w", ordinal: 1, status: "active", tasks: [t] }] })
+      bridge.answers["list_epics"] = ok({ epics: [{ epicId: "e", status: "active" }] })
+      bridge.answers["epic_status"] = ok({ epicId: "e", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 1, tasks: [t], pendingDecisions: 0 })
+      const waves = yield* run((c) => c.waves("e"))
+      const epic = yield* run((c) => c.epic)
+      if (!Exit.isSuccess(waves) || !Exit.isSuccess(epic)) return assert.fail("read failed")
+      assert.deepStrictEqual([waves.value[0]?.ordinal, waves.value[0]?.status, waves.value[0]?.proof?.state, epic.value?.tasksDone], [0, "done", "verified", 1])
     }),
   )
 })

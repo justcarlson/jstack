@@ -110,7 +110,8 @@ export const TasteLogic = TasteDef.logic({
     LoadedTaste: ($, { epic, round }) => {
       const here = $.model.round
       // A read that began before the pick must not hide the families again.
-      if (here !== null && here.status === "picked" && (round === null || round.status !== "picked")) return $.model
+      // Only the same round: a new round or epic loads cleanly.
+      if (here !== null && here.status === "picked" && round !== null && round.roundId === here.roundId && round.status !== "picked") return $.model
       return $.evolve({
         loaded: true,
         error: null,

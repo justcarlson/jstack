@@ -7,8 +7,9 @@ import { AppRoute, tabOfRoute } from "./routes"
 import { applyTheme, readStoredTheme } from "./theme"
 import "./theme.css"
 
-/** Set by Vite: true only in the build the Executor host serves. */
-declare const __JSTACK_LIVE__: boolean
+/** Set by Vite: true only in the standalone demo build. Unset, the page is live. */
+declare const __JSTACK_DEMO__: boolean | undefined
+const demo = typeof __JSTACK_DEMO__ !== "undefined" && __JSTACK_DEMO__
 
 // A failed chunk request can be cached by the browser and fail every later
 // load, so reload once on Vite's preload error.
@@ -28,9 +29,9 @@ const root = document.getElementById("app")
 // The standalone preview shows a fixed demo. Only the Executor build talks to the app.
 // The live layer sits behind a constant `if`, so the standalone build drops it
 // and the `apps` bridge it imports.
-const client = __JSTACK_LIVE__
-  ? Layer.unwrap(Effect.promise(() => import("./ExecutorAppClientLive").then((m) => m.ExecutorAppClientLive)))
-  : DemoExecutorAppClient(150)
+const client = demo
+  ? DemoExecutorAppClient(150)
+  : Layer.unwrap(Effect.promise(() => import("./ExecutorAppClientLive").then((m) => m.ExecutorAppClientLive)))
 
 // A page without #app has nothing to mount into.
 if (root !== null) {
