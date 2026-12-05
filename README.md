@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v0.7.0.
+Current release: v0.8.0.
 
 ## Quick install
 
@@ -134,8 +134,11 @@ python3 scripts/validate_skills.py        # frontmatter, links, manifests, size 
 python3 scripts/check_privacy.py --all    # secret files and private markers in tree and history
 python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
 python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
+python3 evals/run_epic_evals.py --self-test  # offline check of the 18 epic behavior evals
 uv run --with pytest --with pyyaml pytest -q tests/
 ```
+
+The [epic behavioral evals](evals/README.md) grade the `epic` layers by tool-call trajectory. CI runs only their offline self-test.
 
 `size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `python3 scripts/test-budget.py --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
 
