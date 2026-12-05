@@ -14,7 +14,7 @@ const WatchRow = Schema.Struct({
   reviews_json: Schema.String,
 })
 type WatchRow = typeof WatchRow.Type
-const decodeWatches = Schema.decodeUnknownEffect(Schema.Array(WatchRow))
+const decodeWatchRows = Schema.decodeUnknownOption(Schema.Array(WatchRow))
 
 const Repo = Schema.Struct({ full_name: Schema.String })
 const Pull = Schema.Struct({
@@ -37,8 +37,8 @@ const Payload = Schema.Struct({
   review: Schema.optional(
     Schema.Struct({
       state: Schema.String,
-      commit_id: Schema.optional(Schema.String),
-      user: Schema.optional(Schema.Struct({ login: Schema.String })),
+      commit_id: Schema.optional(Schema.NullOr(Schema.String)),
+      user: Schema.optional(Schema.NullOr(Schema.Struct({ login: Schema.String }))),
     }),
   ),
 })
@@ -149,24 +149,6 @@ export class PrBabysitter extends Context.Service<
         })
       })
 
-      const find = Effect.fn("jstack.babysit.find")(function* (repo: string, prNumber: number) {
-        const rows = yield* store.all(
-          decodeWatches,
-          "SELECT id, task_id, head_sha, state, checks, review, checks_json, reviews_json FROM pr_watches WHERE repo = ? AND pr_number = ?",
-          repo,
-          prNumber,
-        )
-        const row = rows[0]
-        if (row === undefined) {
-          return yield* new NotFoundError({
-            entity: "pr_watch",
-            id: `${repo}#${prNumber}`,
-            message: `no watch for ${repo}#${prNumber}`,
-          })
-        }
-        return row
-      })
-
       const advance = Effect.fn("jstack.babysit.advance")(function* (event: string, body: string) {
         const payload = yield* decodePayload(body).pipe(
           Effect.mapError(() => new InvalidInputError({ message: "webhook body is not a PR event" })),
@@ -177,66 +159,75 @@ export class PrBabysitter extends Context.Service<
         if (number === undefined) {
           return yield* new InvalidInputError({ message: "event names no pull request" })
         }
-        const row = yield* find(repo, number)
-        let next = {
-          state: row.state,
-          checks: row.checks,
-          review: row.review,
-          headSha: row.head_sha,
-          checksJson: row.checks_json,
-          reviewsJson: row.reviews_json,
-        }
-        let headMoved = false
-        if (event === "pull_request" && payload.pull_request !== undefined) {
-          const pull = payload.pull_request
-          if (payload.action === "closed") {
-            next = { ...next, state: pull.merged === true ? "merged" : "closed" }
-          } else {
-            if (payload.action === "reopened" && row.state === "closed") next = { ...next, state: "open" }
-            if (pull.head.sha !== row.head_sha) {
-              // A new head voids every earlier proof, gate and signal for this task.
-              headMoved = true
-              next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha, checksJson: "{}", reviewsJson: "{}" }
-            }
-          }
-        } else if ((event === "check_suite" || event === "check_run") && signal !== undefined) {
-          if (signal.head_sha === row.head_sha) {
-            // Every suite and run keeps its own conclusion, so a later pass cannot erase a failure.
-            const seen = { ...Option.getOrElse(decodeChecks(row.checks_json), () => ({})) }
-            seen[`${event}:${signal.id}`] = signal.conclusion ?? "pending"
-            next = { ...next, checks: aggregateChecks(seen), checksJson: JSON.stringify(seen) }
-          }
-        } else if (event === "pull_request_review" && payload.review !== undefined) {
-          const state = payload.review.state.toLowerCase()
-          const reviewed = payload.review.commit_id ?? payload.pull_request?.head.sha
-          // Each reviewer keeps one state; a comment or another reviewer's approval clears nothing.
-          const who = payload.review.user?.login ?? "reviewer"
-          const seen = { ...Option.getOrElse(decodeReviews(row.reviews_json), () => ({})) }
-          if (payload.action === "dismissed" || state === "dismissed") {
-            delete seen[who]
-          } else if (
-            reviewed === row.head_sha &&
-            (state === "approved" || state === "changes_requested")
-          ) {
-            seen[who] = state
-          }
-          next = { ...next, review: aggregateReviews(seen), reviewsJson: JSON.stringify(seen) }
-        }
-        const settled = settle({ state: next.state, checks: next.checks, review: next.review })
         const now = yield* store.stamp
-        const epicId = headMoved ? yield* store.taskEpic(row.task_id) : ""
         const gateId = yield* store.newId
-        yield* store.transact((tx) => {
+        // One transaction from read to write: a racing webhook cannot clobber this one's signals.
+        const settled = yield* store.transact((tx) => {
+          const row = Option.getOrUndefined(
+            Option.map(
+              decodeWatchRows(
+                tx
+                  .exec(
+                    "SELECT id, task_id, head_sha, state, checks, review, checks_json, reviews_json FROM pr_watches WHERE repo = ? AND pr_number = ?",
+                    repo,
+                    number,
+                  )
+                  .toArray(),
+              ),
+              (rows) => rows[0],
+            ),
+          )
+          if (row === undefined) return undefined
+          let next = {
+            state: row.state,
+            checks: row.checks,
+            review: row.review,
+            headSha: row.head_sha,
+            checksJson: row.checks_json,
+            reviewsJson: row.reviews_json,
+          }
+          let headMoved = false
+          if (event === "pull_request" && payload.pull_request !== undefined) {
+            const pull = payload.pull_request
+            if (payload.action === "closed") {
+              next = { ...next, state: pull.merged === true ? "merged" : "closed" }
+            } else {
+              if (payload.action === "reopened" && row.state === "closed") next = { ...next, state: "open" }
+              if (pull.head.sha !== row.head_sha) {
+                // A new head voids every earlier proof, gate and signal for this task.
+                headMoved = true
+                next = { state: "open", checks: "pending", review: "pending", headSha: pull.head.sha, checksJson: "{}", reviewsJson: "{}" }
+              }
+            }
+          } else if ((event === "check_suite" || event === "check_run") && signal !== undefined) {
+            if (signal.head_sha === row.head_sha) {
+              // Every suite and run keeps its own conclusion, so a later pass cannot erase a failure.
+              const seen = { ...Option.getOrElse(decodeChecks(row.checks_json), () => ({})) }
+              seen[`${event}:${signal.id}`] = signal.conclusion ?? "pending"
+              next = { ...next, checks: aggregateChecks(seen), checksJson: JSON.stringify(seen) }
+            }
+          } else if (event === "pull_request_review" && payload.review !== undefined) {
+            const state = payload.review.state.toLowerCase()
+            const reviewed = payload.review.commit_id ?? payload.pull_request?.head.sha
+            // Each reviewer keeps one state; a comment or another reviewer's approval clears nothing.
+            const who = (payload.review.user?.login ?? "reviewer").toLowerCase()
+            const seen = { ...Option.getOrElse(decodeReviews(row.reviews_json), () => ({})) }
+            if (payload.action === "dismissed" || state === "dismissed") {
+              // A dismissal of an older head's review must not wipe the review of the current head.
+              if (reviewed === undefined || reviewed === row.head_sha) delete seen[who]
+            } else if (reviewed === row.head_sha && (state === "approved" || state === "changes_requested")) {
+              seen[who] = state
+            }
+            next = { ...next, review: aggregateReviews(seen), reviewsJson: JSON.stringify(seen) }
+          }
+          const result = settle({ state: next.state, checks: next.checks, review: next.review })
           if (headMoved) {
-            tx.exec(
-              "UPDATE proof_packets SET verified = 0 WHERE task_id = ? AND head_sha <> ?",
-              row.task_id,
-              next.headSha,
-            )
+            tx.exec("UPDATE proof_packets SET verified = 0 WHERE task_id = ? AND head_sha <> ?", row.task_id, next.headSha)
+            const epic = tx.exec("SELECT epic_id FROM tasks WHERE id = ?", row.task_id).toArray()[0]?.["epic_id"]
             bindMergeGate(tx, {
               newId: gateId,
               now,
-              epicId,
+              epicId: typeof epic === "string" ? epic : "",
               taskId: row.task_id,
               repo,
               prNumber: number,
@@ -245,7 +236,7 @@ export class PrBabysitter extends Context.Service<
           }
           tx.exec(
             "UPDATE pr_watches SET state = ?, checks = ?, checks_json = ?, reviews_json = ?, review = ?, head_sha = ?, updated_at = ? WHERE id = ?",
-            settled.state,
+            result.state,
             next.checks,
             next.checksJson,
             next.reviewsJson,
@@ -254,7 +245,15 @@ export class PrBabysitter extends Context.Service<
             now,
             row.id,
           )
+          return result
         })
+        if (settled === undefined) {
+          return yield* new NotFoundError({
+            entity: "pr_watch",
+            id: `${repo}#${number}`,
+            message: `no watch for ${repo}#${number}`,
+          })
+        }
         return settled
       })
 

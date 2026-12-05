@@ -41,17 +41,14 @@ describe("HindsightService", () => {
   )
 })
 
+const Calendar = Schema.Struct({ expression: Schema.String, timezone: Schema.String })
+const Digest = Schema.Struct({
+  scope: Schema.String,
+  timing: Schema.Struct({ kind: Schema.String, calendar: Calendar }),
+  operation: Schema.Struct({ kind: Schema.String }),
+})
 const Evaluated = Schema.Struct({
-  schedules: Schema.Struct({
-    hindsight_digest: Schema.Struct({
-      scope: Schema.String,
-      timing: Schema.Struct({
-        kind: Schema.String,
-        calendar: Schema.Struct({ expression: Schema.String, timezone: Schema.String }),
-      }),
-      operation: Schema.Struct({ kind: Schema.String }),
-    }),
-  }),
+  schedules: Schema.Struct({ hindsight_digest: Digest }),
   workflows: Schema.Record(Schema.String, Schema.Unknown),
 })
 

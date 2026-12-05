@@ -2,7 +2,7 @@
 
 -- Lifecycle state lives on the epic row so a cold start can resume from it.
 ALTER TABLE epics ADD COLUMN mode TEXT NOT NULL DEFAULT 'default';
-ALTER TABLE epics ADD COLUMN stage TEXT NOT NULL DEFAULT 'planning';
+ALTER TABLE epics ADD COLUMN stage TEXT NOT NULL DEFAULT 'wave_running';
 ALTER TABLE epics ADD COLUMN wake_reason TEXT;
 ALTER TABLE epics ADD COLUMN wake_payload TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE epics ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;

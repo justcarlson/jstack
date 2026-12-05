@@ -69,6 +69,19 @@ export class TasteVerifier extends Context.Service<
 const prompt = (brief: string, direction: string): string =>
   `Design one self-contained HTML page (inline CSS, no external requests). Brief: ${brief}\nDirection: ${direction}.\nReply with HTML only.`
 
+/** Fisher-Yates with a CSPRNG, so a blind key reveals neither a model nor its slot. */
+const shuffled = <A>(items: ReadonlyArray<A>): Array<A> => {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const [r] = crypto.getRandomValues(new Uint32Array(1))
+    const j = (r ?? 0) % (i + 1)
+    const a = out[i] as A
+    out[i] = out[j] as A
+    out[j] = a
+  }
+  return out
+}
+
 interface Spec {
   readonly key: string
   readonly model: string
@@ -133,7 +146,7 @@ export class TasteFanout extends Context.Service<
       readonly roundId: string
       readonly variantKey: string
       readonly steer: string
-    }) => Effect.Effect<RoundView, InvalidInputError | NotFoundError | StoreError>
+    }) => Effect.Effect<RoundView, InvalidInputError | NotFoundError | EpicStoppedError | StoreError>
     /** Read a round. The latest round when `roundId` is omitted. Families stay hidden until the pick. */
     readonly round: (
       epicId: string,
@@ -203,6 +216,9 @@ export class TasteFanout extends Context.Service<
         readonly models: ReadonlyArray<string>
         readonly count: number
       }) {
+        if (input.models.some((m) => m.trim() === "")) {
+          return yield* new InvalidInputError({ message: "model names must not be blank" })
+        }
         const families = new Set(input.models.map(familyOf))
         if (families.size < 2) {
           const [only] = [...families]
@@ -234,18 +250,15 @@ export class TasteFanout extends Context.Service<
         if ((ui[0]?.n ?? 0) === 0) {
           return yield* new InvalidInputError({ message: "this epic has no ui task: a taste showcase is not needed" })
         }
-        if (state.stage !== "taste_pending") {
+        if (state.stage !== "taste_pending" && state.stage !== "taste_pick") {
           return yield* new InvalidInputError({ message: `no showcase at stage ${state.stage}` })
         }
-        const specs: Spec[] = Array.from({ length: input.count }, (_, i) => {
+        const slots = Array.from({ length: input.count }, (_, i) => {
           const model = input.models[i % input.models.length] ?? ""
-          return {
-            key: `v${String(i + 1).padStart(2, "0")}`,
-            model,
-            family: familyOf(model),
-            direction: DIRECTIONS[i % DIRECTIONS.length] ?? "balanced",
-          }
+          return { model, family: familyOf(model), direction: DIRECTIONS[i % DIRECTIONS.length] ?? "balanced" }
         })
+        // Keys follow the shuffled order, so v01..vN say nothing about which model made which variant.
+        const specs: Spec[] = shuffled(slots).map((slot, i) => ({ ...slot, key: `v${String(i + 1).padStart(2, "0")}` }))
         // One variant failing to render never sinks the round: partition keeps the survivors.
         const [passed, dropped] = yield* Effect.partition(specs, generate(input.brief), { concurrency: 4 })
         if (passed.length === 0) {
@@ -263,7 +276,16 @@ export class TasteFanout extends Context.Service<
         const ids: string[] = []
         for (const _p of passed) ids.push(yield* store.newId)
         const eventId = yield* store.newId
-        yield* store.transact((tx) => {
+        const launched = yield* store.transact((tx) => {
+          const woke = tx.exec(
+            "UPDATE epics SET stage = 'taste_pick', taste_round_id = NULL, wake_reason = 'taste_pick', wake_payload = ?, updated_at = ? WHERE id = ? AND stage IN ('taste_pending', 'taste_pick') AND paused = 0 AND aborted = 0 RETURNING id",
+            JSON.stringify({ roundId, variants: String(passed.length) }),
+            now,
+            input.epicId,
+          )
+          if (woke.toArray().length !== 1) return false
+          // A second showcase supersedes the open one.
+          tx.exec("UPDATE taste_rounds SET status = 'superseded' WHERE epic_id = ? AND status = 'open'", input.epicId)
           tx.exec(
             "INSERT INTO taste_rounds (id, epic_id, round, brief, status, steer, created_at) VALUES (?, ?, ?, ?, 'open', '', ?)",
             roundId,
@@ -288,19 +310,17 @@ export class TasteFanout extends Context.Service<
             )
           }
           tx.exec(
-            "UPDATE epics SET stage = 'taste_pick', taste_round_id = NULL, wake_reason = 'taste_pick', wake_payload = ?, updated_at = ? WHERE id = ?",
-            JSON.stringify({ roundId, variants: String(passed.length) }),
-            now,
-            input.epicId,
-          )
-          tx.exec(
             "INSERT INTO epic_events (id, epic_id, kind, payload, created_at) VALUES (?, ?, 'taste_showcase', ?, ?)",
             eventId,
             input.epicId,
             JSON.stringify({ roundId, variants: String(passed.length), dropped: String(dropped.length) }),
             now,
           )
+          return true
         })
+        if (!launched) {
+          return yield* new EpicStoppedError({ epicId: input.epicId, message: "epic moved while the showcase ran: retry" })
+        }
         return yield* view(input.epicId, roundId)
       })
 
@@ -310,6 +330,21 @@ export class TasteFanout extends Context.Service<
         readonly variantKey: string
         readonly steer: string
       }) {
+        const states = yield* store.all(
+          decodeStage,
+          "SELECT stage, paused, aborted FROM epics WHERE id = ?",
+          input.epicId,
+        )
+        const state = states[0]
+        if (state === undefined) {
+          return yield* new NotFoundError({ entity: "epic", id: input.epicId, message: `no epic ${input.epicId}` })
+        }
+        if (state.aborted === 1 || state.paused === 1) {
+          return yield* new EpicStoppedError({ epicId: input.epicId, message: "epic is paused or aborted" })
+        }
+        if (state.stage !== "taste_pick") {
+          return yield* new InvalidInputError({ message: `no pick at stage ${state.stage}` })
+        }
         const current = yield* view(input.epicId, input.roundId)
         if (current.status !== "open") {
           return yield* new InvalidInputError({ message: "this round was already picked" })
@@ -321,11 +356,12 @@ export class TasteFanout extends Context.Service<
         const eventId = yield* store.newId
         const done = yield* store.transact((tx) => {
           const closed = tx.exec(
-            "UPDATE taste_rounds SET status = 'picked', picked_key = ?, steer = ?, picked_at = ? WHERE id = ? AND status = 'open' RETURNING id",
+            "UPDATE taste_rounds SET status = 'picked', picked_key = ?, steer = ?, picked_at = ? WHERE id = ? AND status = 'open' AND EXISTS (SELECT 1 FROM epics WHERE id = ? AND stage = 'taste_pick' AND paused = 0 AND aborted = 0) RETURNING id",
             input.variantKey,
             input.steer,
             now,
             input.roundId,
+            input.epicId,
           )
           if (closed.toArray().length !== 1) return false
           tx.exec("UPDATE taste_variants SET revealed = 1 WHERE round_id = ?", input.roundId)
@@ -334,8 +370,9 @@ export class TasteFanout extends Context.Service<
             input.roundId,
             input.variantKey,
           )
+          // Same guard as the round close above, and nothing else runs inside this transaction.
           tx.exec(
-            "UPDATE epics SET stage = 'wave_running', taste_round_id = ?, wake_reason = NULL, wake_payload = '{}', updated_at = ? WHERE id = ?",
+            "UPDATE epics SET stage = 'wave_running', taste_round_id = ?, wake_reason = NULL, wake_payload = '{}', updated_at = ? WHERE id = ? AND stage = 'taste_pick' AND paused = 0 AND aborted = 0 RETURNING id",
             input.roundId,
             now,
             input.epicId,

@@ -18,10 +18,11 @@ const world = () => {
   )
 }
 
-const epic = (scope: string[]) =>
+const epic = (scope: string[], approved = true) =>
   Effect.gen(function* () {
     const store = yield* EpicStore
     const { epicId, taskIds } = yield* store.createEpic({ title: "e", goal: "g", tasks: [{ title: "t", fileScope: scope }] })
+    if (approved) yield* (yield* EpicLifecycle).advance(epicId, { kind: "approve_plan" })
     return { epicId, taskId: taskIds[0] ?? "" }
   })
 
@@ -39,9 +40,7 @@ describe("PullHarness", () => {
       yield* claim(c.taskId, "r2")
       expect(yield* Effect.flip(claim(b.taskId, "r3"))).toMatchObject({ _tag: "LeaseConflictError", paths: ["app/a/deep"] })
       expect(yield* Effect.flip(claim(a.taskId, "r3"))).toMatchObject({ _tag: "LeaseConflictError" })
-      expect(yield* Effect.flip(harness.release({ leaseId: lease.leaseId, runnerId: "r3" }))).toMatchObject({
-        _tag: "InvalidInputError",
-      })
+      expect(yield* Effect.flip(harness.release({ leaseId: lease.leaseId, runnerId: "r3" }))).toMatchObject({ _tag: "InvalidInputError" })
       yield* harness.release({ leaseId: lease.leaseId, runnerId: "r1" })
       expect((yield* claim(b.taskId, "r3")).status).toBe("active")
       expect((yield* harness.list()).map((l) => l.status).sort()).toEqual(["active", "active", "released"])
@@ -56,16 +55,12 @@ describe("PullHarness", () => {
       yield* TestClock.adjust(Duration.seconds(45))
       const beat = yield* harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r1", ttlSeconds: 60 })
       expect(beat.expiresAt > lease.expiresAt).toBe(true)
-      expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r2", ttlSeconds: 60 }))).toMatchObject({
-        _tag: "LeaseExpiredError",
-      })
+      expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r2", ttlSeconds: 60 }))).toMatchObject({ _tag: "LeaseExpiredError" })
       yield* TestClock.adjust(Duration.seconds(120))
       expect((yield* harness.list())[0]?.expired).toBe(true)
       const next = yield* claim(taskId, "r2")
       expect([next.runnerId, next.status]).toEqual(["r2", "active"])
-      expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r1", ttlSeconds: 60 }))).toMatchObject({
-        _tag: "LeaseExpiredError",
-      })
+      expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r1", ttlSeconds: 60 }))).toMatchObject({ _tag: "LeaseExpiredError" })
     }).pipe(Effect.provide(world())),
   )
 
@@ -77,12 +72,8 @@ describe("PullHarness", () => {
       yield* claim(taskId, "r1")
       yield* verifier.submit({ taskId, headSha: "h1", verifyExitCode: 0, level: "L1", summary: "" })
       expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1" }))).toMatchObject({ _tag: "LeaseConflictError" })
-      expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1", runnerId: "r2" }))).toMatchObject({
-        _tag: "LeaseExpiredError",
-      })
-      expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h2", runnerId: "r1" }))).toMatchObject({
-        _tag: "ProofShaMismatchError",
-      })
+      expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1", runnerId: "r2" }))).toMatchObject({ _tag: "LeaseExpiredError" })
+      expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h2", runnerId: "r1" }))).toMatchObject({ _tag: "ProofShaMismatchError" })
       expect(yield* harness.complete({ taskId, headSha: "h1", runnerId: "r1" })).toEqual({ taskId, status: "done" })
       expect((yield* harness.list())[0]?.status).toBe("completed")
     }).pipe(Effect.provide(world())),
@@ -93,12 +84,11 @@ describe("PullHarness", () => {
       const harness = yield* PullHarness
       const lifecycle = yield* EpicLifecycle
       const verifier = yield* ProofVerifier
-      const { epicId, taskId } = yield* epic(["app/a"])
+      const { epicId, taskId } = yield* epic(["app/a"], false)
       yield* verifier.submit({ taskId, headSha: "h1", verifyExitCode: 0, level: "L1", summary: "" })
       yield* lifecycle.advance(epicId, { kind: "pause" })
       expect(yield* Effect.flip(claim(taskId, "r1"))).toMatchObject({ _tag: "EpicStoppedError" })
       yield* lifecycle.advance(epicId, { kind: "resume" })
-      yield* lifecycle.advance(epicId, { kind: "plan_published", planUrl: "https://plans.example/p" })
       expect(yield* Effect.flip(claim(taskId, "r1"))).toMatchObject({ _tag: "InvalidInputError" })
       expect((yield* harness.complete({ taskId, headSha: "h1" })).status).toBe("done")
     }).pipe(Effect.provide(world())),
@@ -109,9 +99,11 @@ describe("PullHarness", () => {
       const harness = yield* PullHarness
       const lifecycle = yield* EpicLifecycle
       const { epicId, taskId } = yield* epic(["app/a"])
-      yield* claim(taskId, "r1")
+      const lease = yield* claim(taskId, "r1")
       yield* lifecycle.advance(epicId, { kind: "abort" })
       expect((yield* harness.list(epicId))[0]?.status).not.toBe("active")
+      expect(yield* Effect.flip(harness.heartbeat({ leaseId: lease.leaseId, runnerId: "r1", ttlSeconds: 60 }))).toMatchObject({ _tag: "LeaseExpiredError" })
+      expect(yield* Effect.flip(harness.complete({ taskId, headSha: "h1" }))).toMatchObject({ _tag: "EpicStoppedError" })
       const status = yield* (yield* EpicStore).epicStatus(epicId)
       expect(status.tasks[0]?.status).toBe("open")
     }).pipe(Effect.provide(world())),

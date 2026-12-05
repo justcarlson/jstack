@@ -49,9 +49,7 @@ describe("EpicLifecycle", () => {
       expect([planned.stage, planned.wakeReason]).toEqual(["council_pending", null])
       const near = yield* lifecycle.advance(epicId, { kind: "council_round", blockers: 1 })
       expect([near.stage, near.wakeReason, near.councilRounds]).toEqual(["council_pending", null, 1])
-      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "council_round", blockers: 1 }))).toMatchObject({
-        _tag: "InvalidInputError",
-      })
+      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "council_round", blockers: 1 }))).toMatchObject({ _tag: "InvalidInputError" })
       yield* lifecycle.advance(epicId, { kind: "council_round", blockers: 1, revised: true })
       const stuck = yield* lifecycle.advance(epicId, { kind: "council_round", blockers: 2, revised: true })
       expect([stuck.stage, stuck.wakeReason, stuck.paused]).toEqual(["needs_user", "needs_user", true])
@@ -66,16 +64,19 @@ describe("EpicLifecycle", () => {
     }).pipe(Effect.provide(world())),
   )
 
-  it.effect("two failed attempts force a premise check before a third", () =>
+  it.effect("every second failure on a premise forces a premise check, and only then may one be recorded", () =>
     Effect.gen(function* () {
       const { epicId, lifecycle } = yield* start("default")
       yield* lifecycle.advance(epicId, { kind: "approve_plan" })
+      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "record_premise", premise: "early" }))).toMatchObject({ _tag: "InvalidInputError" })
       yield* lifecycle.advance(epicId, { kind: "attempt_failed", evidence: "red" })
       const second = yield* lifecycle.advance(epicId, { kind: "attempt_failed", evidence: "red again" })
       expect([second.stage, second.attemptCount]).toEqual(["premise_check", 2])
       expect((yield* lifecycle.advance(epicId, { kind: "record_premise", premise: "the API never returns ids" })).stage).toBe(
         "wave_running",
       )
+      yield* lifecycle.advance(epicId, { kind: "attempt_failed", evidence: "3" })
+      expect((yield* lifecycle.advance(epicId, { kind: "attempt_failed", evidence: "4" })).stage).toBe("premise_check")
     }).pipe(Effect.provide(world())),
   )
 
@@ -99,9 +100,16 @@ describe("EpicLifecycle", () => {
     Effect.gen(function* () {
       const { epicId, lifecycle } = yield* start("default")
       yield* lifecycle.advance(epicId, { kind: "approve_plan" })
-      yield* lifecycle.advance(epicId, { kind: "pause" })
+      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "wave_done" }))).toMatchObject({ _tag: "InvalidInputError" })
+      const paused = yield* lifecycle.advance(epicId, { kind: "pause" })
+      expect([paused.paused, paused.wakeReason]).toEqual([true, "blocked"])
+      const logged = lifecycle.advance(epicId, { kind: "log_decision", decision: "a", reason: "b", rejected: "c" })
+      expect(yield* Effect.flip(logged)).toMatchObject({ _tag: "EpicStoppedError" })
       expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "wave_done" }))).toMatchObject({ _tag: "EpicStoppedError" })
       yield* lifecycle.advance(epicId, { kind: "resume" })
+      yield* lifecycle.advance(epicId, { kind: "blocked", reason: "b1" })
+      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "blocked", reason: "b2" }))).toMatchObject({ _tag: "EpicStoppedError" })
+      expect((yield* lifecycle.advance(epicId, { kind: "resume" })).stage).toBe("wave_running")
       const aborted = yield* lifecycle.advance(epicId, { kind: "abort", reason: "scope changed" })
       expect([aborted.status, aborted.aborted, aborted.wakeReason, aborted.wakePayload["reason"]]).toEqual([
         "aborted",
@@ -110,15 +118,6 @@ describe("EpicLifecycle", () => {
         "aborted",
       ])
       expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "resume" }))).toMatchObject({ _tag: "EpicStoppedError" })
-    }).pipe(Effect.provide(world())),
-  )
-
-  it.effect("wave_done refuses while tasks are open", () =>
-    Effect.gen(function* () {
-      const { epicId, lifecycle } = yield* start("default")
-      yield* lifecycle.advance(epicId, { kind: "approve_plan" })
-      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "wave_done" }))).toMatchObject({ _tag: "InvalidInputError" })
-      expect(yield* Effect.flip(lifecycle.advance(epicId, { kind: "nonsense" }))).toMatchObject({ _tag: "InvalidInputError" })
     }).pipe(Effect.provide(world())),
   )
 })

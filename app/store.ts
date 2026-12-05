@@ -573,6 +573,12 @@ const makeStore = (sql: SqlLike): EpicStore["Service"] => {
         input.mergedAt,
         input.taskId,
       )
+      // A merged task holds no lease: its file scope frees for the next claim.
+      tx.exec(
+        "UPDATE task_leases SET status = 'completed', released_at = ? WHERE task_id = ? AND status = 'active'",
+        input.mergedAt,
+        input.taskId,
+      )
       return true
     })
     if (!consumed) {

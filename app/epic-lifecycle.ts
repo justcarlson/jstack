@@ -40,6 +40,7 @@ const Strings = Schema.Record(Schema.String, Schema.String)
 const decodeStrings = Schema.decodeUnknownOption(Schema.fromJsonString(Strings))
 
 const StateRow = Schema.Struct({
+  rev: Schema.Number,
   stage: Schema.String,
   status: Schema.String,
   mode: Schema.String,
@@ -79,6 +80,8 @@ interface Facts {
   readonly planUrl: string | null
   /** Blocker counts of the council rounds since the last resume. */
   readonly rounds: ReadonlyArray<number>
+  /** Failed attempts since the last recorded premise. */
+  readonly failedSincePremise: number
 }
 
 interface Logged {
@@ -107,7 +110,11 @@ const wake = (s: EpicState, reason: string, payload: Record<string, string>): Ep
 })
 
 const MAX_ROUNDS = 3
-const OPENS_WORK = new Set(["planning", "wave_running"])
+const OPENS_WORK = new Set(["wave_running"])
+
+/** Where a resume lands: a wake that parked the epic remembers its stage. */
+const resumeStageOf = (s: EpicState): string =>
+  s.stage === "needs_user" || s.stage === "blocked" ? (s.wakePayload["resumeStage"] ?? "wave_running") : s.stage
 
 /** The whole state machine, with no I/O. Five wakes exist: plan_ready, taste_pick, needs_user, done, blocked. */
 export const transition = (s: EpicState, f: Facts, e: LifecycleEvent): Step => {
@@ -126,25 +133,26 @@ export const transition = (s: EpicState, f: Facts, e: LifecycleEvent): Step => {
     )
   }
   if (e.kind === "pause") {
-    return move({ ...s, paused: true }, { kind: "pause", payload: { reason: e.reason ?? "" } })
+    return move(
+      { ...wake(s, "blocked", { reason: "paused", note: e.reason ?? "", resumeStage: resumeStageOf(s) }), paused: true },
+      { kind: "pause", payload: { reason: e.reason ?? "" } },
+    )
   }
   if (e.kind === "resume") {
-    const stage =
-      s.stage === "needs_user" || s.stage === "blocked" ? (s.wakePayload["resumeStage"] ?? "wave_running") : s.stage
     return move(
-      { ...s, stage, paused: false, wakeReason: null, wakePayload: {} },
+      { ...s, stage: resumeStageOf(s), paused: false, wakeReason: null, wakePayload: {} },
       { kind: "resume", payload: { note: e.note ?? "" } },
     )
   }
+  // One needs_user wake per gate: a repeat changes nothing, even though the first one paused the epic.
+  if (e.kind === "hard_gate" && s.stage === "needs_user") return { next: s, logs: [] }
+  if (s.paused) return refuse("epic is paused: resume it first", true)
   if (e.kind === "log_decision") {
     if (blank(e.decision) || blank(e.reason) || blank(e.rejected)) {
       return refuse("a decision needs its choice, its reason and the alternative it rejected")
     }
     return move(s, { kind: "decision", payload: { decision: e.decision, reason: e.reason, rejected: e.rejected } })
   }
-  // One needs_user wake per gate: a repeat changes nothing, even though the first one paused the epic.
-  if (e.kind === "hard_gate" && s.stage === "needs_user") return { next: s, logs: [] }
-  if (s.paused) return refuse("epic is paused: resume it first", true)
   if (e.kind === "plan_published") {
     if (blank(e.planUrl)) return refuse("plan_published needs the plan url")
     const open = f.mode === "full_auto" ? ["planning", "council_pending"] : ["planning"]
@@ -192,20 +200,20 @@ export const transition = (s: EpicState, f: Facts, e: LifecycleEvent): Step => {
   if (e.kind === "attempt_failed") {
     if (!OPENS_WORK.has(s.stage)) return refuse(`no attempt runs at stage ${s.stage}`)
     const attempts = s.attempts + 1
-    // After two failed attempts the goal itself is on trial: no third attempt before a recorded premise check.
-    const stage = attempts >= 2 && s.premise === null ? "premise_check" : s.stage
+    // Two failures in a row on one premise put the goal on trial: no next attempt before a new premise.
+    const stage = f.failedSincePremise + 1 >= 2 ? "premise_check" : s.stage
     return move({ ...s, attempts, stage }, { kind: "attempt_failed", payload: { evidence: e.evidence, attempt: String(attempts) } })
   }
   if (e.kind === "record_premise") {
+    if (s.stage !== "premise_check") return refuse(`no premise check at stage ${s.stage}`)
     if (blank(e.premise)) return refuse("the premise check needs text")
-    const stage = s.stage === "premise_check" ? "wave_running" : s.stage
-    return move({ ...s, premise: e.premise, stage }, { kind: "premise", payload: { premise: e.premise } })
+    return move({ ...s, premise: e.premise, stage: "wave_running" }, { kind: "premise", payload: { premise: e.premise } })
   }
   if (e.kind === "hard_gate") {
     if (blank(e.summary) || blank(e.recommendation)) return refuse("a hard gate needs a summary and a recommendation")
     return move(
       {
-        ...wake(s, "needs_user", { summary: e.summary, recommendation: e.recommendation, resumeStage: s.stage }),
+        ...wake(s, "needs_user", { summary: e.summary, recommendation: e.recommendation, resumeStage: resumeStageOf(s) }),
         stage: "needs_user",
         paused: true,
       },
@@ -215,7 +223,7 @@ export const transition = (s: EpicState, f: Facts, e: LifecycleEvent): Step => {
   if (e.kind === "blocked") {
     if (blank(e.reason)) return refuse("blocked needs a reason")
     return move(
-      { ...wake(s, "blocked", { reason: e.reason, resumeStage: s.stage }), stage: "blocked" },
+      { ...wake(s, "blocked", { reason: e.reason, resumeStage: resumeStageOf(s) }), stage: "blocked", paused: true },
       { kind: "blocked", payload: { reason: e.reason } },
     )
   }
@@ -259,7 +267,7 @@ export class EpicLifecycle extends Context.Service<
       const load = Effect.fn("jstack.lifecycle.load")(function* (epicId: string) {
         const rows = yield* store.all(
           decodeStates,
-          "SELECT stage, status, mode, paused, aborted, attempt_count, premise, wake_reason, wake_payload, taste_round_id FROM epics WHERE id = ?",
+          "SELECT rev, stage, status, mode, paused, aborted, attempt_count, premise, wake_reason, wake_payload, taste_round_id FROM epics WHERE id = ?",
           epicId,
         )
         const row = rows[0]
@@ -270,15 +278,18 @@ export class EpicLifecycle extends Context.Service<
           store.all(decodeCounts, query, epicId).pipe(Effect.map((counts) => counts[0]?.n ?? 0))
         const events = yield* store.all(
           decodeEvents,
-          "SELECT kind, payload FROM epic_events WHERE epic_id = ? AND kind IN ('council_round', 'plan_published', 'resume') ORDER BY rowid",
+          "SELECT kind, payload FROM epic_events WHERE epic_id = ? AND kind IN ('council_round', 'plan_published', 'resume', 'attempt_failed', 'premise') ORDER BY rowid",
           epicId,
         )
         let planUrl: string | null = null
         let rounds: number[] = []
+        let failedSincePremise = 0
         for (const event of events) {
           const payload = Option.getOrElse(decodeStrings(event.payload), () => ({}) as Record<string, string>)
           if (event.kind === "plan_published") planUrl = payload["planUrl"] ?? null
           else if (event.kind === "resume") rounds = []
+          else if (event.kind === "attempt_failed") failedSincePremise += 1
+          else if (event.kind === "premise") failedSincePremise = 0
           else rounds.push(Number(payload["blockers"] ?? "0"))
         }
         const state: EpicState = {
@@ -299,8 +310,9 @@ export class EpicLifecycle extends Context.Service<
           totalTasks: yield* count("SELECT COUNT(*) AS n FROM tasks WHERE epic_id = ?"),
           planUrl,
           rounds,
+          failedSincePremise,
         }
-        return { state, facts }
+        return { state, facts, rev: row.rev }
       })
 
       const view = Effect.fn("jstack.lifecycle.view")(function* (epicId: string) {
@@ -312,7 +324,7 @@ export class EpicLifecycle extends Context.Service<
         const event = yield* decodeEvent(raw).pipe(
           Effect.mapError(() => new InvalidInputError({ message: "event is not a known lifecycle event" })),
         )
-        const { state, facts } = yield* load(epicId)
+        const { state, facts, rev } = yield* load(epicId)
         const step = transition(state, facts, event)
         if (step.refuse !== undefined) {
           return step.refuse.stopped
@@ -326,7 +338,7 @@ export class EpicLifecycle extends Context.Service<
         const applied = yield* store.transact((tx) => {
           // The guard is a compare-and-swap on the state this decision read.
           const saved = tx.exec(
-            "UPDATE epics SET stage = ?, status = ?, paused = ?, aborted = ?, attempt_count = ?, premise = ?, wake_reason = ?, wake_payload = ?, taste_round_id = ?, updated_at = ? WHERE id = ? AND stage = ? AND paused = ? AND aborted = ? AND attempt_count = ? RETURNING id",
+            "UPDATE epics SET stage = ?, status = ?, paused = ?, aborted = ?, attempt_count = ?, premise = ?, wake_reason = ?, wake_payload = ?, taste_round_id = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ? AND stage = ? AND paused = ? AND aborted = ? AND attempt_count = ? RETURNING id",
             next.stage,
             next.status,
             next.paused ? 1 : 0,
@@ -338,6 +350,7 @@ export class EpicLifecycle extends Context.Service<
             next.tasteRoundId,
             now,
             epicId,
+            rev,
             state.stage,
             state.paused ? 1 : 0,
             state.aborted ? 1 : 0,
@@ -430,7 +443,7 @@ export const epicLifecycleWorkflow = (advance: AdvanceOperation) =>
         applied += 1
         stage = view.value.stage
         wakeReason = view.value.wakeReason ?? undefined
-        if (wakeReason !== undefined || view.value.aborted) break
+        if (wakeReason !== undefined || view.value.paused || view.value.aborted) break
       }
       return { epic_id: input.epic_id, stage, applied, ...(wakeReason === undefined ? {} : { wake_reason: wakeReason }) }
     },
