@@ -14,15 +14,15 @@ Compose `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`, `babysit-p
 
 ## The 5 wake reasons
 
-Wake Main only with these. Each is one compact message with links.
+A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan (and workstream store if configured), then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, workstream slug and user pick or answer.
 
-1. `plan_ready`: default `epic` stops after Stage 2. Zero issues, worktrees or PRs exist. Send the plan link, top verdict and the defaults you chose.
-2. `taste_pick`: a UI or feel showcase is ready. Send numbered options.
-3. `needs_user`: only the 4 `full-send` gates: irreversible data delete; money, billing, accounts, signing or external communications; production or a host outside the sanctioned path; a secret, 2FA, CAPTCHA or pairing code only the user has. One ask, recommendation first. Then pause.
+1. `plan_ready`: default `epic` stops after Stage 2. Zero issues, worktrees or PRs exist. End with the plan link, top verdict and the defaults you chose.
+2. `taste_pick`: a UI or feel showcase is ready. Checkpoint the showcase link and options, then end with numbered options.
+3. `needs_user`: only the 4 `full-send` gates: irreversible data delete; money, billing, accounts, signing or external communications; production or a host outside the sanctioned path; a secret, 2FA, CAPTCHA or pairing code only the user has. Checkpoint state, then end with one ask (recommendation first).
 4. `done`: PRs, merge SHAs and live proof. Blockers first.
 5. `blocked`: an unrecoverable blocker after a retry and an alternative. Include a recommendation.
 
-Silence is the default. Say nothing for CI, merges, retries or worker exits.
+Silence is the default. Do not end early or send progress updates for CI, merges, retries or worker exits.
 
 ## Stage 1: Discovery
 

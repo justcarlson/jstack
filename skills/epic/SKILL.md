@@ -19,10 +19,10 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 
 1. Pick the mode. Ask one question only when the goal is truly unreadable.
 2. Turn a terse, voice or screenshot steer into a self-contained brief: goal, mode, scope changes, constraints, links, plan URL and, for UI work, the taste notes. The Orchestrator has no chat history.
-3. Check `t3_thread_list` for `pinned`. If this thread is unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-epic.
-4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`.
+3. For Stages 3–6 (`ship epic` or `epic full auto`), check `t3_thread_list` for `pinned`. If this thread is unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-epic, and remember that this epic pinned it. Leave plan-only `epic` unpinned.
+4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`. When resuming after `plan_ready`, `taste_pick` or `needs_user`, start a fresh `delegate_task` with the plan URL, workstream slug and the user's pick or steer.
 5. End the turn. Say in one line what runs and what will wake you.
-6. Answer side questions directly from what you know. Do not poll `task_status`. Do not message the Orchestrator for a status. Send it a new brief only when the user changes the goal or scope.
+6. Answer side questions directly from what you know. Do not poll `task_status`. Do not interrupt the Orchestrator for status. Cancel and re-brief it only when the user changes the goal or scope.
 7. When asked for status, read the epic workstream from the host's configured workstream store, if there is one. Quiet read only.
 
 ## Main never does
@@ -35,11 +35,11 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 
 The Orchestrator wakes Main only with one of: `plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`. Treat any other message as noise.
 
-- `plan_ready`: show the plan link and its top verdict. Wait for `ship epic` or an edit.
-- `taste_pick`: show the numbered showcase. Pass the user's pick or steer back as a new brief.
-- `needs_user`: relay the one ask. Use `request_secret` for a secret or login.
-- `done`: report blockers first, then links and what is live.
-- `blocked`: report the blocker and a recommendation.
+- `plan_ready`: show the plan link and its top verdict. Wait for `ship epic` or an edit, then start a fresh Orchestrator brief.
+- `taste_pick`: show the numbered showcase. Pass the user's pick or steer back in a fresh Orchestrator `delegate_task` with the plan URL and workstream slug.
+- `needs_user`: relay the one ask. Use `request_secret` for a secret or login, then resume with a fresh Orchestrator `delegate_task`.
+- `done`: report blockers first, then links and what is live. If every owned PR merged with no open work, blocker or user step left, settle this thread (`t3_thread_organize`, `action: "settle"`, no `threadId`). Otherwise unpin only if this epic pinned it.
+- `blocked`: report the blocker and a recommendation. Unpin only if this epic pinned it and work stops.
 
 After an exploratory or steering turn, end with 3 numbered next-step directions.
 
@@ -55,5 +55,5 @@ Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `
 
 - `full send` is not the epic trigger. It belongs to each deliverable.
 - Never run Stages 3–6 from an unpinned Main thread.
-- Never answer a wake by starting a second Orchestrator. Send a brief to the first one.
+- Never run two Orchestrators at once for the same epic. Resume after a wake only once the prior Orchestrator run ended.
 - Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
