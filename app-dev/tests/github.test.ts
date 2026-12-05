@@ -21,9 +21,8 @@ describe("GitHubGateway paths", () => {
     const { urls, layer } = world()
     return Effect.gen(function* () {
       const github = yield* GitHubGateway
-      for (const [repo, pr] of [["o/r/../../x", 7], ["o/..", 7], ["../r", 7], ["o/r?x=1", 7], ["o/r", 0], ["o/r", 1.5]] as const) {
+      for (const [repo, pr] of [["o/r/../../x", 7], ["o/..", 7], ["../r", 7], ["o/r?x=1", 7], ["o/r", 0], ["o/r", 1.5]] as const)
         expect(yield* Effect.flip(github.headSha(repo, pr))).toBeInstanceOf(InvalidInputError)
-      }
       expect(urls).toEqual([])
       expect(yield* github.headSha("o/my-repo.js", 7)).toBe("abc")
       expect(urls).toEqual(["https://api.test/repos/o/my-repo.js/pulls/7"])

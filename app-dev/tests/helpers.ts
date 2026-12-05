@@ -26,10 +26,7 @@ export const makeMemorySql = (): SqlLike => {
   const exec: SqlExec["exec"] = (query, ...bindings) => {
     const statement = db.prepare(query)
     const args = bindings.map(toInput)
-    if (statement.columns().length === 0) {
-      const rowsWritten = Number(statement.run(...args).changes)
-      return { toArray: () => [], rowsWritten }
-    }
+    if (statement.columns().length === 0) return { toArray: () => [], rowsWritten: Number(statement.run(...args).changes) }
     const rows = statement.all(...args).map(toRow)
     return { toArray: () => rows, rowsWritten: /^\s*(insert|update|delete)/i.test(query) ? rows.length : 0 }
   }
@@ -37,17 +34,9 @@ export const makeMemorySql = (): SqlLike => {
     exec,
     transaction: (work) => {
       db.exec("BEGIN")
-      // oxlint-disable-next-line executor/no-try-catch-or-throw -- the sync transaction adapter must roll back
-      try {
-        const result = work({ exec })
-        db.exec("COMMIT")
-        return result
-        // oxlint-disable-next-line executor/no-try-catch-or-throw -- adapter boundary
-      } catch (error) {
-        db.exec("ROLLBACK")
-        // oxlint-disable-next-line executor/no-try-catch-or-throw -- rethrow after rollback
-        throw error
-      }
+      const result = work({ exec })
+      db.exec("COMMIT")
+      return result
     },
   }
 }

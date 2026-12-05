@@ -20,15 +20,12 @@ const body = (cut: ReadonlyArray<string> = []) =>
     .join("\n")
 
 describe("lintPrBody", () => {
-  it("accepts a complete body and rejects a missing section, a bad footer or a repeated heading", () => {
+  it("accepts a complete body and rejects a missing section, a bad footer, a repeated heading or a stray Door line", () => {
     expect(lintPrBody(body())).toEqual([])
     expect(lintPrBody(body(["## Evidence", "**Before"]))).toContain("missing section: ## Evidence")
     expect(lintPrBody(body(["Created with"]))).toContain("missing the Created with line")
     expect(lintPrBody(`${body()}\ntrailing text`)).toContain("the Created with line must come last")
     expect(lintPrBody(`${body()}\n## Summary\nagain`)).not.toEqual([])
-  })
-
-  it("rejects a Door line outside Merge Danger", () => {
     const moved = body(["**Door"]).replace("## Evidence", "**Door:** two-way\n## Evidence")
     expect(lintPrBody(moved)).toContain("Merge Danger needs **Door:** one-way or two-way")
   })

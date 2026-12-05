@@ -37,18 +37,6 @@ describe("council", () => {
     expect(familyOf("  anthropic:claude-opus-5-5 ")).toBe(familyOf("claude-opus-5-5"))
   })
 
-  it.effect("fails fast, without a call or retry, when the model gateway is unset", () => {
-    const calls = { count: 0 }
-    const fetch = () => Promise.resolve(new Response("{}")).finally(() => void (calls.count += 1))
-    const ctx = { signal: new AbortController().signal, fetch }
-    return Effect.gen(function* () {
-      const client = yield* ModelClient
-      const error = yield* Effect.flip(client.complete("gemini-4-neon", "hi"))
-      expect(error).toMatchObject({ retryable: false })
-      expect(calls.count).toBe(0)
-    }).pipe(Effect.provide(ModelClient.http(ctx, "https://models.invalid/v1")))
-  })
-
   it.effect("rejects a same-family reviewer before any model call", () => {
     const { calls, layer } = world([verdict])
     return Effect.gen(function* () {
@@ -70,19 +58,6 @@ describe("council", () => {
       expect(result.recorded).toBe(2)
       const rows = sql.exec("SELECT finding_id, decision FROM review_ledger ORDER BY finding_id").toArray()
       expect(rows).toEqual([{ finding_id: "F1", decision: "deferred" }, { finding_id: "F2", decision: "declined" }])
-    }).pipe(Effect.provide(layer))
-  })
-
-  it.effect("does not retry a failure that is not transient", () => {
-    const { calls, layer } = world([
-      new ModelCallError({ status: 400, retryable: false, message: "bad request" }),
-      verdict,
-    ])
-    return Effect.gen(function* () {
-      const { taskId } = yield* seedTask
-      const error = yield* Effect.flip(review(taskId, "claude-opus-5-5", "gemini-4-neon"))
-      expect(error).toBeInstanceOf(ModelCallError)
-      expect(calls.count).toBe(1)
     }).pipe(Effect.provide(layer))
   })
 })

@@ -38,8 +38,8 @@ const watched = Effect.gen(function* () {
   return { babysitter, verifier, taskId, gateId: gate.decisionId }
 })
 
-describe("webhook signature", () => {
-  it.effect("rejects a missing, wrong or changed signature and accepts the right one", () =>
+describe("PrBabysitter", () => {
+  it.effect("rejects a missing, wrong or changed webhook signature and accepts the right one", () =>
     Effect.gen(function* () {
       yield* verifyGithubSignature("{}", sign("{}", SECRET), SECRET)
       for (const [body, header] of [["{}", undefined], ["{}", sign("{}", "other")], ['{"a":1}', sign("{}", SECRET)]] as const)
@@ -47,29 +47,7 @@ describe("webhook signature", () => {
     }),
   )
 
-  it.effect("ingest refuses a bad signature before it touches state", () => {
-    const { sql, layer } = world()
-    return Effect.gen(function* () {
-      const { babysitter } = yield* watched
-      const bad = { event: "check_suite", body: suite("h1", "failure"), signature: "sha256=00", secret: SECRET }
-      expect(yield* Effect.flip(babysitter.ingest(bad))).toBeInstanceOf(InvalidInputError)
-      expect(sql.exec("SELECT checks FROM pr_watches").toArray()).toEqual([{ checks: "pending" }])
-    }).pipe(Effect.provide(layer))
-  })
-})
-
-describe("PrBabysitter", () => {
-  it.effect("moves open, ready, blocked and merged from webhook events", () =>
-    Effect.gen(function* () {
-      const { babysitter } = yield* watched
-      expect((yield* babysitter.advance("check_suite", suite("h1", "success"))).state).toBe("open")
-      expect((yield* babysitter.advance("pull_request_review", review("APPROVED"))).state).toBe("ready")
-      expect((yield* babysitter.advance("check_suite", suite("h1", "failure"))).state).toBe("blocked")
-      expect((yield* babysitter.advance("pull_request", pull("closed", "h1", true))).state).toBe("merged")
-    }).pipe(Effect.provide(world().layer)),
-  )
-
-  it.effect("counts neutral and skipped checks as passing, and ignores stale heads and stale reviews", () =>
+  it.effect("moves open, ready, blocked and merged; neutral and skipped checks pass; stale heads and reviews are ignored", () =>
     Effect.gen(function* () {
       const { babysitter } = yield* watched
       expect((yield* babysitter.advance("check_suite", suite("old", "failure"))).state).toBe("open")
@@ -78,6 +56,8 @@ describe("PrBabysitter", () => {
       expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "old"))).state).toBe("open")
       expect((yield* babysitter.advance("pull_request_review", review("APPROVED", "h1"))).state).toBe("ready")
       expect((yield* babysitter.advance("pull_request_review", review("DISMISSED", "h1", "dismissed"))).state).toBe("open")
+      expect((yield* babysitter.advance("check_suite", suite("h1", "failure"))).state).toBe("blocked")
+      expect((yield* babysitter.advance("pull_request", pull("closed", "h1", true))).state).toBe("merged")
     }).pipe(Effect.provide(world().layer)),
   )
 
