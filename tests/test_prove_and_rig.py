@@ -49,14 +49,7 @@ FAKE_CGNAT = "100" + ".101.102.103"
 
 def cli(script: Path, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(
-        [sys.executable, "-I", str(script), *map(str, args)],
-        cwd=cwd,
-        env=merged,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    return subprocess.run([sys.executable, "-I", str(script), *map(str, args)], cwd=cwd, env=merged, capture_output=True, text=True, check=False)
 
 
 # proof-pack ---------------------------------------------------------------
@@ -70,9 +63,7 @@ def work(tmp_path: Path) -> Path:
 
 
 def pp(work: Path, *args: str, head: str = HEAD, rig: Path | None = None):
-    extra = ["--dir", str(work / ".proof"), "--head", head]
-    if rig is not None:
-        extra += ["--rig", str(rig)]
+    extra = ["--dir", str(work / ".proof"), "--head", head, "--rig", str(rig or no_rig(work))]
     sub, rest = args[0], list(args[1:])
     if sub == "run" and "--" in rest:
         i = rest.index("--")
@@ -91,84 +82,69 @@ def make_rig(path: Path, lanes: dict[str, list[str]] | None = None) -> Path:
 
 
 def test_lifecycle_passes_and_prints_markdown(work: Path):
-    rig = no_rig(work)
-    assert pp(work, "init", "--task", "demo claim", "--level", "L3", "--visibility", "public", rig=rig).returncode == 0
-    run = pp(work, "run", "--level", "L1", "--label", "tests", "--", sys.executable, "-c", "print('3 passed')", rig=rig)
+    assert pp(work, "init", "--task", "demo claim", "--level", "L3", "--visibility", "public").returncode == 0
+    run = pp(work, "run", "--level", "L1", "--label", "tests", "--", sys.executable, "-c", "print('3 passed')")
     assert run.returncode == 0 and "3 passed" in run.stdout
     shot = work / "shot.png"
     shot.write_bytes(b"not-really-a-png")
-    assert pp(work, "attach", str(shot), "--surface", "web", "--level", "L3", rig=rig).returncode == 0
-    ver = pp(work, "verify", rig=rig)
+    assert pp(work, "attach", str(shot), "--surface", "web", "--level", "L3").returncode == 0
+    ver = pp(work, "verify")
     assert ver.returncode == 0 and "verified" in ver.stdout
-    md = pp(work, "verify", "--markdown", rig=rig)
+    md = pp(work, "verify", "--markdown")
     assert md.returncode == 0
     assert "### Proof packet" in md.stdout and "PASS" in md.stdout and "| s1 | L1 |" in md.stdout and "| a1 | L3 |" in md.stdout
 
 
 def test_stale_head_is_rejected(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public", rig=rig)
-    pp(work, "run", "--label", "tests", "--", sys.executable, "-c", "print('ok')", rig=rig)
-    assert pp(work, "verify", rig=rig).returncode == 0
-    stale = pp(work, "verify", head=OTHER, rig=rig)
-    assert stale.returncode == 1
-    assert "stale step" in stale.stderr
+    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public")
+    pp(work, "run", "--label", "tests", "--", sys.executable, "-c", "print('ok')")
+    stale = pp(work, "verify", head=OTHER)
+    assert pp(work, "verify").returncode == 0 and stale.returncode == 1 and "stale step" in stale.stderr
 
 
 def test_failing_step_and_empty_output_are_rejected(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public", rig=rig)
-    pp(work, "run", "--label", "bad", "--", sys.executable, "-c", "raise SystemExit(3)", rig=rig)
-    out = pp(work, "verify", rig=rig)
+    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public")
+    pp(work, "run", "--label", "bad", "--", sys.executable, "-c", "raise SystemExit(3)")
+    out = pp(work, "verify")
     assert out.returncode == 1 and "exited 3" in out.stderr
-    pp(work, "run", "--label", "bad", "--", sys.executable, "-c", "pass", rig=rig)
-    quiet = pp(work, "verify", rig=rig)
+    pp(work, "run", "--label", "bad", "--", sys.executable, "-c", "pass")
+    quiet = pp(work, "verify")
     assert quiet.returncode == 1 and "empty output" in quiet.stderr
-    pp(work, "run", "--label", "bad", "--allow-empty", "--", sys.executable, "-c", "pass", rig=rig)
-    assert pp(work, "verify", rig=rig).returncode == 0
+    pp(work, "run", "--label", "bad", "--allow-empty", "--", sys.executable, "-c", "pass")
+    assert pp(work, "verify").returncode == 0
 
 
 def test_missing_and_tampered_artifacts_are_rejected(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "public", rig=rig)
+    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "public")
     shot = work / "shot.png"
     shot.write_bytes(b"first")
-    assert pp(work, "attach", str(shot), "--surface", "web", rig=rig).returncode == 0
+    assert pp(work, "attach", str(shot), "--surface", "web").returncode == 0
     shot.write_bytes(b"second")
-    assert "sha256 mismatch" in pp(work, "verify", rig=rig).stderr
+    assert "sha256 mismatch" in pp(work, "verify").stderr
     shot.unlink()
-    assert "file is missing" in pp(work, "verify", rig=rig).stderr
+    assert "file is missing" in pp(work, "verify").stderr
     empty = work / "empty.png"
     empty.write_bytes(b"")
-    refused = pp(work, "attach", str(empty), "--surface", "web", rig=rig)
+    refused = pp(work, "attach", str(empty), "--surface", "web")
     assert refused.returncode == 2 and "empty" in refused.stderr
 
 
 def test_level_below_required_fails(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "public", rig=rig)
-    pp(work, "run", "--level", "L1", "--label", "tests", "--", sys.executable, "-c", "print(1)", rig=rig)
-    out = pp(work, "verify", rig=rig)
+    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "public")
+    pp(work, "run", "--level", "L1", "--label", "tests", "--", sys.executable, "-c", "print(1)")
+    out = pp(work, "verify")
     assert out.returncode == 1 and "level L3 required, reached L1" in out.stderr
-    assert pp(work, "verify", "--level", "L1", rig=rig).returncode == 0
+    assert pp(work, "verify", "--level", "L1").returncode == 0
 
 
-def test_gated_surface_needs_redaction_on_public_repo(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "public", rig=rig)
+@pytest.mark.parametrize(("visibility", "plain"), [("public", 3), ("private", 0)])
+def test_gated_surface_needs_redaction_only_on_non_private_repo(work: Path, visibility: str, plain: int):
+    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", visibility)
     shot = work / "desk.png"
     shot.write_bytes(b"pixels")
     for surface in ("auth", "native_gui", "vnc", "desktop"):
-        assert pp(work, "attach", str(shot), "--surface", surface, rig=rig).returncode == 3, surface
-    assert pp(work, "attach", str(shot), "--surface", "auth", "--redacted", rig=rig).returncode == 0
-
-
-def test_gated_surface_is_allowed_on_private_repo(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L3", "--visibility", "private", rig=rig)
-    shot = work / "desk.png"
-    shot.write_bytes(b"pixels")
-    assert pp(work, "attach", str(shot), "--surface", "auth", rig=rig).returncode == 0
+        assert pp(work, "attach", str(shot), "--surface", surface).returncode == plain, surface
+    assert pp(work, "attach", str(shot), "--surface", "auth", "--redacted").returncode == 0
 
 
 def test_block_requires_every_rig_lane(work: Path):
@@ -182,11 +158,11 @@ def test_block_requires_every_rig_lane(work: Path):
 
 
 def test_block_without_lanes_needs_two_methods(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public", rig=rig)
+    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public")
     base = ["block", "--surface", "usb", "--reason", "plug in a device", "--class", "physical", "--human-only"]
-    assert pp(work, *base, "--tried", "one=nothing", rig=rig).returncode == 4
-    assert pp(work, *base, "--tried", "one=nothing", "--tried", "two=nothing", rig=rig).returncode == 0
+    assert pp(work, *base, "--tried", "one=nothing").returncode == 4
+    assert pp(work, *base, "--tried", "one=nothing", "--tried", "two=nothing").returncode == 0
+    assert pp(work, "block", "--surface", "web", "--reason", "slow", "--class", "other", "--human-only").returncode == 2
 
 
 def test_unexhausted_block_fails_verify_even_if_edited_in(work: Path):
@@ -195,9 +171,7 @@ def test_unexhausted_block_fails_verify_even_if_edited_in(work: Path):
     pp(work, "run", "--label", "tests", "--", sys.executable, "-c", "print(1)", rig=rig)
     pack = work / ".proof" / "pack.json"
     data = json.loads(pack.read_text())
-    data["blocks"].append(
-        {"id": "b1", "surface": "vnc", "class": "physical", "reason": "x", "tried": {}, "human_only": True, "head_sha": HEAD}
-    )
+    data["blocks"].append({"id": "b1", "surface": "vnc", "class": "physical", "reason": "x", "tried": {}, "human_only": True, "head_sha": HEAD})
     pack.write_text(json.dumps(data))
     out = pp(work, "verify", rig=rig)
     assert out.returncode == 1 and "lane viewer-a not tried" in out.stderr
@@ -214,13 +188,6 @@ def test_gate_classes_stop_and_ask_without_exhaustion(work: Path, cls: str):
     assert block["escalate"] is False and block["human_only"] is True
 
 
-def test_human_only_rejects_non_physical_other_class(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "t", "--level", "L1", "--visibility", "public", rig=rig)
-    out = pp(work, "block", "--surface", "web", "--reason", "slow", "--class", "other", "--human-only", rig=rig)
-    assert out.returncode == 2
-
-
 def test_redaction_helpers():
     text = " ".join([FAKE_TOKEN, FAKE_HOME + "/project", FAKE_TAILNET, FAKE_CGNAT, "Bearer abcdefghijklmnop"])
     out = proof.redact_text(text)
@@ -233,19 +200,17 @@ def test_redaction_helpers():
 
 
 def test_run_log_and_packet_hold_no_secrets(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "uses " + FAKE_TOKEN, "--level", "L1", "--visibility", "public", rig=rig)
+    pp(work, "init", "--task", "uses " + FAKE_TOKEN, "--level", "L1", "--visibility", "public")
     code = f"print({FAKE_TOKEN!r}); print({FAKE_HOME!r} + '/x')"
-    pp(work, "run", "--label", "leak", "--", sys.executable, "-c", code, rig=rig)
+    pp(work, "run", "--label", "leak", "--", sys.executable, "-c", code)
     blob = (work / ".proof" / "pack.json").read_text() + "".join(p.read_text() for p in (work / ".proof" / "logs").iterdir())
     assert FAKE_TOKEN not in blob and FAKE_HOME not in blob
 
 
 def test_init_refuses_to_overwrite_without_force(work: Path):
-    rig = no_rig(work)
-    assert pp(work, "init", "--task", "t", "--visibility", "public", rig=rig).returncode == 0
-    assert pp(work, "init", "--task", "t", "--visibility", "public", rig=rig).returncode == 2
-    assert pp(work, "init", "--task", "t", "--visibility", "public", "--force", rig=rig).returncode == 0
+    assert pp(work, "init", "--task", "t", "--visibility", "public").returncode == 0
+    assert pp(work, "init", "--task", "t", "--visibility", "public").returncode == 2
+    assert pp(work, "init", "--task", "t", "--visibility", "public", "--force").returncode == 0
 
 
 # jstack-rig ---------------------------------------------------------------
@@ -418,9 +383,7 @@ def test_overlay_cap_falls_back_to_stock(home: Path, tmp_path: Path, capsys):
     path = tmp_path / "rig.json"
     path.write_text(json.dumps(big))
     path.chmod(0o600)
-    code = run_install(
-        home, "--client", "claude", "--only", "prove", "--no-deps", "--rig", str(path), "--render-dir", str(rendered(tmp_path))
-    )
+    code = run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--rig", str(path), "--render-dir", str(rendered(tmp_path)))
     err = capsys.readouterr().err
     assert code == 1 and "1024-byte cap" in err
     entry = home / ".claude" / "skills" / "prove"
@@ -566,20 +529,8 @@ def test_privacy_allows_example_files(name: str):
 def test_proof_pack_redacts_json_secrets(tmp_path: Path):
     pack = tmp_path / "pack"
     assert cli(PACK, "init", "--dir", pack, "--task", "json-redact", "--head", "abc1234").returncode == 0
-    out = cli(
-        PACK,
-        "run",
-        "--dir",
-        pack,
-        "--head",
-        "abc1234",
-        "--label",
-        "json",
-        "--",
-        sys.executable,
-        "-c",
-        'print(\'{"password": "hunter2", "token": "opaque-value"}\')',
-    )
+    code = 'print(\'{"password": "hunter2", "token": "opaque-value"}\')'
+    out = cli(PACK, "run", "--dir", pack, "--head", "abc1234", "--label", "json", "--", sys.executable, "-c", code)
     assert out.returncode == 0
     assert "hunter2" not in out.stdout and "opaque-value" not in out.stdout
     data = json.loads((pack / "pack.json").read_text())
@@ -605,20 +556,7 @@ def test_later_gate_blocker_stays_active_after_earlier_artifact(tmp_path: Path):
 def test_install_hook_preserves_custom_rig_and_render_dir(home: Path, tmp_path: Path, rigfile: Path):
     hooks = tmp_path / "hooks"
     rdir = rendered(tmp_path)
-    args = [
-        "--client",
-        "claude",
-        "--only",
-        "prove",
-        "--no-deps",
-        "--rig",
-        str(rigfile),
-        "--render-dir",
-        str(rdir),
-        "--install-hook",
-        "--hooks-dir",
-        str(hooks),
-    ]
+    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rdir), "--install-hook", "--hooks-dir", str(hooks)]
     assert run_install(home, *args) == 0
     hook = hooks / "post-merge"
     body = hook.read_text()
@@ -672,14 +610,13 @@ def test_sol_loop_regressions_rig_and_pack(tmp_path: Path):
 
 
 def test_expect_fail_run_passes_only_when_the_command_fails(work: Path):
-    rig = no_rig(work)
-    pp(work, "init", "--task", "repro", "--level", "L1", "--visibility", "public", rig=rig)
-    red = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('boom'); raise SystemExit(3)", rig=rig)
+    pp(work, "init", "--task", "repro", "--level", "L1", "--visibility", "public")
+    red = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('boom'); raise SystemExit(3)")
     assert red.returncode == 0
-    assert pp(work, "verify", rig=rig).returncode == 0
-    fixed = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('fine')", rig=rig)
+    assert pp(work, "verify").returncode == 0
+    fixed = pp(work, "run", "--expect-fail", "--label", "red", "--", sys.executable, "-c", "print('fine')")
     assert fixed.returncode != 0
-    ver = pp(work, "verify", rig=rig)
+    ver = pp(work, "verify")
     assert ver.returncode == 1 and "expected a failure" in ver.stderr
 
 
@@ -746,3 +683,57 @@ def test_check_test_bar_ignores_deleted_tests_and_counts_them_as_shrinkage(work:
     git(work, "add", "-A")
     git(work, "commit", "-q", "-m", "swap tests for code")
     assert bar(work).returncode == 0
+
+
+# proof-pack: review baseline and churn ------------------------------------
+
+NEW_CODE = "".join(f"new_{i} = {i}\n" for i in range(20))
+NOTE = ("note", "--review-growth-justification")
+
+
+def test_review_churn_is_report_first_rebase_neutral_and_gated(work: Path):
+    git(work, "init", "-q", "-b", "main")
+    (work / "app.py").write_text("keep = 1\n")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "base")
+    git(work, "checkout", "-q", "-b", "feat")
+    (work / "app.py").write_text("keep = 1\n" + NEW_CODE)
+    git(work, "commit", "-qam", "feature")
+
+    def p(*args: str):
+        return pp(work, *args, head=head_of(work))
+
+    def verify(*args: str):
+        p("run", "--level", "L0", "--label", "ok", "--", sys.executable, "-c", "print(1)")
+        return p("verify", "--markdown", *args)
+
+    assert p("init", "--task", "t", "--level", "L0", "--visibility", "public").returncode == 0
+    assert verify("--max-review-churn", "0").returncode == 1  # no baseline: the gate cannot pass silently
+    index = (work / ".git" / "index").read_bytes()
+    assert p("baseline", "--base", "main").returncode == 0 and p("baseline", "--base", "main").returncode == 2
+    assert (work / ".git" / "index").read_bytes() == index
+    assert "+20/-0 -> current +20/-0 (delta +0/-0, review churn 0 LOC)" in verify("--max-review-churn", "0").stdout
+    for name, data in {"tests/test_x.py": NEW_CODE.encode(), "node_modules/dep.js": NEW_CODE.encode(), "blob.bin": bytes(range(256))}.items():
+        (work / name).parent.mkdir(exist_ok=True)
+        (work / name).write_bytes(data)
+    assert "review churn 0 LOC" in verify().stdout  # tests, binaries and build dirs are not review churn
+    git(work, "checkout", "-q", "main")
+    git(work, "commit", "--allow-empty", "-q", "-m", "main moves")
+    git(work, "checkout", "-q", "feat")
+    git(work, "rebase", "-q", "main")
+    assert "review churn 0 LOC" in verify("--max-review-churn", "0").stdout  # a rebase moves nothing
+    (work / "app.py").write_text("keep = 1\n" + NEW_CODE.replace("new_", "renamed_"))
+    seen = verify()
+    assert seen.returncode == 0 and "(delta +0/-0, review churn 20 LOC)" in seen.stdout  # an in-place rewrite is churn
+    gated = verify("--max-review-churn", "5")
+    assert gated.returncode == 1 and "no review-growth justification" in gated.stdout
+    assert p(*NOTE, "tidied things up").returncode == 2
+    assert p(*NOTE, "renames answer S1 and CX-2").returncode == 0
+    ok = verify("--max-review-churn", "5")
+    assert ok.returncode == 0 and "**Review growth justification:** renames answer S1" in ok.stdout
+
+
+def test_note_needs_a_justification(work: Path):
+    pp(work, "init", "--task", "t", "--visibility", "public")
+    codes = [pp(work, "note").returncode, pp(work, "note", "--test-justification", "guards a silent auth bypass").returncode]
+    assert codes == [2, 0]

@@ -9,7 +9,9 @@ Usage:
 Checks: `## Summary` (with a visual), `## Evidence` (filled **Before:** and
 **After:**), `## Merge Danger` (**Door:** and **Blast Radius:**), each once and
 in that order, no template placeholders. With --require-new-tests, a diff that
-adds net test lines also needs a `### New tests` section.
+adds net test lines also needs a `### New tests` section. A body that cites a
+sol-loop or council review needs a `## Review ledger` table (Id, Severity,
+Decision, Reason), or `No findings.` after a single round. Text only: no git.
 
 Exit codes: 0 ok, 1 body failed, 2 usage error. Errors print as GitHub
 `::error` annotations, which also read fine in a terminal.
@@ -28,6 +30,21 @@ TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](te
 PLACEHOLDERS = re.compile(
     r"<(?:diagram, diff-sketch, or tree|screenshot/output/[^>]*|one-way or two-way|one-word description|optional:[^>]*)>"
 )
+# Review ledger vocabulary, as in telemetry's github.py plus the bots' own severities.
+FINDING_ID = re.compile(r"^[A-Za-z]{0,3}-?\d{1,4}(?:[.-]\d{1,3})?$")
+SEVERITIES = frozenset({"blocker", "major", "should", "minor", "nit"})
+SEVERITY_WORDS = {
+    "critical": "blocker", "p0": "blocker", "high": "major", "p1": "major", "important": "major",
+    "medium": "should", "p2": "should", "low": "minor",
+}
+DECISION_WORDS = {
+    "accept": "accepted", "accepted": "accepted", "fixed": "accepted", "fix": "accepted", "done": "accepted",
+    "applied": "accepted", "taken": "accepted",
+    "decline": "declined", "declined": "declined", "rejected": "declined", "reject": "declined",
+    "wontfix": "declined", "wont_fix": "declined", "won_t_fix": "declined", "disagree": "declined", "dropped": "declined",
+    "defer": "deferred", "deferred": "deferred", "later": "deferred", "follow_up": "deferred", "followup": "deferred",
+}
+DEFER = re.compile(r"(^|_)(later|defer|deferred|followup|follow_up)(_|$)")
 
 
 def check(body: str, require_new_tests: bool = False, net_test_loc: int = 0) -> list[str]:
@@ -67,6 +84,133 @@ def check(body: str, require_new_tests: bool = False, net_test_loc: int = 0) -> 
         tests = re.search(r"(?ms)^### +New tests\s*$(.*?)(?=^#{1,3} |\Z)", text)
         if not tests or not tests.group(1).strip():
             errors.append(f"The diff adds {net_test_loc} net test lines: add a filled ### New tests section naming the invariant each one guards.")
+    return errors + ledger_errors(body)
+
+
+# ---- Review ledger -----------------------------------------------------------
+# Parsing mirrors telemetry's github.py (section, table, word, named, decided) so a
+# body that passes here is read the same way when the PR is ingested.
+
+
+def sections(body: str) -> tuple[dict[str, list[str]], set[str]]:
+    """Lines under each `## heading` (lowercase key), skipping code fences, plus the
+    headings that hold a deeper heading. Any `#`..`######` line ends a section."""
+    found: dict[str, list[str]] = {}
+    deep: set[str] = set()
+    current, fenced = None, False
+    for line in body.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if re.match(r"^#{1,6}\s", line):
+            match = re.match(r"^##\s+(.+?)\s*$", line)
+            if match:
+                current = match.group(1).lower()
+                found.setdefault(current, [])
+            else:
+                if current and re.match(r"^#{3,6}\s", line):
+                    deep.add(current)
+                current = None
+            continue
+        if current is not None:
+            found[current].append(line)
+    return found, deep
+
+
+def table(lines: list[str]) -> tuple[list[str], list[list[str]]]:
+    """The first Markdown table in `lines` as (header cells, rows of cells)."""
+    rows: list[list[str]] = []
+    for line in lines:
+        line = line.strip()
+        if line.startswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if not all(re.match(r"^:?-{2,}:?$", c) for c in cells):
+                rows.append(cells)
+        elif rows:
+            break
+    return (rows[0], rows[1:]) if rows else ([], [])
+
+
+def word(cell: str) -> str:
+    """The leading word or phrase of a table cell as a snake_case token."""
+    head = re.split(r"[:;(,.—–]| - ", cell.strip().strip("*_`"), maxsplit=1)[0]
+    return re.sub(r"[^a-z0-9]+", "_", head.lower()).strip("_")
+
+
+def named(token: str, words: dict[str, str], allowed: frozenset[str] = frozenset()) -> str:
+    """The value the first one to three words of `token` name, or "other"."""
+    parts = token.split("_")
+    for size in range(min(len(parts), 3), 0, -1):
+        head = "_".join(parts[:size])
+        if head in words:
+            return words[head]
+        if head in allowed:
+            return head
+    return "other"
+
+
+def decided(token: str) -> str:
+    """A defer word anywhere wins: `fixed in follow-up` is deferred."""
+    return "deferred" if DEFER.search(token) else named(token, DECISION_WORDS)
+
+
+def council_rounds(lines: list[str]) -> int:
+    for line in lines:
+        match = re.match(r"^Rounds:\s*(\d{1,3})\b", line.strip())
+        if match:
+            return min(int(match.group(1)), 255)
+    scored = [i for cells in table(lines)[1] for i, c in enumerate(cells[1:], 1) if re.match(r"^\d{1,2}(?:\.\d{1,2})?\s*/\s*10$", c)]
+    return min(max(scored, default=0), 255)
+
+
+def ledger_errors(body: str) -> list[str]:
+    found, deep = sections(body)
+    sol = re.search(r"^Reviewed with sol-loop:\s*(\d{1,3}) rounds?\b", body, re.M)
+    rounds = min(int(sol.group(1)), 255) if sol else 0
+    if "council review" in found:
+        rounds = max(rounds, council_rounds(found["council review"]))
+    lines = found.get("review ledger")
+    if lines is None:
+        if sol or "council review" in found:
+            return ["Body cites a review (sol-loop/council) but lacks a ## Review ledger section."]
+        return []
+    if "review ledger" in deep:
+        return ["## Review ledger must not hold a ### subheading: the table is read only up to the next heading."]
+    header, rows = table(lines)
+    if not header:
+        if rounds > 1:
+            return ["Multi-round review cannot use 'No findings.' — log all rounds' findings in ## Review ledger."]
+        if any(re.fullmatch(r"\s*no findings\.?\s*", line, re.I) for line in lines):
+            return []
+        return ["## Review ledger needs a Markdown table or 'No findings.' (single-round clean approval only)."]
+    names = [word(h) for h in header]
+    missing = [n for n in ("id", "severity", "decision") if n not in names]
+    if missing:
+        return [f"## Review ledger table needs the columns Id, Severity and Decision; missing: {', '.join(missing)}."]
+    if not rows:
+        return ["## Review ledger table has no rows; use 'No findings.' for a single-round clean approval."]
+    errors: list[str] = []
+    for number, cells in enumerate(rows, 1):
+        if len(cells) < len(names):
+            errors.append(f"Review ledger row {number} has {len(cells)} cells but the header has {len(names)}.")
+            continue
+        cell = dict(zip(names, cells, strict=False))
+        fid = cell["id"].strip("*_` ")
+        if not FINDING_ID.match(fid):
+            errors.append(f"Review ledger row {number}: Id {fid!r} is not a finding id such as S1, F2 or R2-1.")
+            continue
+        severity = named(word(cell["severity"]), SEVERITY_WORDS, SEVERITIES)
+        decision = decided(word(cell["decision"]))
+        if severity == "other":
+            errors.append(f"Review ledger row {fid}: Severity {cell['severity']!r} is not blocker, major, should, minor or nit.")
+        if decision == "other":
+            errors.append(f"Review ledger row {fid}: Decision {cell['decision']!r} is not accepted, declined or deferred.")
+        if severity in ("minor", "nit") and decision == "accepted":
+            errors.append(f"Review ledger row {fid}: minor/nit finding cannot be accepted; decline it or reclassify a verified bug to should/blocker.")
+        if decision in ("declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
+            errors.append(f"Review ledger row {fid}: a {decision} finding needs a Reason.")
     return errors
 
 

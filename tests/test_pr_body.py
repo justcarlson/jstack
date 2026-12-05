@@ -14,13 +14,8 @@ SCRIPT = ROOT / "skills" / "pr" / "scripts" / "check-pr-body.py"
 
 
 def lint(body: str, *args: str) -> tuple[int, str]:
-    proc = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), *args],
-        env={"PR_BODY": body, "PATH": os.environ.get("PATH", "")},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    env = {"PR_BODY": body, "PATH": os.environ.get("PATH", "")}
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=False)
     return proc.returncode, proc.stdout
 
 
@@ -64,40 +59,24 @@ def test_new_tests_section_required_only_with_net_test_lines():
     assert lint(with_section, "--require-new-tests", "--test-loc", "12")[0] == 0
 
 
-def test_valid_body_passes():
-    code, out = lint(VALID)
+@pytest.mark.parametrize("door", ["two-way", "Two-way", "one-way"])
+def test_valid_body_passes(door):
+    code, out = lint(VALID.replace("two-way", door))
     assert code == 0, out
 
 
-def test_two_way_door_passes_and_one_way_passes():
-    assert lint(VALID.replace("two-way", "Two-way"))[0] == 0
-    assert lint(VALID.replace("two-way", "one-way"))[0] == 0
-
-
-def test_missing_visual_fails():
-    body = VALID.replace("```text\nsrc/\n└── thing.py\n```\n", "")
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (VALID.replace("```text\nsrc/\n└── thing.py\n```\n", ""), "Summary needs a visual"),
+        ("Hello!\n\n" + VALID, "no preamble"),
+        (VALID.replace("## Evidence", "## TMP").replace("## Merge Danger", "## Evidence").replace("## TMP", "## Merge Danger"), "once each and in that order"),
+        (VALID.replace("tiny", "tiny\n\n<optional: more>"), "Replace template placeholders"),
+    ],
+)
+def test_malformed_body_fails(body, message):
     code, out = lint(body)
-    assert code == 1
-    assert "Summary needs a visual" in out
-
-
-def test_preamble_fails():
-    code, out = lint("Hello!\n\n" + VALID)
-    assert code == 1
-    assert "no preamble" in out
-
-
-def test_wrong_heading_order_fails():
-    body = VALID.replace("## Evidence", "## TMP").replace("## Merge Danger", "## Evidence").replace("## TMP", "## Merge Danger")
-    code, out = lint(body)
-    assert code == 1
-    assert "once each and in that order" in out
-
-
-def test_placeholder_fails():
-    code, out = lint(VALID.replace("tiny", "tiny\n\n<optional: more>"))
-    assert code == 1
-    assert "Replace template placeholders" in out
+    assert code == 1 and message in out
 
 
 @pytest.mark.parametrize("label", ["Before", "After"])
@@ -108,3 +87,37 @@ def test_empty_evidence_label_fails(label):
     assert code == 1
     assert f"**{label}:**" in out
     assert f"**{other}:**" not in out
+
+
+SOL = "\nReviewed with sol-loop: {} round{}\n"
+TABLE = "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n"
+CLEAN, ROW = "\n## Review ledger\n\nNo findings.\n", "| {} | opus | 1 | {} | {} | {} |\n"
+
+
+@pytest.mark.parametrize(
+    ("tail", "message"),
+    [
+        ("", None),
+        (SOL.format(1, ""), "lacks a ## Review ledger"),
+        ("\n## Council review\n\nRounds: 1\n", "lacks a ## Review ledger"),
+        ("\n```md\n## Review ledger\n```\n" + SOL.format(1, ""), "lacks a ## Review ledger"),
+        (SOL.format(1, "") + CLEAN, None),
+        (SOL.format(2, "s") + CLEAN, "Multi-round"),
+        ("\n## Council review\n\n| Reviewer | R1 | R2 |\n| --- | --- | --- |\n| claude-opus | 7/10 | 9/10 |\n" + CLEAN, "Multi-round"),
+        ("\n## Review ledger\n\nAll good.\n", "needs a Markdown table"),
+        (TABLE.replace("## Review ledger", "## Review LEDGER\n\n### Round 1") + ROW.format("S1", "should", "Accepted", ""), "subheading"),
+        (TABLE + ROW.format("S1", "should", "Accepted", "") + ROW.format("R2-1", "P1", "Fixed", "") + ROW.format("CX-1", "low", "Fix later", "ok"), None),
+        (TABLE + ROW.format("S1", "nit", "Declined", "style only") + ROW.format("S2", "minor", "Fixed in follow-up", "ticket"), None),
+        (TABLE + ROW.format("S1", "minor", "Accepted", ""), "minor/nit finding cannot be accepted"),
+        (TABLE + ROW.format("S1", "should", "Declined", ""), "needs a Reason"),
+        (TABLE + ROW.format("S1", "should", "Deferred", "   "), "needs a Reason"),
+        (TABLE + ROW.format("S1", "unsure", "Accepted", ""), "Severity"),
+        (TABLE + ROW.format("S1", "should", "Maybe", ""), "Decision"),
+        (TABLE + ROW.format("Looks great", "should", "Accepted", ""), "not a finding id"),
+        (TABLE + "| S1 | opus |\n", "cells"),
+        ("\n## Review ledger\n\n| Id | Decision |\n| --- | --- |\n| S1 | Accepted |\n", "missing: severity"),
+    ],
+)
+def test_review_ledger_rules(tail, message):
+    code, out = lint(VALID + tail)
+    assert code == (0 if message is None else 1) and (message is None or message in out), out
