@@ -34,7 +34,7 @@ Use this template for writing the PR body:
 
 ## Files
 
-- `scripts/check-pr-body.py`: the canonical body check. Stdlib Python; reads a file, `-` for stdin, or `PR_BODY`. `--require-new-tests` also wants `### New tests` when the diff adds net test lines.
+- `scripts/check-pr-body.py`: the canonical body check. Stdlib Python; reads a file, `-` for stdin, or `PR_BODY`. `--require-new-tests` also wants `### New tests` when the diff adds net test lines. It also checks `## Review ledger` (below).
 - `templates/pr-body.yml`: optional. Copy it to `.github/workflows/pr-body.yml`, with the script at `.github/scripts/check-pr-body.py`, to enforce this format in CI. It has no `edited` trigger.
 
 ## Sections
@@ -175,3 +175,21 @@ Execution-based evidence is A-tier. Test results, console output. Show the exact
 Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
 
 The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
+
+### Review ledger
+
+Optional when no review ran. Required after `sol-loop` or `council`: add a level-2 `## Review ledger` after Merge Danger, with no `###` inside it. Use one table row per finding:
+
+```markdown
+## Review ledger
+
+| Id | Reviewer | Round | Severity | Decision | Reason |
+| --- | --- | --- | --- | --- | --- |
+| S1 | opus | 1 | should | Accepted | |
+| S2 | neon | 1 | nit | Declined | style only, no bug |
+```
+
+- `Id` looks like `S1`, `F2` or `R2-1`. `Decision` is accepted, declined or deferred; a declined or deferred row needs a `Reason`.
+- `Severity` is yours, after you verify the finding: blocker, major, should, minor or nit. Reviewer labels such as P1 or high map to it.
+- A `minor` or `nit` row must be declined. Accept one only after you show a real bug and reclassify it to should or blocker.
+- Write `No findings.` instead of a table only for a clean single-round review. After two or more rounds, log every round's findings.

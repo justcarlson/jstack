@@ -38,6 +38,8 @@ proof-pack.py verify --markdown
 - `block` records a surface you could not reach. It refuses until every lane the rig lists for that surface is logged with `--tried LANE=EVIDENCE`. Use `--human-only` only for physical blockers: a hardware touch, biometrics, presence.
 - `verify` fails on a stale head, a missing or empty artifact, a hash mismatch, a non-zero exit, empty output, an unexhausted block, or a level below the one required.
 - `run --expect-fail` passes only if the command exits non-zero: a red-first repro. `verify --check-test-bar BASE` checks the added test lines in `BASE...HEAD`; `init` or `note --test-justification "<invariant>"` records why net-new tests earn a place.
+- `baseline --base <ref>` records the non-test diff against `merge-base(HEAD, <ref>)`. Run it once, before `sol-loop` or `council` starts, never inside `init`. Tests, binaries and `.proof/` are excluded. `.git/index` is never touched.
+- With a baseline, `verify` prints `Review churn`: non-test code added or rewritten since. A rebase adds none; an in-place rewrite counts. It only reports, unless you pass `--max-review-churn N`: then churn over N fails until `note --review-growth-justification "<why>"` cites the finding ids (such as `S1`) it answers.
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
 
 ## Test bar

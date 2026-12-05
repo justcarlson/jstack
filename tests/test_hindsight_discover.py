@@ -336,7 +336,8 @@ def test_human_summary(full_home: Path):
 
 def test_script_is_executable_and_stdlib_only():
     assert os.access(SCRIPT, os.X_OK)
-    assert SCRIPT.read_text().startswith("#!/usr/bin/env python3\n")
+    with SCRIPT.open(encoding="utf-8") as fh:
+        assert fh.readline() == "#!/usr/bin/env python3\n"
     proc = subprocess.run([sys.executable, "-m", "py_compile", str(SCRIPT)], check=False, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
 

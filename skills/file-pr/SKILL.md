@@ -47,6 +47,9 @@ file and run the `pr` skill's `scripts/check-pr-body.py <file>` (add
 visual, `## Evidence` with **Before:** and **After:**, `## Merge Danger` with
 **Door:** and **Blast Radius:**, and no placeholders. On exit 1, fix the body
 and rerun; do not file. CI runs the same script and does not re-run on edits.
+Run it again before any `gh pr edit` or `pull_request_update` that adds or
+changes `## Review ledger`; the check needs that section after a `sol-loop` or
+`council` review.
 
 Open a real PR rather than a draft so review bots run. If `gh pr create` fails
 because the GraphQL rate limit is used up, open it through REST with

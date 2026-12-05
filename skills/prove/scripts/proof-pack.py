@@ -9,11 +9,14 @@ Commands:
   init     start a packet for a task and required level (L0-L4)
   run      run one command, record argv, exit code, timing, HEAD and a log hash;
            --expect-fail succeeds only if the command exits non-zero (red-first)
-  note     record a test justification on an existing packet
+  note     record a test justification and/or a review-growth justification
+  baseline record the pre-review non-test diff against --base (run once, before review)
   attach   record an artifact file (size, sha256, surface, level)
   block    record a blocked surface; refused until the rig's lanes are exhausted
   verify   re-check every record against disk and HEAD; --markdown for a PR;
-           --check-test-bar BASE also checks the added test lines in BASE...HEAD
+           --check-test-bar BASE also checks the added test lines in BASE...HEAD;
+           with a baseline it reports review churn, and --max-review-churn N
+           fails when churn passes N without a review-growth justification
 
 Exit codes: 0 ok, 1 verify failed, 2 usage or state error, 3 redaction gate
 refused an artifact, 4 block refused as unexhausted. `run` returns the exit code
@@ -31,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,6 +51,9 @@ REDACTED = "[REDACTED]"
 # Test bar (see references/test-bar.md). Heuristics over added diff lines.
 TEST_LOC_LIMIT = 40
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$")
+SKIP_DIRS = frozenset({".git", ".proof", "__pycache__", "node_modules", ".venv", "venv", "dist", "build", ".pytest_cache"})
+# A finding id such as S1, F2, CX-1 or R2-1; bare numbers do not count.
+FINDING_TOKEN = re.compile(r"\b[A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?\b")
 MINIMUM_FLOOR = re.compile(r"--minimum(?:[ =]+|\s*[\"']\s*,\s*[\"'])(\d+)")
 # A read of the repo's own files: the receiver of read_text, or the argument of readFileSync,
 # is a module-level constant, a repo-root name, or a source path.
@@ -253,11 +260,141 @@ def cmd_init(args: argparse.Namespace, pack: Pack) -> int:
 
 
 def cmd_note(args: argparse.Namespace, pack: Pack) -> int:
+    growth = args.review_growth_justification
+    if not (args.test_justification or growth):
+        print("error: note needs --test-justification or --review-growth-justification", file=sys.stderr)
+        return 2
+    if growth and not FINDING_TOKEN.search(growth):
+        print("error: --review-growth-justification must cite the finding ids it answers, such as S1 or CX-1", file=sys.stderr)
+        return 2
     data = pack.load()
-    data["test_justification"] = redact_text(args.test_justification)
+    if args.test_justification:
+        data["test_justification"] = redact_text(args.test_justification)
+    if growth:
+        data["review_growth_justification"] = redact_text(growth)
     pack.save()
-    print("test justification recorded")
+    print("justification recorded")
     return 0
+
+
+# Review churn: non-test code added or rewritten after review began. Lines are compared as
+# (path, text) multisets, so a rebase moves nothing and an in-place +20/-20 rewrite counts 20.
+
+
+def git_out(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    try:
+        proc = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(f"git {args[0]} could not run") from None
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {(proc.stderr.strip().splitlines() or ['unknown error'])[-1]}")
+    return proc.stdout
+
+
+def counted(path: str) -> bool:
+    return bool(path) and not TEST_PATH.search(path) and not SKIP_DIRS.intersection(Path(path).parts)
+
+
+def snapshot_tree(repo: Path, pack_dir: Path) -> str:
+    """A tree object of the working tree, built in a temporary index so .git/index never changes."""
+    top = Path(git_out(repo, "rev-parse", "--show-toplevel").strip())
+    skip = [f":(top,exclude,glob)**/{name}/**" for name in sorted(SKIP_DIRS)]
+    try:
+        skip.append(f":(top,exclude){pack_dir.resolve().relative_to(top.resolve())}")
+    except ValueError:
+        pass  # the packet lives outside the checkout
+    with tempfile.TemporaryDirectory(prefix="proof-index-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        git_out(top, "read-tree", "HEAD", env=env)
+        git_out(top, "add", "-A", "--", ":/", *skip, env=env)
+        return git_out(top, "write-tree", env=env).strip()
+
+
+def diff_lines(repo: Path, old: str, new: str) -> tuple[Counter, Counter]:
+    """(added, removed) as Counters of (path, line) over non-test text files in `git diff old new`."""
+    out = git_out(repo, "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", old, new)
+    added: Counter = Counter()
+    removed: Counter = Counter()
+    old_path = new_path = ""
+    in_hunk = False
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            in_hunk, old_path, new_path = False, "", ""
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif not in_hunk:
+            if line.startswith("--- "):
+                old_path = "" if line == "--- /dev/null" else line[4:].removeprefix("a/")
+            elif line.startswith("+++ "):
+                new_path = "" if line == "+++ /dev/null" else line[4:].removeprefix("b/")
+        elif line[:1] == "+" and counted(new_path):
+            added[new_path, line[1:]] += 1
+        elif line[:1] == "-" and counted(old_path):
+            removed[old_path, line[1:]] += 1
+    return added, removed
+
+
+def per_file(added: Counter, removed: Counter) -> dict[str, list[int]]:
+    files: dict[str, list[int]] = {}
+    for (path, _), n in added.items():
+        files.setdefault(path, [0, 0])[0] += n
+    for (path, _), n in removed.items():
+        files.setdefault(path, [0, 0])[1] += n
+    return dict(sorted(files.items()))
+
+
+def cmd_baseline(args: argparse.Namespace, pack: Pack) -> int:
+    data = pack.load()
+    if data.get("review_baseline") and not args.force:
+        print("error: a review baseline exists; pass --force to replace it", file=sys.stderr)
+        return 2
+    try:
+        merge_base = git_out(args.repo, "merge-base", "HEAD", args.base).strip()
+        tree = snapshot_tree(args.repo, pack.dir)
+        added, removed = diff_lines(args.repo, merge_base, tree)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    plus, minus = sum(added.values()), sum(removed.values())
+    data["review_baseline"] = {
+        "base_ref": args.base,
+        "merge_base": merge_base,
+        "head_sha": git_head(args.repo, args.head),
+        "tree": tree,
+        "non_test_additions": plus,
+        "non_test_deletions": minus,
+        "non_test_churn": plus + minus,
+        "files": per_file(added, removed),
+        "recorded": now(),
+    }
+    pack.save()
+    print(f"review baseline recorded: +{plus}/-{minus} non-test lines against {args.base} ({short(merge_base)})")
+    return 0
+
+
+def review_churn(repo: Path, pack_dir: Path, baseline: dict) -> dict:
+    """Current non-test stats against the baseline snapshot. Raises RuntimeError when git cannot say."""
+    base_add, base_del = diff_lines(repo, baseline["merge_base"], baseline["tree"])
+    merge_base = git_out(repo, "merge-base", "HEAD", baseline["base_ref"]).strip()
+    cur_add, cur_del = diff_lines(repo, merge_base, snapshot_tree(repo, pack_dir))
+    return {
+        "base_add": sum(base_add.values()),
+        "base_del": sum(base_del.values()),
+        "add": sum(cur_add.values()),
+        "del": sum(cur_del.values()),
+        "churn": sum((cur_add - base_add).values()) + sum((cur_del - base_del).values()),
+    }
+
+
+def review_line(review: dict) -> str:
+    if "error" in review:
+        return f"unavailable ({review['error']})"
+    da, dd = review["add"] - review["base_add"], review["del"] - review["base_del"]
+    delta = f"{'+' if da >= 0 else '-'}{abs(da)}/{'-' if dd >= 0 else '+'}{abs(dd)}"
+    return (
+        f"baseline +{review['base_add']}/-{review['base_del']} -> current +{review['add']}/-{review['del']} "
+        f"(delta {delta}, review churn {review['churn']} LOC)"
+    )
 
 
 def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[str]:
@@ -602,12 +739,30 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     base = getattr(args, "check_test_bar", None)
     if base:
         failures += test_bar_failures(args.repo, base, data.get("test_justification"))
+    review = None
+    limit = getattr(args, "max_review_churn", None)
+    if data.get("review_baseline"):
+        try:
+            review = review_churn(args.repo, pack.dir, data["review_baseline"])
+        except (RuntimeError, KeyError) as exc:
+            review = {"error": str(exc)}
+        if limit is not None and "error" in review:
+            failures.append(f"review churn: {review['error']}")
+        elif limit is not None and review["churn"] > limit and not data.get("review_growth_justification"):
+            failures.append(
+                f"review churn {review['churn']} LOC is over --max-review-churn {limit} with no review-growth justification; "
+                "run proof-pack.py note --review-growth-justification \"<finding ids and why>\""
+            )
+    elif limit is not None:
+        failures.append("review churn: no baseline recorded; run proof-pack.py baseline --base <ref> before review starts")
     if required not in LEVELS:
         failures.append(f"required level {required!r} is not one of {', '.join(LEVELS)}")
     elif reached < level_index(required):
         got = LEVELS[reached] if reached >= 0 else "none"
         failures.append(f"level {required} required, reached {got}")
     return {
+        "review": review,
+        "review_justification": data.get("review_growth_justification"),
         "task": data.get("task", ""),
         "head": head,
         "required": required,
@@ -644,6 +799,10 @@ def markdown(report: dict) -> str:
         lines.append("| - | - | no evidence recorded | - |")
     if report.get("justification"):
         lines += ["", f"**Test justification:** {cell(report['justification'], 300)}"]
+    if report.get("review"):
+        lines += ["", f"**Review churn:** {review_line(report['review'])}"]
+    if report.get("review_justification"):
+        lines += ["", f"**Review growth justification:** {cell(report['review_justification'], 300)}"]
     for block in report["blocked"]:
         lines += ["", f"**Blocked:** {block['surface']} ({block.get('class')}): {cell(block.get('reason', ''), 160)}"]
     if report["failures"]:
@@ -662,6 +821,8 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
             print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['id']} {row['level']} {cell(row['what'], 60)}: {row['result']}")
         if report.get("justification"):
             print(f"test justification: {report['justification']}")
+        if report.get("review"):
+            print(f"review churn: {review_line(report['review'])}")
         for block in report["blocked"]:
             print(f"blocked {block['id']}: {block['surface']} ({block.get('class')})")
         for failure in report["failures"]:
@@ -698,9 +859,15 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
     r.set_defaults(func=cmd_run)
 
-    n = sub.add_parser("note", parents=[common], help="record a test justification")
-    n.add_argument("--test-justification", required=True)
+    n = sub.add_parser("note", parents=[common], help="record a test or review-growth justification (at least one)")
+    n.add_argument("--test-justification")
+    n.add_argument("--review-growth-justification", help="why review added code; cite the finding ids (S1, CX-1) it answers")
     n.set_defaults(func=cmd_note)
+
+    bl = sub.add_parser("baseline", parents=[common], help="record the pre-review non-test diff snapshot")
+    bl.add_argument("--base", required=True, help="symbolic base ref, such as origin/main")
+    bl.add_argument("--force", action="store_true", help="replace an existing baseline")
+    bl.set_defaults(func=cmd_baseline)
 
     a = sub.add_parser("attach", parents=[common], help="record an artifact file")
     a.add_argument("path")
@@ -723,6 +890,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--level", choices=LEVELS, help="override the required level")
     v.add_argument("--allow-blocked", action="store_true", help="list blocked surfaces without failing")
     v.add_argument("--check-test-bar", metavar="BASE_REF", help="fail on test-bar violations in the added lines of BASE_REF...HEAD")
+    v.add_argument("--max-review-churn", type=int, metavar="N", help="fail when review churn passes N LOC without a review-growth justification")
     v.add_argument("--markdown", action="store_true", help="print a PR-ready summary")
     v.set_defaults(func=cmd_verify)
     return parser
