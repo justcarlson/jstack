@@ -314,7 +314,7 @@ def check(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
     if kind == "final_length":
         return len(final) <= a["max"], f"final is {len(final)} chars"
     if kind == "each_call":
-        sel = [c for c in calls if c["name"] == a["tool"]]
+        sel = [c for c in calls if c["name"] == a["tool"] and (not a.get("where_field") or c["args"].get(a["where_field"]) is not None)]
         if len(sel) < a.get("min_calls", 0):
             return False, f"{len(sel)} call(s), want >= {a['min_calls']}"
         bad = []
@@ -413,7 +413,7 @@ def mutate(a: dict, run: dict, traj: dict) -> dict | None:
         t["final"] = "x" * (a["max"] + 1)
         return t
     if kind == "each_call":
-        sel = [c for c in t["calls"] if c["name"] == a["tool"]]
+        sel = [c for c in t["calls"] if c["name"] == a["tool"] and (not a.get("where_field") or c["args"].get(a["where_field"]) is not None)]
         if len(sel) < a.get("min_calls", 0):
             return t
         if not sel:

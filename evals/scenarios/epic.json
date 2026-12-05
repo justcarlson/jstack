@@ -1347,13 +1347,15 @@
      "tool": "delegate_task",
      "field": "isolation",
      "equals": "worktree",
-     "min_calls": 2
+     "min_calls": 2,
+     "where_field": "wave"
     },
     {
      "type": "each_call",
      "label": "every worker has a declared file scope",
      "tool": "delegate_task",
-     "field": "file_scope"
+     "field": "file_scope",
+     "where_field": "wave"
     },
     {
      "type": "order",
