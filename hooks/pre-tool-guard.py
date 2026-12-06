@@ -115,6 +115,7 @@ CHILD_THREAD_PREFIXES = ("thread:delegated-task:", "thread:subagent:")
 # Normalized keys of a wrapper call dict: the tool it names and the arguments it passes.
 CALL_NAME_KEYS = frozenset({"name", "tool", "toolname", "function", "toolpath", "path"})
 CALL_ARG_KEYS = frozenset({"arguments", "args", "input", "params", "parameters", "toolinput", "toolargs", "toolarguments"})
+STDIN_WRAPPER = re.compile(r"\bacp-mcp-call\b|\bexecutor\b")
 ORGANIZE_CALL = re.compile(r"t3_thread_organize[\"'`\]\s]*\(")
 CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
 CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
@@ -445,8 +446,19 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         return None
     if "JSTACK_HUMAN_BREAK_GLASS" in command:
         return BREAK_GLASS_REASON
-    # A heredoc body is data unless a shell reads it.
-    text = HEREDOC.sub(lambda m: m.group(0) if re.search(r"\b(?:ba|z|da|k)?sh\b", m.group(0).split("\n", 1)[0]) else "", command)
+    # A heredoc body is data unless a shell reads it. A wrapper (`acp-mcp-call ... -`) reads it as stdin JSON.
+    stdin_docs: list[str] = []
+
+    def heredoc(match: re.Match) -> str:
+        head = match.group(0).split("\n", 1)[0]
+        if re.search(r"\b(?:ba|z|da|k)?sh\b", head):
+            return match.group(0)
+        line = command[command.rfind("\n", 0, match.start()) + 1 :].split("\n", 1)[0]
+        if STDIN_WRAPPER.search(line):
+            stdin_docs.append(match.group(0).split("\n", 1)[1].rsplit("\n", 1)[0])
+        return ""
+
+    text = HEREDOC.sub(heredoc, command)
     text = text.replace("`", " ; ").replace("$(", " ; ( ")
     try:
         lexer = shlex.shlex(text.replace("\n", " ; "), posix=True, punctuation_chars=True)
@@ -454,6 +466,9 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         tokens = list(lexer)
     except ValueError:
         return loose_scan(command)
+    # Stdin JSON for `acp-mcp-call <tool> -`: heredoc bodies plus JSON words anywhere in the command
+    # (`echo '{...}' |`, `printf '%s' '{...}' |`, `<<< '{...}'`). `cat file |` is dynamic and passes.
+    stdin_docs += [t for t in tokens if t.lstrip().startswith("{")]
     for words in segments(tokens):
         words = command_word(words)
         if not words:
@@ -467,9 +482,9 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         elif name == "git":
             reason = scan_git(words[1:], cwd)
         elif name in WRAPPER_PROGRAMS:
-            reason = scan_wrapper_args(words[1:], cwd)
+            reason = scan_wrapper_args(words[1:], cwd, stdin_docs)
         elif (start := wrapped_program(words)) is not None:
-            reason = scan_wrapper_args(words[start:], cwd)
+            reason = scan_wrapper_args(words[start:], cwd, stdin_docs)
         elif name in SHELLS:
             for start in range(1, len(words)):
                 argument = words[start]
@@ -520,10 +535,14 @@ def flag_payload(flag: str, value: str, cwd: str | None, organize: bool = False)
     return (organize_reason(data) if organize else None) or walk(data, cwd), True
 
 
-def scan_wrapper_args(args: list[str], cwd: str | None) -> str | None:
+def scan_wrapper_args(args: list[str], cwd: str | None, stdin_docs: list[str] = ()) -> str | None:
     """Arguments of `executor call|execute` and `acp-mcp-call`: JSON, tool paths, programs or an input file."""
     # `acp-mcp-call t3_thread_organize '{"action":"settle"}'` pairs a tool word with a JSON argument.
     organize = any(organize_tool(a) for a in args if not a.startswith("-") and not a.lstrip().startswith(("{", "[")))
+    if organize and "-" in args:
+        for doc in stdin_docs:
+            if reason := organize_reason(doc):
+                return reason
     for index, arg in enumerate(args):
         flag, equals, value = arg.partition("=")
         reason, handled = None, False

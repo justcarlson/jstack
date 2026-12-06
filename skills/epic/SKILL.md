@@ -55,6 +55,6 @@ Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `
 ## Traps
 
 - `full send` is not the epic trigger. It belongs to each deliverable.
-- Never run Stages 3–6 from an unpinned Main thread.
+- Never run Stages 3–6 from an unpinned Main thread outside `t3-slack-inbox`.
 - Never run two Orchestrators at once for the same epic. Resume after a wake only once the prior Orchestrator run ended.
 - Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.

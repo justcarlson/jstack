@@ -1,0 +1,53 @@
+Replace the T3 Code thread-settle rules in babysit-pr, full-send, and full-stop
+with a no-self-settle rule: an agent never settles or archives its own thread
+(local jstack patch, applies on top of patches/01..14; no upstream PR). The
+pre-tool-guard hook enforces it.
+
+diff --git c/skills/babysit-pr/SKILL.md w/skills/babysit-pr/SKILL.md
+index bc5b6ec..939189b 100644
+--- c/skills/babysit-pr/SKILL.md
++++ w/skills/babysit-pr/SKILL.md
+@@ -119,11 +119,7 @@ check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
+ that landed after the last green run touch this PR's files. Rebase, push, and
+ wait for green again.
+ 
+-In T3 Code, once you merge every owned PR and no open PR, blocker, or pin
+-remains (check `t3_thread_list` for `pinned`), settle this thread last
+-(`t3_thread_organize`, `action: "settle"`, no `threadId`) unless a parent
+-workflow such as `epic` owns this thread's settle; delegated children never
+-settle. If you stop without merging, leave the thread unsettled.
++In T3 Code, never settle or archive your own thread. Leave it open for the user.
+ 
+ ## Layer-2 worker
+ 
+diff --git c/skills/full-send/SKILL.md w/skills/full-send/SKILL.md
+index dabe89e..cc4a33d 100644
+--- c/skills/full-send/SKILL.md
++++ w/skills/full-send/SKILL.md
+@@ -44,11 +44,9 @@ system approval prompts.
+    user.
+ 
+ Stay active from step 1 to step 7 using `babysit-pr`'s watcher
+-(`watch_pull_request` in T3 Code). In T3 Code, once every owned PR merges with
+-no open PR, blocker, question, or user pin left (check `t3_thread_list` for
+-`pinned`), settle this thread last (`t3_thread_organize`, `action: "settle"`,
+-no `threadId`). Delegated children never settle. If stopping before merge, call
+-`unwatch_pull_request` and do not settle.
++(`watch_pull_request` in T3 Code). In T3 Code, never settle or archive your own
++thread; leave it open for the user. If stopping before merge, call
++`unwatch_pull_request`.
+ 
+ ## Proof
+ 
+diff --git c/skills/full-stop/SKILL.md w/skills/full-stop/SKILL.md
+index 8196e76..c4905cd 100644
+--- c/skills/full-stop/SKILL.md
++++ w/skills/full-stop/SKILL.md
+@@ -41,6 +41,6 @@ without the user. If someone else merged it, report that instead.
+   needed. Follow full-send's rules for asking the user.
+ 
+ In T3 Code, call `unwatch_pull_request` before the handoff or a question, and
+-do not settle this thread: the user merges from it.
++never settle or archive this thread: the user merges from it.
+ Report the PR link, final head, verdict, proof, reviewer outcome, and remaining
+ risks. State whether the PR is still open and unmerged.

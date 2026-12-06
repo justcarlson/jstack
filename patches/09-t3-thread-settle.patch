@@ -1,22 +1,25 @@
-Add explicit T3 Code no-self-settle rules to babysit-pr, full-send, and full-stop:
-an agent never settles or archives its own thread (local jstack patch, applies
-on top of patches/01..08; no upstream PR). The pre-tool-guard hook enforces it.
+Add explicit T3 Code thread-settle rules to babysit-pr, full-send, and full-stop
+(local jstack patch, applies on top of patches/01..08; no upstream PR).
 
 diff --git c/skills/babysit-pr/SKILL.md w/skills/babysit-pr/SKILL.md
 index be160f1..e06c36f 100644
 --- c/skills/babysit-pr/SKILL.md
 +++ w/skills/babysit-pr/SKILL.md
-@@ -116,3 +116,5 @@ otherwise report that the PR is ready. Right before a merge, run `git fetch` and
+@@ -116,3 +116,9 @@ otherwise report that the PR is ready. Right before a merge, run `git fetch` and
  check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
  that landed after the last green run touch this PR's files. Rebase, push, and
  wait for green again.
 +
-+In T3 Code, never settle or archive your own thread. Leave it open for the user.
++In T3 Code, once you merge every owned PR and no open PR, blocker, or pin
++remains (check `t3_thread_list` for `pinned`), settle this thread last
++(`t3_thread_organize`, `action: "settle"`, no `threadId`) unless a parent
++workflow such as `epic` owns this thread's settle; delegated children never
++settle. If you stop without merging, leave the thread unsettled.
 diff --git c/skills/full-send/SKILL.md w/skills/full-send/SKILL.md
 index cfee388..341d102 100644
 --- c/skills/full-send/SKILL.md
 +++ w/skills/full-send/SKILL.md
-@@ -56,11 +56,10 @@ one appears.
+@@ -56,11 +56,13 @@ one appears.
  7. **Report** in your final message: the PR link, the merge commit, your proof,
     and each decision you made for the user.
  
@@ -27,12 +30,15 @@ index cfee388..341d102 100644
 -`unwatch_pull_request` first.
 +Stay active from step 1 to step 7. Ending a turn without a watcher stops the
 +work. Wait with the watcher from `babysit-pr` (`watch_pull_request` in T3 Code).
-+In T3 Code, never settle or archive your own thread; leave it open for the user.
-+If you stop before merge, call `unwatch_pull_request`.
++In T3 Code, once every owned PR merges with no open PR, blocker, question, or
++user pin left (check `t3_thread_list` for `pinned`), settle this thread last
++(`t3_thread_organize`, `action: "settle"`, no `threadId`). Delegated children
++never settle. If you stop before merge, call `unwatch_pull_request` and do not
++settle.
  
  ## Proof
  
-@@ -107,8 +106,7 @@ it is waiting: `AskUserQuestion` in Claude Code, `request_user_input` in Codex,
+@@ -107,8 +109,7 @@ it is waiting: `AskUserQuestion` in Claude Code, `request_user_input` in Codex,
  or the question tool your harness has. Put all the context in the question:
  the PR link, what blocks you, and the options with your recommendation first.
  
@@ -65,6 +71,6 @@ index 9ea7737..20ce309 100644
  
 -In T3 Code, call `unwatch_pull_request` before the handoff or a question.
 +In T3 Code, call `unwatch_pull_request` before the handoff or a question, and
-+never settle or archive this thread: the user merges from it.
++do not settle this thread: the user merges from it.
  Report the PR link, final head, verdict, proof, reviewer outcome, and remaining
  risks. State whether the PR is still open and unmerged.
