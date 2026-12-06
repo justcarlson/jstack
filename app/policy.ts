@@ -5,9 +5,9 @@ import type { VerifiedProof } from "./proof"
 /** GitHub Actions. A required check counts only when this app owns the run. */
 export const ACTIONS_APP_ID = 15368
 
-/** Where a repo's gate lives: the one required check, and how strict its branch rules are. */
+/** Where a repo's gate lives: the one required check (or `null` for a 0-CI repo), and how strict its branch rules are. */
 export interface RepoRule {
-  readonly check: string
+  readonly check: string | null
   readonly integrationId: number
   /** `strict` repos need the branch up to date: a `behind` PR is updated, then waits. */
   readonly strict: boolean
@@ -42,7 +42,7 @@ export interface PolicyConfig {
   readonly protectedExtra: ReadonlyArray<RegExp>
 }
 
-/** Merge an overlay's rules and protected globs over the public defaults. A repo not listed fails closed to Tier 2. */
+/** Merge an overlay's rules (`owner/repo` or `owner/*`) and protected globs over the public defaults. Unknown owners fail closed to Tier 2. */
 export const makePolicy = (overlay?: {
   readonly repoRules?: Readonly<Record<string, RepoRule>> | undefined
   readonly extraProtectedGlobs?: ReadonlyArray<string> | undefined
@@ -51,7 +51,21 @@ export const makePolicy = (overlay?: {
   protectedExtra: (overlay?.extraProtectedGlobs ?? []).map(globToRegExp),
 })
 
-export const ruleFor = (policy: PolicyConfig, repo: string): RepoRule | undefined => policy.repoRules[repo]
+const VALID_REPO = /^[a-z0-9._-]+\/[a-z0-9._-]+$/i
+
+/** Resolve a rule for `owner/repo`: an exact match beats an `owner/*` wildcard (case-insensitively). Unknown owners return `undefined`. */
+export const ruleFor = (policy: PolicyConfig, repo: string): RepoRule | undefined => {
+  if (!VALID_REPO.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) return undefined
+  const lower = repo.toLowerCase()
+  const ownerWild = `${lower.slice(0, lower.indexOf("/"))}/*`
+  let wildcard: RepoRule | undefined
+  for (const [key, rule] of Object.entries(policy.repoRules)) {
+    const k = key.toLowerCase()
+    if (k === lower) return rule
+    if (k === ownerWild) wildcard = rule
+  }
+  return wildcard
+}
 
 // ---------------------------------------------------------------------------
 // Risk tiers
@@ -92,7 +106,7 @@ const JSTACK_ONLY = JSTACK_ONLY_GLOBS.map(globToRegExp)
 export const isProtectedPath = (policy: PolicyConfig, repo: string, path: string): boolean =>
   PROTECTED.some((re) => re.test(path)) ||
   policy.protectedExtra.some((re) => re.test(path)) ||
-  (repo.endsWith("/jstack") && JSTACK_ONLY.some((re) => re.test(path)))
+  (repo.toLowerCase().endsWith("/jstack") && JSTACK_ONLY.some((re) => re.test(path)))
 
 const DOCS = /(^|\/)(docs?|README[^/]*)(\/|$)|\.(md|mdx|txt)$/i
 
@@ -218,8 +232,18 @@ export const checkStates = (seen: Readonly<Record<string, CheckSeen>>): Readonly
 export const isSelfRun = (appId: number | null | undefined, name: string, selfAppId: number | undefined): boolean =>
   name === "jstack/policy" || (selfAppId !== undefined && appId === selfAppId)
 
-/** The state of the repo's required check: only the run of the named app counts. */
+/** The state of the repo's required check: only the run of the named app counts. A 0-CI repo (`check: null`) passes unless a run of `integrationId` is failing or pending. */
 export const requiredCheckState = (rule: RepoRule, checks: Readonly<Record<string, string>>): "success" | "pending" | "failure" => {
+  if (rule.check === null) {
+    const prefix = `${rule.integrationId}:`
+    let pending = false
+    for (const [key, state] of Object.entries(checks)) {
+      if (!key.startsWith(prefix)) continue
+      if (state === "pending") pending = true
+      else if (!NON_FAILING.has(state)) return "failure"
+    }
+    return pending ? "pending" : "success"
+  }
   const seen = checks[checkKey(rule.integrationId, rule.check)]
   if (seen === undefined || seen === "pending") return "pending"
   return NON_FAILING.has(seen) ? "success" : "failure"
@@ -252,12 +276,13 @@ export const settle = (input: {
   }
   if (rule === undefined) return { state: "blocked", nextAction: "this repo has no required-check rule; a human decides the merge" }
   const ci = requiredCheckState(rule, input.signals.checks)
-  if (ci === "failure") return { state: "blocked", nextAction: `fix the failing ${rule.check} check, then push and re-prove` }
+  const label = rule.check ?? "CI"
+  if (ci === "failure") return { state: "blocked", nextAction: `fix the failing ${label} check, then push and re-prove` }
   if (rule.requireConversationResolution && input.signals.threadsUnresolved > 0) {
     return { state: "blocked", nextAction: "resolve the open review threads" }
   }
   if (ci === "success") return { state: "ready", nextAction: "call merge_guarded" }
-  return { state: "open", nextAction: `wait for the ${rule.check} check` }
+  return { state: "open", nextAction: `wait for the ${label} check` }
 }
 
 // ---------------------------------------------------------------------------
@@ -265,8 +290,8 @@ export const settle = (input: {
 // ---------------------------------------------------------------------------
 
 /**
- * Capability token: `GitHubGateway.squashMerge` accepts one in place of a human gate. Only
- * `clearByPolicy` mints it, and only for a Tier 0 or 1 PR whose proof, checks and reviews all pass.
+ * Capability token: `GitHubGateway.squashMerge` demands one. Only `clearByPolicy` mints it, and
+ * only for a Tier 0 or 1 PR whose proof, checks and reviews all pass. Tier 2 merges natively in GitHub.
  */
 const PolicyClearanceSchema = Schema.Struct({
   headSha: Schema.String,
@@ -282,7 +307,7 @@ export const mergeBlockers = (input: {
 }): ReadonlyArray<string> => {
   const blockers: string[] = []
   const ci = requiredCheckState(input.rule, input.signals.checks)
-  if (ci !== "success") blockers.push(`required check ${input.rule.check} is ${ci}`)
+  if (ci !== "success") blockers.push(`required check ${input.rule.check ?? "CI"} is ${ci}`)
   if (reviewState(input.signals.reviews) === "changes_requested") blockers.push("a reviewer requested changes")
   if (input.rule.requireConversationResolution && input.signals.threadsUnresolved > 0) {
     blockers.push(`${input.signals.threadsUnresolved} review thread(s) are unresolved`)
@@ -290,7 +315,7 @@ export const mergeBlockers = (input: {
   return blockers
 }
 
-/** Mint a clearance for a Tier 0 or 1 PR. `none` when any gate is open or the tier is 2. */
+/** Mint a clearance for a Tier 0 or 1 PR. `none` when the tier is 2. */
 export const clearByPolicy = (input: {
   readonly tier: RiskTier
   readonly proof: VerifiedProof

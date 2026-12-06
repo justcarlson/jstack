@@ -1154,7 +1154,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--run", action="store_true", help="run the charter's holdout command")
     sp.add_argument("--timeout", type=int, default=600)
     add("status", cmd_status, "summarize the run")
-    add("report-data", cmd_report, "series for plan charts and the TUI")
+    add("report-data", cmd_report, "series for plan charts")
     add("self-test", cmd_self_test, "hermetic black-box test of every command")
     return p
 

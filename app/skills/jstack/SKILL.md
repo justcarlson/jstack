@@ -1,6 +1,6 @@
 ---
 name: jstack
-description: Run epics through plan, taste showcase, server-verified proof and a risk-tiered guarded merge, and keep hill-climb state. Use to start an epic, advance its stage, steer it, lint a PR body, submit a proof pack, clear a Tier-2 gate, merge a PR, or record a climb.
+description: Run epics through plan, taste showcase, server-verified proof and a risk-tiered guarded merge, and keep hill-climb state. Use to start an epic, advance its stage, steer it, lint a PR body, submit a proof pack, merge a Tier 0 or 1 PR, or record a climb.
 ---
 
 # jstack
@@ -11,7 +11,7 @@ Every tool answers `{ ok, value }` or `{ ok: false, error: { tag, message } }`. 
 
 Epics:
 - `start_epic`: create an epic with one wave. Give each task a `surface` (`ui` or `backend`) and the epic a `mode` (`default` or `full_auto`). Overlapping `file_scope` is refused. Optional `orchestrator_thread_id`, `main_thread_id` and `environment_id` tell jstack which T3 threads to wake.
-- `status`: read the board. The `view` input picks the part: `epic` (default; stage, tasks, open decisions, newest steer `notes`), `all`, `epics`, `waves`, `inbox` (decisions that wait for a human), `taste` (the round; families stay hidden until the pick) or `pr` (`repo`, `pr_number`: tier, proof, checks, threads). Omit `epic_id` for the newest active epic.
+- `status`: read the board. The `view` input picks the part: `epic` (default; stage, tasks, newest steer `notes`), `all`, `epics`, `waves`, `taste` (the round; families stay hidden until the pick) or `pr` (`repo`, `pr_number`: tier, proof, checks, threads). Omit `epic_id` for the newest active epic.
 - `steer`: record a decision. Send the `rev` you last read; a stale `rev` is refused.
 - `advance_epic`: apply one lifecycle event: `plan_published`, `council_round`, `approve_plan`, `log_decision`, `attempt_failed`, `record_premise`, `hard_gate`, `blocked`, `wave_done`, `pause`, `resume`, `abort`. Returns the stage and any wake. It takes the same optional thread ids as `start_epic`.
 
@@ -24,8 +24,7 @@ Taste:
 Proof and merge:
 - `lint_pr`: check a PR body for `## Summary`, `## Evidence`, `## Merge Danger` and a last `Created with` line.
 - `submit_proof`: send the whole proof packet (`pack_json`) and its step logs (`artifacts`) for the live head. The server recomputes every SHA-256, the step heads and the level. A packet for any other head is refused.
-- `merge_guarded`: squash-merge. The server classifies the PR into a risk tier. Tier 0 and 1 merge on a verified proof for the live head and green required checks. Tier 2 (protected paths, an unknown repo, a failed lint) opens a gate and waits for a human. A strict repo that is behind its base is updated first. Open review threads block where the repo asks for it.
-- `resolve_gate`: a human clears or denies a gate. It is bound to one PR and head. It needs a verified human operator (a signed-in person with a personal operator token). Any other caller, an agent included, is denied. `allow_without_proof` clears a head that has no proof pack; the override is audited.
+- `merge_guarded`: squash-merge. The server classifies the PR into a risk tier. Tier 0 and 1 merge on a verified proof for the live head and green required checks. Tier 2 (protected paths, an unknown repo, a failed lint) returns `requires_human_merge` with the PR URL; the `jstack/policy` check is `action_required` and a repo admin merges natively in GitHub. A strict repo that is behind its base is updated first. Open review threads block where the repo asks for it.
 
 Hill climb (state for the `hill-climb` skill; the engine stays in `climb.py`):
 - `start_climb`: open a climb with a charter hash, a goal, a locked metric (`metric_direction` `maximize` or `minimize`), a `mode` (`ratchet`, `pareto_island`, `two_timescale`) and a `budget_rungs` cap.
@@ -40,6 +39,6 @@ Hill climb (state for the `hill-climb` skill; the engine stays in `climb.py`):
 2. A `ui` task shows `launch_taste_showcase` before its wave.
 3. Open the PR, then `lint_pr`.
 4. Run `proof-pack.py verify` and send the packet with `submit_proof`.
-5. `merge_guarded`. On Tier 2 a human runs `resolve_gate`, and the merge follows.
+5. `merge_guarded`. On Tier 2 it returns `requires_human_merge`, and a human merges in GitHub.
 
 A push changes the head. Prove it again before you merge.

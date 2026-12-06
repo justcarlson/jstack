@@ -75,7 +75,8 @@ Merge with the method the repo uses. Check the allowed methods and recent merged
 PRs. If the repo uses a merge queue or auto-merge, stay until GitHub reports the
 PR as merged. With `tools.jstack` in the MCP catalog, merge only through
 `tools.jstack.merge_guarded`, after `submit_proof` for the live head. Tier 0 and
-1 merge with no click; Tier 2 needs a human `resolve_gate`. Never run
+1 merge with no click; Tier 2 returns
+`requires_human_merge`: a human merges it natively in GitHub. Never run
 `gh pr merge` then; the plugin hook blocks it. Otherwise merge through branch protection as
 configured. Never use `--admin`
 or other bypasses. You can ignore automated reviews that request "needs human

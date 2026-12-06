@@ -24,14 +24,6 @@ export class SameFamilyReviewError extends Schema.TaggedError<SameFamilyReviewEr
   },
 ) {}
 
-export class HumanGateRequiredError extends Schema.TaggedError<HumanGateRequiredError>()(
-  "HumanGateRequiredError",
-  {
-    decisionId: Schema.String,
-    message: Schema.String,
-  },
-) {}
-
 export class ScopeConflictError extends Schema.TaggedError<ScopeConflictError>()(
   "ScopeConflictError",
   {
@@ -84,7 +76,6 @@ export type JstackError =
   | ProofMissingError
   | ProofShaMismatchError
   | SameFamilyReviewError
-  | HumanGateRequiredError
   | ScopeConflictError
   | NotFoundError
   | InvalidInputError

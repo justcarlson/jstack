@@ -16,13 +16,13 @@ Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `file-pr`, `pr`,
 
 When `tools.jstack` is in the MCP catalog, route control-plane actions through it. Never track them only in chat or memory, and never run `gh pr merge` or `pull_request_merge`. Without the app, use the living plan, issues and `gh`.
 
-The surface is 10 tools: `lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`.
+The surface is headless: 9 core tools (`status`, `lint_pr`, `start_epic`, `steer`, `submit_proof`, `merge_guarded`, `advance_epic`, `launch_taste_showcase`, `pick_taste`) plus 5 climb tools. No UI, TUI or approval tool exists.
 
-- **Layer 0 (Main):** reads `status` only (stage, tasks, open decisions, steer notes). It never writes.
+- **Layer 0 (Main):** reads `status` only (stage, tasks, steer notes). It never writes.
 - **You (Layer 1):** `start_epic` at Stage 3 (one task per file scope), then `advance_epic` for stage events (`wave_done` closes a wave). `steer` needs the `rev` you last read from `status`. UI showcases use `launch_taste_showcase` and `pick_taste` ([taste-loop.md](taste-loop.md)). After the PR opens, run `lint_pr` on the body.
 - **Layer 2 workers:** no claims or leases. Each worker owns the file scope in its brief, runs `proof-pack.py verify`, then calls `submit_proof` with `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server checks the packet against the PR head, so a worker cannot self-certify. Tell each worker so in its brief.
 - **PR watch:** automatic. GitHub webhooks and `submit_proof` register the PR and track each head, so there is no watch call. A push voids proof: prove again.
-- **Merge:** `merge_guarded` is risk-tiered. Tier 0 and 1 merge by themselves once proof for the live head, checks and the `## Review ledger` pass. Tier 2 waits for one tap from a human, who runs `resolve_gate`. You never call `resolve_gate`. An approval prompt is not a wake.
+- **Merge:** `merge_guarded` is risk-tiered. Tier 0 and 1 merge by themselves once proof for the live head, checks and the `## Review ledger` pass. Tier 2 returns `requires_human_merge`: a repo admin merges natively in GitHub, and you never merge it. Report the PR URL. A GitHub merge click is not a wake.
 - **Reviews:** `council` and `sol-loop` record each verdict in the PR body `## Review ledger`. `lint_pr` and `merge_guarded` read it. No review tool exists.
 
 ## The 5 wake reasons

@@ -106,8 +106,6 @@ export interface Assessment {
 }
 
 export interface WatchOutcome extends Assessment {
-  /** The Tier 2 gate for this head, when one is open or cleared. */
-  readonly decisionId: string | undefined
   readonly checkPosted: boolean
 }
 
@@ -127,7 +125,7 @@ export class PrBabysitter extends Context.Service<
   {
     /**
      * Read the live PR, make sure one watch row exists for its head (older heads are dropped),
-     * hydrate signals, classify the risk tier, open or void the Tier 2 gate, and post the
+     * hydrate signals, classify and store the risk tier, and post the
      * `jstack/policy` Check Run. Any head the caller names is ignored: the live head wins.
      */
     readonly watch: (input: {
@@ -326,37 +324,34 @@ export class PrBabysitter extends Context.Service<
               ? { state: row.state, nextAction: settle({ state: row.state, rule: ruleFor(policy, input.repo), signals: signalsOf(row), draft: pull.draft }).nextAction, signals: signalsOf(row) }
               : yield* hydrate(row, pull)
           const found = yield* classification(input.repo, input.prNumber, pull)
-          const binding = { repo: input.repo, prNumber: input.prNumber, headSha: head, baseRef: pull.baseRef }
-          const epicId = input.taskId === undefined ? null : yield* store.taskEpic(input.taskId)
-          let decisionId: string | undefined
-          let checkPosted = false
-          if (found.tier === 2) {
-            decisionId = yield* store.openTierGate({ binding, tier: 2, paths: found.paths, epicId, taskId: input.taskId ?? row.task_id })
-            const gate = yield* store.mergeDecision(binding)
-            // A cleared gate has already posted its own success; do not undo it.
-            if (gate?.status !== "cleared") {
-              checkPosted = yield* post(input.repo, head, {
-                state: "action_required",
-                title: "Tier 2: a human must approve this merge",
-                summary: `${found.reasons.join("; ")}. Approve it with resolve_gate for ${head.slice(0, 7)}.`,
-              })
-            }
-          } else {
+          if (input.taskId !== undefined) yield* store.taskEpic(input.taskId)
+          yield* store.run(
+            "UPDATE pr_watches SET risk_tier = ?, protected_paths_json = ? WHERE id = ?",
+            found.tier,
+            encodeJson(found.paths),
+            row.id,
+          )
+          const taskId = input.taskId ?? row.task_id
+          if (pull.merged && taskId !== null) {
             const now = yield* store.stamp
-            yield* store.run(
-              "UPDATE decisions SET status = 'invalidated', auto_merge_pending = 0, resolved_at = ? WHERE kind = 'merge' AND status IN ('pending', 'cleared') AND repo = ? AND pr_number = ? AND (head_sha IS NOT ? OR base_ref IS NOT ? OR status = 'pending')",
-              now,
-              input.repo,
-              input.prNumber,
-              head,
-              pull.baseRef,
-            )
-            checkPosted = yield* post(input.repo, head, {
-              state: "in_progress",
-              title: `Tier ${found.tier}: waiting on proof and checks`,
-              summary: hydrated.nextAction,
-            })
+            yield* store.run("UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?", now, taskId)
           }
+          // Tier 2 has no gate: agents are blocked, and a repo admin merges natively in GitHub.
+          const checkPosted = yield* post(
+            input.repo,
+            head,
+            found.tier === 2
+              ? {
+                  state: "action_required",
+                  title: "Tier 2: merge natively in GitHub",
+                  summary: `${found.reasons.join("; ")}. Agents are blocked; a repo admin merges this PR natively in GitHub at https://github.com/${input.repo}/pull/${input.prNumber} for ${head.slice(0, 7)}.`,
+                }
+              : {
+                  state: "in_progress",
+                  title: `Tier ${found.tier}: waiting on proof and checks`,
+                  summary: hydrated.nextAction,
+                },
+          )
           return {
             repo: input.repo,
             prNumber: input.prNumber,
@@ -369,7 +364,6 @@ export class PrBabysitter extends Context.Service<
             nextAction: hydrated.nextAction,
             watchId: row.id,
             taskId: input.taskId ?? row.task_id,
-            decisionId,
             checkPosted,
           } satisfies WatchOutcome
         })
@@ -426,17 +420,15 @@ export class PrBabysitter extends Context.Service<
                 repo,
                 pull.number,
               )
-              // A closed, unmerged PR can no longer be cleared by any earlier approval.
-              if (pull.merged !== true) {
-                yield* store.run(
-                  "UPDATE decisions SET status = 'invalidated', auto_merge_pending = 0, resolved_at = ? WHERE kind = 'merge' AND status IN ('pending', 'cleared') AND repo = ? AND pr_number = ?",
-                  now,
-                  repo,
-                  pull.number,
-                )
-              }
               const row = touched[0]
               if (row === undefined) return yield* notWatched(repo, `#${pull.number}`)
+              if (pull.merged === true) {
+                for (const item of touched) {
+                  if (item.task_id !== null) {
+                    yield* store.run("UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?", now, item.task_id)
+                  }
+                }
+              }
               return outcome(row, state, "none: the PR is finished")
             }
             const reclassify =

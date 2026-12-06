@@ -1,12 +1,11 @@
 {
   "name": "jstack-workspace",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "workspaces": [
     "app",
-    "app-dev",
-    "tui"
+    "app-dev"
   ],
   "overrides": {
     "effect": "4.2.0"

@@ -2,7 +2,7 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { GitHubError, InvalidInputError } from "./errors"
 import type { PolicyClearance } from "./policy"
 import type { VerifiedProof } from "./proof"
-import type { ExecutorCtx, GateClearance, GithubAuth } from "./store"
+import type { ExecutorCtx, GithubAuth } from "./store"
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const SHA = /^[0-9a-f]{7,64}$/i
@@ -294,15 +294,15 @@ export class GitHubGateway extends Context.Service<
       check: PolicyCheck,
     ) => Effect.Effect<void, GitHubError | InvalidInputError>
     /**
-     * Squash-merge `proof.headSha`. A verified proof and a clearance (a human gate or a Tier 0/1
-     * policy pass) are required; neither can be built outside this app. GitHub refuses the merge
-     * itself when the head moved after the proof.
+     * Squash-merge `proof.headSha`. A verified proof and a `PolicyClearance` are required. Only a
+     * Tier 0/1 policy pass mints one, so this app can never merge a Tier 2 PR. GitHub refuses the
+     * merge itself when the head moved after the proof.
      */
     readonly squashMerge: (
       repo: string,
       pr: number,
       proof: VerifiedProof,
-      clearance: GateClearance | PolicyClearance,
+      clearance: PolicyClearance,
       title?: string,
     ) => Effect.Effect<{ readonly sha: string }, GitHubError | InvalidInputError>
   }
@@ -515,7 +515,7 @@ export class GitHubGateway extends Context.Service<
           repo: string,
           pr: number,
           proof: VerifiedProof,
-          _clearance: GateClearance | PolicyClearance,
+          _clearance: PolicyClearance,
           title?: string,
         ) {
           const path = yield* pullPath(repo, pr)

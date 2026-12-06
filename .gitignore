@@ -10,5 +10,3 @@ __pycache__/
 node_modules/
 .proof/
 .distill/
-dist-ui/
-dist-ui-executor/

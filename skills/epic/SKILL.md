@@ -48,7 +48,7 @@ Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `
 
 ## jstack app
 
-When `tools.jstack` is in the MCP catalog, the control plane has 10 tools: `lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`. Epic state lives there, not in chat or a memory store (the Engram epic workstreams are retired). Layer 0 reads `status` only. Layer 1 owns the writes. Layer 2 workers only `submit_proof`. PRs are watched automatically. Details are in `references/orchestrator.md`. Without the app, use the plan and issues.
+When `tools.jstack` is in the MCP catalog, the headless control plane has 14 tools: 9 core (`status`, `lint_pr`, `start_epic`, `steer`, `submit_proof`, `merge_guarded`, `advance_epic`, `launch_taste_showcase`, `pick_taste`) and 5 climb tools. Epic state lives there, not in chat or a memory store (the Engram epic workstreams are retired). Layer 0 reads `status` only. Layer 1 owns the writes. Layer 2 workers only `submit_proof`. PRs are watched automatically. Details are in `references/orchestrator.md`. Without the app, use the plan and issues.
 
 ## References
 

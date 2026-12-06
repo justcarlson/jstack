@@ -160,18 +160,6 @@ export class ProofVerifier extends Context.Service<
       readonly packJson: string
       readonly files: ReadonlyArray<ProofFile>
     }) => Effect.Effect<ProofResult, InvalidInputError | ProofShaMismatchError | GitHubError | StoreError>
-    /**
-     * Record a human's decision to merge a head without a proof pack (Dependabot, a hotfix). Only
-     * `resolve_gate` calls it, after the human check, and it is bound to the exact live head.
-     */
-    readonly override: (input: {
-      readonly repo: string
-      readonly prNumber: number
-      readonly headSha: string
-      readonly taskId?: string | undefined
-      readonly by: string
-      readonly note: string
-    }) => Effect.Effect<string, InvalidInputError | ProofShaMismatchError | GitHubError | StoreError>
   }
 >()("jstack/ProofVerifier") {
   static layer: Layer.Layer<ProofVerifier, never, EpicStore | GitHubGateway> = Layer.effect(
@@ -408,39 +396,7 @@ export class ProofVerifier extends Context.Service<
         return { packetId, verified, level, headSha: head, failures, summary }
       })
 
-      const override = Effect.fn("jstack.overrideProof")(function* (input: {
-        readonly repo: string
-        readonly prNumber: number
-        readonly headSha: string
-        readonly taskId?: string | undefined
-        readonly by: string
-        readonly note: string
-      }) {
-        const live = yield* github.headSha(input.repo, input.prNumber)
-        if (live !== input.headSha) {
-          return yield* new ProofShaMismatchError({
-            subject: `${input.repo}#${input.prNumber}`,
-            expected: live,
-            actual: input.headSha,
-            message: `the head moved to ${live}; the override named ${input.headSha}`,
-          })
-        }
-        const packetId = yield* store.newId
-        const now = yield* store.stamp
-        yield* store.run(
-          "INSERT INTO proof_packets (id, task_id, repo, pr_number, head_sha, verified, level, summary, created_at) VALUES (?, ?, ?, ?, ?, 1, 'override', ?, ?)",
-          packetId,
-          input.taskId ?? null,
-          input.repo,
-          input.prNumber,
-          input.headSha,
-          `human override by ${input.by}${input.note === "" ? "" : `: ${input.note}`}`,
-          now,
-        )
-        return packetId
-      })
-
-      return ProofVerifier.of({ verify, submit, override })
+      return ProofVerifier.of({ verify, submit })
     }),
   )
 }

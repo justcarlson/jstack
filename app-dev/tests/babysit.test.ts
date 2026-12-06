@@ -3,7 +3,9 @@ import { Effect } from "effect"
 import { PrBabysitter } from "../../app/babysit"
 import { InvalidInputError } from "../../app/errors"
 import { verifyGithubSignature } from "../../app/github"
-import { green, REPO, SELF_APP, sign, STRICT_REPO, world } from "./helpers"
+import { ruleFor } from "../../app/policy"
+import { EpicStore } from "../../app/store"
+import { green, policy, REPO, SELF_APP, sign, STRICT_REPO, world } from "./helpers"
 
 const SECRET = "hook-secret"
 const repository = { full_name: REPO }
@@ -23,7 +25,6 @@ describe("PrBabysitter", () => {
       for (const [body, header] of [["{}", undefined], ["{}", sign("{}", "other")], ['{"a":1}', sign("{}", SECRET)]] as const)
         expect(yield* Effect.flip(verifyGithubSignature(body, header, SECRET))).toBeInstanceOf(InvalidInputError)
     }))
-
   it.effect("hydrates from live GitHub: a green required check and no change request is ready at once", () => {
     const { layer } = world("h1", { checkRuns: [green(), green("lint", 2)], reviews: [{ login: "bob", state: "approved", commitId: "h1" }] })
     return Effect.gen(function* () {
@@ -60,24 +61,26 @@ describe("PrBabysitter", () => {
       const babysitter = yield* PrBabysitter
       const first = yield* babysitter.watch({ repo: STRICT_REPO, prNumber: 7 })
       expect([first.state, first.signals.threadsUnresolved]).toEqual(["blocked", 1])
-      fake.headSha = "h2"
-      fake.threads = []
-      fake.checkRuns = []
+      fake.headSha = "h2"; fake.threads = []; fake.checkRuns = []
       const next = yield* babysitter.watch({ repo: STRICT_REPO, prNumber: 7 })
       expect([next.watchId !== first.watchId, next.headSha, next.state]).toEqual([true, "h2", "open"])
       expect(sql.exec("SELECT head_sha FROM pr_watches").toArray()).toEqual([{ head_sha: "h2" }])
     }).pipe(Effect.provide(layer))
   })
-
-  it.effect("fails closed to Tier 2 on a protected path or an unknown repo, and opens one gate for the head", () => {
-    const { layer, sql } = world("h1", { pullFiles: [{ filename: ".github/workflows/ci.yml", previousFilename: null }] })
+  it.effect("fails closed to Tier 2 on a protected path or unknown owner, while owner wildcards match and exact rules beat them", () => {
+    const { fake, layer, sql } = world("h1", { pullFiles: [{ filename: ".github/workflows/ci.yml", previousFilename: null }] })
     return Effect.gen(function* () {
-      const babysitter = yield* PrBabysitter
-      const protectedPr = yield* babysitter.watch({ repo: REPO, prNumber: 7 })
-      expect([protectedPr.classification.tier, protectedPr.classification.paths]).toEqual([2, [".github/workflows/ci.yml"]])
-      yield* babysitter.watch({ repo: REPO, prNumber: 7 })
-      expect(sql.exec("SELECT head_sha, risk_tier FROM decisions WHERE kind = 'merge' AND status = 'pending'").toArray()).toEqual([{ head_sha: "h1", risk_tier: 2 }])
-      expect((yield* babysitter.watch({ repo: "someone/else", prNumber: 8 })).classification.tier).toBe(2)
+      const [babysitter, store] = yield* Effect.all([PrBabysitter, EpicStore])
+      const { taskIds } = yield* store.createEpic({ title: "t", goal: "g", tasks: [{ title: "w", fileScope: [] }] })
+      const protectedPr = yield* babysitter.watch({ repo: REPO, prNumber: 7, taskId: taskIds[0] })
+      expect([protectedPr.classification.tier, protectedPr.classification.paths, fake.checks.map((c) => c.state)]).toEqual([2, [".github/workflows/ci.yml"], ["action_required"]])
+      expect(sql.exec("SELECT head_sha, risk_tier, protected_paths_json FROM pr_watches").toArray()).toEqual([{ head_sha: "h1", risk_tier: 2, protected_paths_json: JSON.stringify([".github/workflows/ci.yml"]) }])
+      expect((yield* babysitter.advance("pull_request", pull("closed", true))).state).toBe("merged")
+      expect(sql.exec("SELECT status FROM tasks WHERE id = ?", taskIds[0]!).toArray()).toEqual([{ status: "merged" }])
+      fake.pullFiles = fake.compareFiles = [{ filename: "src/app.ts", previousFilename: null }]
+      expect([(yield* babysitter.watch({ repo: "someone/else", prNumber: 8 })).classification.tier, ruleFor(policy, "acme/*")]).toEqual([2, undefined])
+      const [wild, exact] = [yield* babysitter.watch({ repo: "Acme/New-App", prNumber: 9 }), yield* babysitter.watch({ repo: "acme/Strict-Repo", prNumber: 10 })]
+      expect([wild.classification.tier, wild.rule?.check, exact.classification.tier, exact.rule?.check, exact.rule?.strict]).toEqual([1, "ci-ok", 1, "quality-gate", true])
     }).pipe(Effect.provide(layer))
   })
 })

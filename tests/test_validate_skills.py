@@ -41,7 +41,7 @@ def repo(tmp_path: Path) -> Path:
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
     for rel in ("hooks", "rules"):
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
-    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json", "package.json", "app/package.json", "tui/package.json"):
+    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json", "package.json", "app/package.json"):
         (dst / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst / rel)
     return dst
@@ -78,7 +78,7 @@ def test_cli_ok(repo: Path):
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "23 skills valid" in proc.stdout
-    assert "version 1.0.1" in proc.stdout
+    assert "version 2.0.0" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -154,18 +154,17 @@ def test_links_in_code_are_ignored(repo: Path):
     assert errors(repo) == []
 
 
-SEVEN = (
+SIX = (
     "plugin.json",
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
     ".codex-plugin/plugin.json",
     "package.json",
     "app/package.json",
-    "tui/package.json",
 )
 
 
-@pytest.mark.parametrize("rel", SEVEN[1:])
+@pytest.mark.parametrize("rel", SIX[1:])
 def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
     set_version(repo, rel, "9.9.9")
     found = [e for e in errors(repo) if "manifest versions must all equal" in e]
@@ -176,9 +175,9 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 
 
 def test_root_plugin_json_is_the_reference(repo: Path):
-    set_version(repo, "plugin.json", "2.0.0")
-    found = [e for e in errors(repo) if "manifest versions must all equal 2.0.0" in e]
-    assert found and "package.json=1.0.1" in found[0]
+    set_version(repo, "plugin.json", "3.0.0")
+    found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
+    assert found and "package.json=2.0.0" in found[0]
 
 
 def test_hook_configs_must_reference_existing_scripts(repo: Path):

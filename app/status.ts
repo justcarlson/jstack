@@ -1,7 +1,7 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import type { StoreError } from "./errors"
 import { InvalidInputError, NotFoundError } from "./errors"
-import type { EpicListResult, InboxItem, PrWatchView, StatusResult, WaveListResult } from "./schema"
+import type { EpicListResult, PrWatchView, StatusResult, WaveListResult } from "./schema"
 import { EpicStore } from "./store"
 import { TasteFanout } from "./taste-fanout"
 
@@ -32,7 +32,10 @@ const WatchRow = Schema.Struct({
   mergeable_state: Schema.NullOr(Schema.String),
   hydrated: Schema.Number,
   task_id: Schema.NullOr(Schema.String),
+  risk_tier: Schema.Number,
+  protected_paths_json: Schema.String,
 })
+const decodePaths = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
 const ProofRow = Schema.Struct({ verified: Schema.Number })
 const decodeEpics = Schema.decodeUnknownEffect(Schema.Array(EpicRow))
 const decodeWaves = Schema.decodeUnknownEffect(Schema.Array(WaveRow))
@@ -48,9 +51,7 @@ export class EpicViews extends Context.Service<
     readonly waves: (
       epicId: string | undefined,
     ) => Effect.Effect<typeof WaveListResult.Type, NotFoundError | StoreError>
-    /** Open decisions. A merge gate also says whether its exact head has a verified proof. */
-    readonly inbox: Effect.Effect<ReadonlyArray<InboxItem>, StoreError>
-    /** The newest stored watch of a PR, its gate and its proof state. No GitHub call. */
+    /** The newest stored watch of a PR: its risk tier, protected paths and proof state. No GitHub call. */
     readonly prWatch: (
       repo: string,
       prNumber: number,
@@ -121,17 +122,6 @@ export class EpicViews extends Context.Service<
         return rows[0]?.verified === 1 ? "verified" : "missing"
       })
 
-      const inbox = Effect.gen(function* () {
-        const items = yield* store.inbox
-        return yield* Effect.forEach(items, (item) =>
-          Effect.gen(function* () {
-            const merge = item.repo !== null && item.prNumber !== null && item.headSha !== null
-            const proof = merge ? yield* proofStatus(item.repo ?? "", item.prNumber ?? 0, item.headSha ?? "") : "n/a"
-            return { ...item, proofStatus: proof }
-          }),
-        )
-      })
-
       const prWatch = Effect.fn("jstack.views.prWatch")(function* (
         repo: string,
         prNumber: number,
@@ -139,13 +129,12 @@ export class EpicViews extends Context.Service<
       ) {
         const rows = yield* store.all(
           decodeWatches,
-          "SELECT id, head_sha, state, checks, review, threads_unresolved, mergeable_state, hydrated, task_id FROM pr_watches WHERE repo = ? AND pr_number = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+          "SELECT id, head_sha, state, checks, review, threads_unresolved, mergeable_state, hydrated, task_id, risk_tier, protected_paths_json FROM pr_watches WHERE repo = ? AND pr_number = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
           repo,
           prNumber,
         )
         const row = rows[0]
         if (row === undefined) return null
-        const gate = yield* store.mergeDecision({ repo, prNumber, headSha: row.head_sha })
         return {
           repo,
           prNumber,
@@ -158,22 +147,20 @@ export class EpicViews extends Context.Service<
           mergeableState: row.mergeable_state,
           hydrated: row.hydrated === 1,
           taskId: row.task_id,
-          riskTier: gate?.riskTier ?? 0,
-          protectedPaths: gate?.protectedPaths ?? [],
-          gateId: gate?.id ?? null,
-          gateStatus: gate?.status ?? null,
-          autoMergePending: gate?.autoMergePending ?? false,
+          riskTier: row.risk_tier,
+          protectedPaths: Option.getOrElse(decodePaths(row.protected_paths_json), () => [] as ReadonlyArray<string>),
           proofStatus: yield* proofStatus(repo, prNumber, row.head_sha),
+          prUrl: `https://github.com/${repo}/pull/${prNumber}`,
           stale: headSha !== undefined && headSha !== row.head_sha,
         }
       })
 
-      return EpicViews.of({ epics, waves, inbox, prWatch })
+      return EpicViews.of({ epics, waves, prWatch })
     }),
   )
 }
 
-const VIEWS = ["epic", "all", "epics", "waves", "inbox", "taste", "pr"] as const
+const VIEWS = ["epic", "all", "epics", "waves", "taste", "pr"] as const
 
 /** The input of `status`. Every field is optional. */
 export interface StatusRequest {
@@ -202,7 +189,7 @@ const none = {
 
 /**
  * One read for every dashboard. `status({})` and `status({ epic_id })` still answer with the epic.
- * Another view fills its own part (epics, waves, inbox, tasteRound, prWatch); `all` fills every
+ * Another view fills its own part (epics, waves, tasteRound, prWatch); `all` fills every
  * part it can. A part that has nothing to show is empty or `null`, never an error, unless the
  * caller named an epic or round that does not exist.
  */
@@ -230,7 +217,6 @@ export const statusView = Effect.fn("jstack.status")(function* (request: StatusR
   const epics = all || view === "epics" ? (yield* views.epics).epics : []
   const waves =
     (all || view === "waves") && epicId !== undefined ? (yield* views.waves(epicId)).waves : []
-  const inbox = all || view === "inbox" ? yield* views.inbox : []
   const tasteRound =
     (all || view === "taste") && epicId !== undefined
       ? yield* fanout.round(epicId, request.roundId).pipe(
@@ -245,5 +231,5 @@ export const statusView = Effect.fn("jstack.status")(function* (request: StatusR
     (all || view === "pr") && request.repo !== undefined && request.prNumber !== undefined
       ? yield* views.prWatch(request.repo, request.prNumber, request.headSha)
       : null
-  return { ...base, epics, waves, inbox, tasteRound, prWatch }
+  return { ...base, epics, waves, tasteRound, prWatch }
 })

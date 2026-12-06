@@ -1,13 +1,7 @@
-import { TestOpenTuiEvents } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { TestHost } from "effect/ui/testing"
 import { ClimbService } from "../../app/climb"
 import { EpicStore } from "../../app/store"
-import { DemoExecutorAppClient } from "../../app/ui/ExecutorAppClient"
-import { renderSparkline } from "../../app/ui/logic/climb"
-import { makeMcpClient } from "../../tui/ExecutorMcpClientLive"
-import { TuiApp } from "../../tui/screens"
 import { makeMemorySql } from "./helpers"
 
 const world = () => {
@@ -66,27 +60,4 @@ describe("ClimbService", () => {
       expect((yield* climbs.record(rung(climbId, 4))).simplifyDue).toBe(true)
       expect((yield* climbs.record(rung(climbId, 9, "reverted", "simplification"))).simplifyDue).toBe(false)
     }).pipe(Effect.provide(world())))
-})
-
-describe("climb view", () => {
-  it("renderSparkline scales between the lowest and the highest score", () => {
-    expect([[], [4], [2, 2, 2], [1, 2, 3, 4, 5, 6, 7, 8]].map(renderSparkline)).toEqual(["", "▄", "▄▄▄", "▁▂▃▄▅▆▇█"])
-  })
-
-  it.effect("c opens the Climb overlay and leaves the tab alone", () => Effect.gen(function* () {
-      const root = yield* TestHost.mount(TuiApp, { tab: "inbox", theme: "auto" }).pipe(Effect.tap(() => TestHost.settle))
-      yield* TestOpenTuiEvents.pressKey("a").pipe(Effect.andThen(TestOpenTuiEvents.pressKey("c")), Effect.andThen(TestHost.settle))
-      expect([root.model()?.tab, root.text().includes("Cut cold-start latency")]).toEqual(["inbox", true])
-      yield* TestOpenTuiEvents.pressKey("escape").pipe(Effect.andThen(TestHost.settle))
-      expect(root.text()).not.toContain("Cut cold-start latency")
-    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), TestOpenTuiEvents.layer, DemoExecutorAppClient(0))), Effect.scoped))
-
-  it.effect("the MCP client reads climb_status and maps NotFoundError to null", () => Effect.gen(function* () {
-      const none = makeMcpClient({ callTool: () => Effect.succeed({ ok: false, error: { tag: "NotFoundError", message: "no climb yet" } }) })
-      expect(yield* none.climbStatus()).toBeNull()
-      const sent: Array<unknown> = []
-      const some = makeMcpClient({ callTool: (tool, input) => Effect.sync(() => sent.push([tool, input])).pipe(Effect.as({ ok: false, error: { tag: "StoreError", message: "down" } })) })
-      expect(yield* some.climbStatus("c1").pipe(Effect.flip)).toBeDefined()
-      expect(sent).toEqual([["climb_status", { climb_id: "c1" }]])
-    }))
 })
