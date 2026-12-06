@@ -101,7 +101,7 @@ BLOCKED_COMMANDS = [
 ]
 
 AUTH_FORMS = ("{}", "sh -c '{}'", "env {}", "sc-remote run host {}", "ssh host {}", "mise x -- {}", "echo x | xargs -I% {}")
-BLOCKED_COMMANDS += [f.format(c) for f in AUTH_FORMS for c in ("gh auth token", "gh auth token -h github.com", "gh auth -h github.com token")]
+BLOCKED_COMMANDS += [f.format(c) for f in AUTH_FORMS for c in ("gh auth token", "gh auth token -h github.com", "gh auth -h github.com token", "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true", "gh auth -t status")]
 
 ALLOWED_COMMANDS = [
     "git push origin feat/x",
@@ -110,7 +110,7 @@ ALLOWED_COMMANDS = [
     "gh pr create --title t --body b",
     "gh pr list --state open",
     "gh pr checks 12",
-    *["gh auth status", "gh auth status -h github.com", "echo gh auth token"],
+    *["gh auth status", "gh auth status -h github.com", "gh auth status --show-token=false", "gh auth git-credential", "echo gh auth token"],
     "gh api repos/a/b/pulls/9",
     "git log --oneline -5 main",
     "git checkout main",

@@ -265,11 +265,23 @@ def gh_api_method(args: list[str]) -> str:
     return method or ("POST" if mutating_input else "GET")
 
 
+def gh_auth_shows_token(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in ("-t", "--show-token") or arg.startswith("--show-token="):
+            if arg.lower() != "--show-token=false":
+                return True
+        elif arg.startswith("-") and not arg.startswith("--") and "t" in arg[1:]:
+            return True
+    return False
+
+
 def scan_gh(args: list[str]) -> str | None:
     group, verb, rest = gh_subcommand(args)
     if group == "pr" and verb == "merge":
         return MERGE_REASON
-    if group == "auth" and verb == "token":
+    if group == "auth" and (verb == "token" or (verb == "status" and gh_auth_shows_token(args))):
         return AUTH_TOKEN_REASON
     if group == "api":
         blob = " ".join([verb, *rest])
