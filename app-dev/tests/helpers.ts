@@ -55,12 +55,8 @@ export const seedTask = Effect.gen(function* () {
 
 export const sign = (body: string, secret: string): string => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 
-export const REPO = "justcarlson/jstack"
-/** A repo with a strict overlay rule; the public default knows only `REPO`. */
-export const STRICT_REPO = "acme/strict-repo"
-export const policy = makePolicy({
-  repoRules: { [STRICT_REPO]: { check: "quality-gate", integrationId: 15368, strict: true, requireConversationResolution: true } },
-})
+export const REPO = "justcarlson/jstack", STRICT_REPO = "acme/strict-repo", NO_CI_REPO = "acme/no-ci"
+export const policy = makePolicy({ repoRules: { "acme/*": { check: "ci-ok", integrationId: 15368, strict: false, requireConversationResolution: false }, [STRICT_REPO]: { check: "quality-gate", integrationId: 15368, strict: true, requireConversationResolution: true }, [NO_CI_REPO]: { check: null, integrationId: 15368, strict: false, requireConversationResolution: false } } })
 export const SELF_APP = 99
 /** A PR body that passes `lint_pr`. */
 export const GOOD_BODY =
@@ -84,7 +80,5 @@ export const proofOf = (head: string, over: Record<string, unknown> = {}) => {
   return { packJson: JSON.stringify({ schema: "jstack.proof/1", head_sha: head, required_level: "L1", steps: [step] }), files: [{ path: "s1.log", content: log }] }
 }
 
-export const prove = (head: string, over: Record<string, unknown> = {}) =>
-  Effect.gen(function* () {
-    return yield* (yield* ProofVerifier).submit({ repo: REPO, prNumber: 7, headSha: head, ...proofOf(head, over) })
-  })
+export const prove = (head: string, over: Record<string, unknown> = {}, repo = REPO) =>
+  Effect.gen(function* () { return yield* (yield* ProofVerifier).submit({ repo, prNumber: 7, headSha: head, ...proofOf(head, over) }) })

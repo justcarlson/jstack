@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { mergeGuarded } from "../../app/merge"
-import { GOOD_BODY, green, prove, REPO, STRICT_REPO, world } from "./helpers"
+import { GOOD_BODY, green, NO_CI_REPO, prove, REPO, STRICT_REPO, world } from "./helpers"
 
 const guarded = mergeGuarded({ repo: REPO, prNumber: 7 })
 const workflow = [{ filename: ".github/workflows/ci.yml", previousFilename: null }]
@@ -26,25 +26,26 @@ describe("mergeGuarded", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("merges a Tier 1 PR once on a verified proof for the live head and green CI", () => {
+  it.effect("merges a Tier 1 PR once on a verified proof for the live head and green CI, and handles 0-CI repos", () => {
     const { fake, layer } = world("aaa", { checkRuns: [green()] })
     return Effect.gen(function* () {
       yield* prove("aaa")
-      expect(yield* guarded).toMatchObject({ status: "merged", merged: true, tier: 1, sha: "aaa" })
-      expect(fake.merges).toEqual(MERGE)
+      expect(yield* guarded).toMatchObject({ status: "merged", merged: true, tier: 1, sha: "aaa" }); expect(fake.merges).toEqual(MERGE)
+      const other = { id: 2, name: "preview", status: "completed", conclusion: "failure", appId: 999 }
+      yield* prove("aaa", {}, NO_CI_REPO); const noCi = mergeGuarded({ repo: NO_CI_REPO, prNumber: 7 })
+      fake.checkRuns = [other, { id: 3, name: "test", status: "in_progress", conclusion: null, appId: 15368 }]; expect((yield* noCi).status).toBe("waiting")
+      fake.checkRuns = [{ id: 4, name: "test", status: "completed", conclusion: "failure", appId: 15368 }]; expect((yield* noCi).status).toBe("blocked")
+      fake.checkRuns = [other]; expect(yield* noCi).toMatchObject({ status: "merged", merged: true, tier: 1, sha: "aaa" })
     }).pipe(Effect.provide(layer))
   })
-
   it.effect("Tier 2 returns requires_human_merge with the PR URL and never calls GitHub to merge", () => {
     const { fake, layer } = world("aaa", { checkRuns: [green()], pullFiles: workflow })
     return Effect.gen(function* () {
       yield* prove("aaa")
       const result = yield* guarded
       expect(result).toMatchObject({ status: "requires_human_merge", merged: false, tier: 2, prUrl: `https://github.com/${REPO}/pull/7` })
-      expect(result.nextAction).toMatch(/natively in GitHub/)
-      expect(result.reasons.length).toBeGreaterThan(0)
-      yield* guarded
-      expect(fake.merges).toEqual([])
+      expect(result.nextAction).toMatch(/natively in GitHub/); expect(result.reasons.length).toBeGreaterThan(0)
+      yield* guarded; expect(fake.merges).toEqual([])
     }).pipe(Effect.provide(layer))
   })
 

@@ -125,7 +125,7 @@ export const mergeGuarded = Effect.fn("jstack.mergeGuarded")(function* (input: {
     return outcome(watch, {
       status: pending ? "waiting" : "blocked",
       reasons,
-      nextAction: pending ? `wait for the ${rule.check} check, then call merge_guarded` : "fix the blockers, then call merge_guarded",
+      nextAction: pending ? `wait for the ${rule.check ?? "CI"} check, then call merge_guarded` : "fix the blockers, then call merge_guarded",
     })
   }
   yield* post({

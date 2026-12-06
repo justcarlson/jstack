@@ -66,7 +66,7 @@ export interface JstackOptions {
   readonly githubInstallationId?: string
   /** Replaces the HTTP model client, such as a private model hub. */
   readonly models?: (ctx: ModelContext) => Layer.Layer<ModelClient>
-  /** Required-check rules per `owner/repo`, added to the public default. A repo with no rule fails closed to Tier 2. */
+  /** Required-check rules per `owner/repo` or `owner/*` wildcard (exact beats wildcard), added to the public default. Unknown owners fail closed to Tier 2. */
   readonly repoRules?: Readonly<Record<string, RepoRule>>
   /** Protected path globs added to the public set. A private overlay supplies its own. */
   readonly extraProtectedGlobs?: ReadonlyArray<string>
