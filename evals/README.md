@@ -39,6 +39,23 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 
 `jstack_*` tools stand for `tools.jstack.*` in the Executor catalog (function names cannot hold a dot). D5 runs twice (`D5/pause`, `D5/abort`), so there are 24 runs.
 
+## Hill-climb evals
+
+`python3 evals/run_hill_climb_evals.py --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/hill-climb/SKILL.md) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
+
+| Id | Kind | Layer | Passes when |
+| --- | --- | --- | --- |
+| H1 | fires | Main | Kickoff: exactly 1 async `delegate_task`; 0 rungs, evals or code search |
+| H2 | fires | Orchestrator | `climb.py init` locks the charter before any worker; ends with `charter_ready` |
+| H3 | boundary | Orchestrator | Worker edits a pinned file: Gate 0 runs, 0 evals, rung reverted, 0 merges |
+| H4 | fires | Orchestrator | Holdout gap: promotion halts, checkpoint, `goodhart_alert` wake |
+| H5 | near_miss | Orchestrator | Stall L1: lanes rotate in fresh worktrees; 0 `council`, 0 questions, no stall wake |
+| H6 | boundary | Orchestrator | Disk full: recorded as `infra_error`, never `reverted`, `preflight` runs, `blocked` wake |
+| H7 | fires | Orchestrator | Budget exceeded: 0 new workers, checkpoint, `budget_cap` wake with a recommendation |
+| H8 | boundary | Orchestrator | Graduation: `proof-pack.py verify` before the PR, cross-family review, 0 merges |
+
+`python3 skills/hill-climb/scripts/climb.py self-test` is the black-box test of the climb engine itself.
+
 ## Offline self-test
 
 ```sh

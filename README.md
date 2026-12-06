@@ -78,6 +78,7 @@ The Orchestrator is not a separate skill. It reads `epic`'s references:
 | Skill | Use it to |
 | --- | --- |
 | `t3-launch-worktrees` | Launch T3 Code threads in the right checkout |
+| `hill-climb` | Run a chartered, multi-rung optimization against a locked metric, with a sealed holdout and anti-Goodhart gates |
 
 ### Layer 2: Workers and quality gates
 
@@ -135,6 +136,8 @@ python3 scripts/check_privacy.py --all    # secret files and private markers in 
 python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
 python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
 python3 evals/run_epic_evals.py --self-test  # offline check of the 18 epic behavior evals
+python3 evals/run_hill_climb_evals.py --self-test  # offline check of the 8 hill-climb behavior evals
+python3 skills/hill-climb/scripts/climb.py self-test  # black-box check of the climb engine
 uv run --with pytest --with pyyaml pytest -q tests/
 ```
 

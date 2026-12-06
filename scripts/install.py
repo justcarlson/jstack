@@ -60,8 +60,10 @@ DEPS: dict[str, tuple[str, ...]] = {
         "babysit-pr",
         "pr",
         "hindsight",
+        "hill-climb",
         "t3-launch-worktrees",
     ),
+    "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send"),
     "hindsight-setup": ("hindsight",),
     "jstack-setup": ("prove",),
 }
