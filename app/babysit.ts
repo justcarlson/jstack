@@ -331,6 +331,11 @@ export class PrBabysitter extends Context.Service<
             encodeJson(found.paths),
             row.id,
           )
+          const taskId = input.taskId ?? row.task_id
+          if (pull.merged && taskId !== null) {
+            const now = yield* store.stamp
+            yield* store.run("UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?", now, taskId)
+          }
           // Tier 2 has no gate: agents are blocked, and a repo admin merges natively in GitHub.
           const checkPosted = yield* post(
             input.repo,
@@ -417,6 +422,13 @@ export class PrBabysitter extends Context.Service<
               )
               const row = touched[0]
               if (row === undefined) return yield* notWatched(repo, `#${pull.number}`)
+              if (pull.merged === true) {
+                for (const item of touched) {
+                  if (item.task_id !== null) {
+                    yield* store.run("UPDATE tasks SET status = 'merged', updated_at = ? WHERE id = ?", now, item.task_id)
+                  }
+                }
+              }
               return outcome(row, state, "none: the PR is finished")
             }
             const reclassify =
