@@ -503,6 +503,8 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
     if error:
         step["error"] = error
     pack.data["steps"].append(step)
+    if head and not args.expect_fail:
+        pack.data["head_sha"] = head
     pack.save()
     sys.stdout.write(text)
     note = " (expected failure reproduced)" if reproduced else ""
@@ -812,6 +814,10 @@ def markdown(report: dict) -> str:
 
 def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     report = evaluate(pack, args)
+    # A verified packet follows the branch: pack head_sha is the HEAD it was verified at.
+    if report["ok"] and report.get("head") and pack.data.get("head_sha") != report["head"]:
+        pack.data["head_sha"] = report["head"]
+        pack.save()
     if args.markdown:
         sys.stdout.write(markdown(report))
     else:

@@ -1,7 +1,6 @@
-import { Context, Effect, Layer, Predicate, Schedule, Schema } from "effect"
-import { ModelCallError, SameFamilyReviewError, type StoreError } from "./errors"
-import { CouncilVerdict } from "./schema"
-import { type ExecutorCtx, EpicStore } from "./store"
+import { Context, Effect, Layer, Predicate, Schema } from "effect"
+import { ModelCallError } from "./errors"
+import type { ExecutorCtx } from "./store"
 
 const FAMILIES: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[/:])claude/i, "anthropic"],
@@ -122,73 +121,4 @@ export class ModelClient extends Context.Service<
           }),
       }),
     )
-}
-
-const decodeVerdict = Schema.decodeUnknownEffect(Schema.fromJsonString(CouncilVerdict))
-
-const prompt = (diff: string): string =>
-  `Review this change. Reply with JSON only: {"summary": string, "findings": [{"id": string, "severity": "blocker"|"major"|"should"|"minor"|"nit", "text": string}]}.\n\n${diff}`
-
-export class CouncilEngine extends Context.Service<
-  CouncilEngine,
-  {
-    readonly run: (input: {
-      readonly taskId: string
-      readonly authorModel: string
-      readonly reviewerModel: string
-      readonly round: number
-      readonly diff: string
-    }) => Effect.Effect<
-      { verdict: typeof CouncilVerdict.Type; recorded: number },
-      SameFamilyReviewError | ModelCallError | StoreError
-    >
-  }
->()("jstack/CouncilEngine") {
-  static layer: Layer.Layer<CouncilEngine, never, EpicStore | ModelClient> = Layer.effect(
-    CouncilEngine,
-    Effect.gen(function* () {
-      const store = yield* EpicStore
-      const client = yield* ModelClient
-      const run = Effect.fn("jstack.council.run")(function* (input: {
-        readonly taskId: string
-        readonly authorModel: string
-        readonly reviewerModel: string
-        readonly round: number
-        readonly diff: string
-      }) {
-        const family = familyOf(input.reviewerModel)
-        if (family === familyOf(input.authorModel)) {
-          return yield* new SameFamilyReviewError({
-            family,
-            message: `reviewer ${input.reviewerModel} shares the ${family} family with the author`,
-          })
-        }
-        const raw = yield* client.complete(input.reviewerModel, prompt(input.diff)).pipe(
-          Effect.retry({
-            schedule: Schedule.exponential("500 millis"),
-            times: 3,
-            while: (error) => error.retryable,
-          }),
-        )
-        const verdict = yield* decodeVerdict(raw).pipe(
-          Effect.mapError(
-            () =>
-              new ModelCallError({
-                status: 422,
-                retryable: false,
-                message: "reviewer reply was not a valid verdict",
-              }),
-          ),
-        )
-        const recorded = yield* store.appendLedger(
-          input.taskId,
-          input.reviewerModel,
-          input.round,
-          verdict.findings,
-        )
-        return { verdict, recorded }
-      })
-      return CouncilEngine.of({ run })
-    }),
-  )
 }

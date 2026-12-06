@@ -17,16 +17,18 @@ import { Taste } from "../../app/ui/routes/Taste"
 import { Waves } from "../../app/ui/routes/Waves"
 
 const bridge = vi.hoisted(() => ({ answers: {} as Record<string, unknown>, calls: [] as string[] })) // `{ throws }` is a transport failure
-const answer = async (name: string) => {
-  bridge.calls.push(name)
-  const a = bridge.answers[name]
+/** `status` is one tool with many views: `status:<view>` answers a view, plain `status` answers an epic. */
+const answer = async (name: string, input?: { readonly view?: string }) => {
+  const key = name === "status" && input?.view !== undefined ? `status:${input.view}` : name
+  bridge.calls.push(key)
+  const a = bridge.answers[key]
   // oxlint-disable-next-line executor/no-try-catch-or-throw -- the bridge's own transport failure.
   if (typeof a === "object" && a !== null && "throws" in a) throw a.throws
   return a
 }
 vi.mock("apps/client", () => ({ queryReference: (n: string) => n, mutationReference: (n: string) => n, createAppClient: () => ({ dispose: async () => {}, query: answer, mutate: answer }) }))
 
-const gate: GateItem = { id: "gate-1", kind: "hard_gate", epicId: "epic-demo", taskId: "t-2", title: "Update the OAuth redirect URI", note: "Approve once the old one is retired." }
+const gate: GateItem = { id: "gate-1", kind: "hard_gate", epicId: "epic-demo", taskId: "t-2", title: "Update the OAuth redirect URI", note: "Approve once the old one is retired.", tier: 2, paths: [".github/workflows/ci.yml"], proof: "verified", pr: "justcarlson/jstack#7", headSha: "abc1234" }
 const opt = (epicId: string) => ({ epicId, title: epicId.toUpperCase(), status: "active", stage: "wave_running" })
 const epicOf = (epicId: string, rev = 1): EpicSummary => ({ ...opt(epicId), mode: "default", rev, tasksDone: 0, tasksTotal: 1, pendingDecisions: 0, notes: [] })
 const button = (name: string) => HtmlLocator.role("button", { name }), card = (key: string) => Locator.attr("data-card", key)
@@ -117,9 +119,20 @@ describe("the inbox as a Story", () => {
       s.send(InboxMessage.ChoseGate({ id: gate.id, choice: "reject" }))
       s.send(InboxMessage.ChoseGate({ id: two.id, choice: "approve" }))
       assert.deepStrictEqual(s.model.rows.map((r) => r.phase), ["confirming", "pending"])
-      s.send(InboxMessage.ConfirmedGate({ id: gate.id })).expectExact(ResolveGate.make({ id: gate.id, outcome: "denied", note: "" })).keepPending(ResolveGate)
+      s.send(InboxMessage.ConfirmedGate({ id: gate.id })).expectExact(ResolveGate.make({ id: gate.id, outcome: "denied", note: "", allowWithoutProof: false })).keepPending(ResolveGate)
       s.resolve(ResolveGate, InboxMessage.SettledGate({ id: gate.id, outcome: "denied" })).emitted(InboxEvents.ChangedGates())
       assert.strictEqual(s.model.rows[0]?.phase, "rejected")
+    }))
+
+  it.effect("Approve without proof is offered only for a gate with no proof pack", () => Effect.gen(function* () {
+      const bare = { ...gate, id: "gate-2", proof: "missing" }
+      const s = yield* Story.make(Inbox, {})
+      s.resolve(LoadInbox, loaded({ items: [{ ...gate, proof: "verified" }, bare] }))
+      s.send(InboxMessage.ChoseGate({ id: gate.id, choice: "approve_without_proof" }))
+      assert.strictEqual(s.model.rows[0]?.phase, "pending")
+      s.send(InboxMessage.ChoseGate({ id: bare.id, choice: "approve_without_proof" }))
+      s.send(InboxMessage.ConfirmedGate({ id: bare.id })).expectExact(ResolveGate.make({ id: bare.id, outcome: "cleared", note: "", allowWithoutProof: true })).keepPending(ResolveGate)
+      s.resolve(ResolveGate, InboxMessage.SettledGate({ id: bare.id, outcome: "cleared" })).emitted(InboxEvents.ChangedGates())
     }))
 
   it.effect("a note goes to the chosen epic, bumps the rev at once and shows first", () => Effect.gen(function* () {
@@ -192,26 +205,26 @@ describe("the live client", () => {
 
   it.effect("tells no showcase from an outage", () => Effect.gen(function* () {
       const exits = []
-      for (const a of [none, { ok: false, error: { tag: "StoreError", message: "sql" } }, { throws: "502" }]) exits.push(Exit.isSuccess(yield* Effect.exit((bridge.answers["get_taste_round"] = a, use((c) => c.tasteRound("e"))))))
+      for (const a of [none, { ok: false, error: { tag: "StoreError", message: "sql" } }, { throws: "502" }]) exits.push(Exit.isSuccess(yield* Effect.exit((bridge.answers["status:taste"] = a, use((c) => c.tasteRound("e"))))))
       assert.deepStrictEqual(exits, [true, false, false])
     }))
 
   it.effect("counts merged tasks as done and numbers waves from zero", () => Effect.gen(function* () {
-      Object.assign(bridge.answers, { list_waves: ok({ waves: [{ waveId: "w", ordinal: 1, status: "active", tasks: [{ id: "t", title: "Build", status: "merged" }] }] }), list_epics: listed(["e", "active"]), inbox: ok({ items: [] }), status: status("e") })
+      Object.assign(bridge.answers, { "status:waves": ok({ waves: [{ waveId: "w", ordinal: 1, status: "active", tasks: [{ id: "t", title: "Build", status: "merged" }] }] }), "status:epics": listed(["e", "active"]), "status:inbox": ok({ inbox: [] }), status: status("e") })
       const [waves, epic] = [yield* use((c) => c.waves("e")), yield* use((c) => c.epic)]
       assert.deepStrictEqual([waves[0]?.ordinal, waves[0]?.status, waves[0]?.proof?.state, epic?.tasksDone], [0, "done", "verified", 1])
     }))
 
   it.effect("keeps a done epic only while a gate waits on it, and reads an unknown epic as none", () => Effect.gen(function* () {
-      Object.assign(bridge.answers, { list_epics: listed(["e2", "aborted"], ["e1", "done"]), inbox: ok({ items: [{ id: "g", kind: "merge", epicId: "e1", taskId: null, note: "n" }] }), status: status("e1", "done") })
+      Object.assign(bridge.answers, { "status:epics": listed(["e2", "aborted"], ["e1", "done"]), "status:inbox": ok({ inbox: [{ id: "g", kind: "merge", epicId: "e1", taskId: null, note: "n", repo: "o/r", prNumber: 7, headSha: "abc1234def", riskTier: 2, protectedPaths: [".github/workflows/ci.yml"], proofStatus: "verified" }] }), status: status("e1", "done") })
       assert.deepStrictEqual([(yield* use((c) => c.epic))?.epicId, (yield* use((c) => c.epics)).map((e) => e.epicId)], ["e1", ["e1"]])
-      bridge.answers["inbox"] = ok({ items: [] })
+      bridge.answers["status:inbox"] = ok({ inbox: [] })
       assert.deepStrictEqual([yield* use((c) => c.epic), yield* use((c) => c.epics)], [null, []])
       bridge.answers["status"] = none
       assert.strictEqual(yield* use((c) => c.epicStatus("x")), null)
     }))
 
-  it.effect("names the fix for a refused write, and reads the pick, the steer and the digest from their own answers", () => Effect.gen(function* () {
+  it.effect("names the fix for a refused write, and reads the pick and the steer from their own answers", () => Effect.gen(function* () {
       const messages = []
       for (const throws of [{ _tag: "UiForbidden" }, { _tag: "UiFailed", reason: "account_required" }, { _tag: "UiFailed", reason: "operation_failed" }, "502"]) {
         bridge.answers["resolve_gate"] = { throws }
@@ -224,7 +237,5 @@ describe("the live client", () => {
       assert.deepStrictEqual([picked.pickedKey, picked.cards[0]?.family, bridge.calls], ["v01", "openai", ["pick_taste"]])
       bridge.answers["steer"] = ok({ epicId: "e", rev: 5 })
       assert.deepStrictEqual(yield* use((c) => c.steer({ epicId: "e", rev: 4, note: "n" })), { epicId: "e", rev: 5 })
-      bridge.answers["hindsight_report"] = ok({ topCategories: [{ category: "c", count: 2 }], latestDigest: { digestId: "d", createdAt: "now", summary: "s" } })
-      assert.strictEqual((yield* use((c) => c.hindsight))[0]?.summary, "s")
     }))
 })

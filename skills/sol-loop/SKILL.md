@@ -45,8 +45,8 @@ user named; never hardcode an ID) and run each round with a fresh `delegate_task
 (`role: "review"`, `mode: "async"`, new `clientRequestId`), never
 `t3_thread_send`, `create_threads`, or `t3_thread_launch`. Outside T3, use a
 native Sol subagent. If no route runs Sol, report the blocker; never substitute.
-With `tools.jstack` in the catalog, `tools.jstack.run_council` runs it; save an
-outside verdict with `record_council`.
+With `tools.jstack`, there is no review tool: record the verdict in the PR body
+`## Review ledger`, which `merge_guarded` reads.
 
 Do not edit scoped files while review runs; wait without polling. Timeout,
 error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify

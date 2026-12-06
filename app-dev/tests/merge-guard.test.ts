@@ -1,56 +1,89 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
-import { TestClock } from "effect/testing"
-import { HumanGateRequiredError, ProofMissingError, ProofShaMismatchError } from "../../app/errors"
-import { GitHubGateway } from "../../app/github"
-import { mergeWavePr } from "../../app/merge"
-import { ProofVerifier } from "../../app/proof"
-import { EpicStore } from "../../app/store"
-import { makeMemorySql, seedTask } from "./helpers"
+import { Effect } from "effect"
+import { InvalidInputError } from "../../app/errors"
+import { mergeGuarded, resolveGateFlow } from "../../app/merge"
+import { GOOD_BODY, green, prove, REPO, STRICT_REPO, world } from "./helpers"
 
-const world = (head: string) => {
-  const merges: Array<{ repo: string; pr: number; sha: string }> = []
-  const store = EpicStore.layer(makeMemorySql())
-  return { merges, layer: Layer.mergeAll(store, ProofVerifier.layer.pipe(Layer.provide(store)), GitHubGateway.fake({ headSha: head, merges })) }
-}
+const guarded = mergeGuarded({ repo: REPO, prNumber: 7 })
+const workflow = [{ filename: ".github/workflows/ci.yml", previousFilename: null }]
+const MERGE = [{ repo: REPO, pr: 7, sha: "aaa" }]
 
-const prepare = (provenSha: string | undefined, gate: "pending" | "cleared", gateHead: string) =>
-  Effect.gen(function* () {
-    const store = yield* EpicStore
-    const { epicId, taskId } = yield* seedTask
-    if (provenSha !== undefined) yield* (yield* ProofVerifier).submit({ taskId, headSha: provenSha, verifyExitCode: 0, level: "L1", summary: "" })
-    const decisionId = yield* store.openGate({ epicId, taskId, kind: "merge", note: "merge", binding: { repo: "o/r", prNumber: 7, headSha: gateHead } })
-    if (gate === "cleared") yield* store.resolveGate(decisionId, "cleared", "ok")
-    return { taskId, decisionId }
+describe("mergeGuarded", () => {
+  it.effect("blocks without a proof, with a proof of an older head, and with a failing or pending check, and never calls GitHub", () => {
+    const { fake, layer } = world("aaa")
+    return Effect.gen(function* () {
+      expect((yield* guarded).reasons[0]).toMatch(/no verified proof/)
+      yield* prove("aaa")
+      expect((yield* guarded).status).toBe("waiting") // the required check has not reported
+      fake.checkRuns = [{ ...green(), conclusion: "failure" }]
+      expect((yield* guarded).status).toBe("blocked")
+      fake.checkRuns = [green()]
+      fake.pull = { ...fake.pull, draft: true }
+      expect((yield* guarded).reasons.join()).toMatch(/draft/)
+      fake.pull = { ...fake.pull, draft: false }
+      fake.headSha = "bbb"
+      expect((yield* guarded).reasons[0]).toMatch(/proof covers aaa/)
+      expect(fake.merges).toEqual([])
+    }).pipe(Effect.provide(layer))
   })
 
-const merge = (ids: { taskId: string; decisionId: string }) => mergeWavePr({ repo: "o/r", prNumber: 7, ...ids })
-
-describe("mergeWavePr", () => {
-  const blocked = [
-    ["no proof", undefined, "cleared", "aaa", "aaa", ProofMissingError],
-    ["a proof of an older head", "aaa", "cleared", "bbb", "bbb", ProofShaMismatchError],
-    ["a gate still pending", "aaa", "pending", "aaa", "aaa", HumanGateRequiredError],
-    ["a gate cleared for another head", "bbb", "cleared", "bbb", "aaa", HumanGateRequiredError],
-  ] as const
-  for (const [name, proven, gate, head, gateHead, expected] of blocked) {
-    it.effect(`blocks ${name} and never calls GitHub`, () => {
-      const { merges, layer } = world(head)
-      return Effect.gen(function* () {
-        expect(yield* Effect.flip(merge(yield* prepare(proven, gate, gateHead)))).toBeInstanceOf(expected)
-        expect(merges).toEqual([])
-      }).pipe(Effect.provide(layer))
-    })
-  }
-
-  it.effect("merges once with the proven head, then refuses to reuse the spent gate", () => {
-    const { merges, layer } = world("aaa")
+  it.effect("merges a Tier 1 PR once on a verified proof for the live head and green CI", () => {
+    const { fake, layer } = world("aaa", { checkRuns: [green()] })
     return Effect.gen(function* () {
-      const ids = yield* prepare("aaa", "cleared", "aaa")
-      yield* TestClock.setTime(Date.UTC(2026, 0, 2))
-      expect(yield* merge(ids)).toEqual({ merged: true, sha: "aaa", mergedAt: "2026-01-02T00:00:00.000Z" })
-      expect(yield* Effect.flip(merge(ids))).toBeInstanceOf(HumanGateRequiredError)
-      expect(merges).toEqual([{ repo: "o/r", pr: 7, sha: "aaa" }])
+      yield* prove("aaa")
+      expect(yield* guarded).toMatchObject({ status: "merged", merged: true, tier: 1, sha: "aaa" })
+      expect(fake.merges).toEqual(MERGE)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("Tier 2 opens a gate and waits; a head moved after the approval needs a new gate; a human clears the exact head", () => {
+    const { fake, layer } = world("aaa", { checkRuns: [green()], pullFiles: workflow })
+    return Effect.gen(function* () {
+      yield* prove("aaa")
+      const pending = yield* guarded
+      expect([pending.status, pending.tier, fake.merges]).toEqual(["pending_gate", 2, []])
+      const id = pending.decisionId ?? ""
+      const clear = (allowWithoutProof: boolean) => resolveGateFlow({ decisionId: id, outcome: "cleared", note: "ok", clearedBy: "me", allowWithoutProof })
+      fake.headSha = "bbb"
+      expect(yield* Effect.flip(clear(false))).toBeInstanceOf(InvalidInputError)
+      fake.headSha = "aaa"
+      const base = fake.pull
+      fake.pull = { ...base, baseRef: "release" } // a retarget on the same head voids the approval
+      expect(yield* Effect.flip(clear(false))).toBeInstanceOf(InvalidInputError)
+      fake.pull = base
+      expect(yield* clear(false)).toMatchObject({ status: "cleared", merge: { merged: true } })
+      expect(fake.merges).toEqual(MERGE)
+      expect(yield* Effect.flip(clear(false))).toBeInstanceOf(InvalidInputError)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("a cleared gate with no proof waits for one; allow_without_proof merges at once; a spent gate is refused", () => {
+    const withoutProof = world("aaa", { checkRuns: [green()], pullFiles: workflow })
+    const allowed = world("aaa", { checkRuns: [green()], pullFiles: workflow })
+    const clear = (decisionId: string, allowWithoutProof: boolean) => resolveGateFlow({ decisionId, outcome: "cleared", note: "hotfix", clearedBy: "me", allowWithoutProof })
+    return Effect.gen(function* () {
+      const id = (yield* guarded).decisionId ?? ""
+      expect((yield* clear(id, false)).merge).toMatchObject({ merged: false, status: "blocked" })
+      yield* prove("aaa")
+      expect(yield* guarded).toMatchObject({ merged: true })
+      expect(withoutProof.fake.merges).toEqual(MERGE)
+    }).pipe(Effect.provide(withoutProof.layer), Effect.andThen(Effect.gen(function* () {
+      const id = (yield* guarded).decisionId ?? ""
+      expect((yield* clear(id, true)).merge).toMatchObject({ merged: true })
+      expect(allowed.fake.merges).toEqual(MERGE)
+      expect(yield* Effect.flip(clear(id, true))).toBeInstanceOf(InvalidInputError)
+    }).pipe(Effect.provide(allowed.layer))))
+  })
+
+  it.effect("a strict repo that is behind its base is updated, not merged; an open thread blocks and is listed", () => {
+    const { fake, layer } = world("aaa", { checkRuns: [green("quality-gate")], pull: { baseRef: "main", defaultBranch: "main", body: GOOD_BODY, mergeableState: "behind", state: "open", draft: false, merged: false } })
+    const strict = mergeGuarded({ repo: STRICT_REPO, prNumber: 7 })
+    return Effect.gen(function* () {
+      expect([(yield* strict).status, fake.updates]).toEqual(["updating_branch", [{ repo: STRICT_REPO, pr: 7, headSha: "aaa" }]])
+      fake.pull = { ...fake.pull, mergeableState: "clean" }
+      fake.threads = [{ id: "t1", path: "a.ts", line: 3, body: "fix this" }]
+      expect(yield* strict).toMatchObject({ status: "blocked", threads: [{ id: "t1", path: "a.ts", line: 3, body: "fix this" }] })
+      expect(fake.merges).toEqual([])
     }).pipe(Effect.provide(layer))
   })
 })

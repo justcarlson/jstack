@@ -11,9 +11,11 @@ import {
   ServerStatus,
   ServerSteer,
   ServerTask,
+  ServerTaste,
   actionable,
   isDone,
   pickDefault,
+  toGate,
   toOption,
   toRound,
   toSummary,
@@ -310,24 +312,6 @@ const ServerWaves = Schema.Struct({
     Schema.Struct({ waveId: Schema.String, ordinal: Schema.Number, status: Schema.String, tasks: Schema.Array(ServerTask) }),
   ),
 })
-const ServerLeases = Schema.Struct({
-  leases: Schema.Array(
-    Schema.Struct({
-      leaseId: Schema.String,
-      taskId: Schema.String,
-      runnerId: Schema.String,
-      harness: Schema.String,
-      status: Schema.String,
-      expiresAt: Schema.String,
-      expired: Schema.Boolean,
-    }),
-  ),
-})
-const ServerReport = Schema.Struct({
-  topCategories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
-  latestDigest: Schema.NullOr(Schema.Struct({ digestId: Schema.String, createdAt: Schema.String, summary: Schema.String })),
-})
-
 export const makeMcpClient = (transport: Transport) => {
   const call = transport.callTool
   const refused = (envelope: Envelope) => fail(envelope.error?.message ?? "The server refused the call.")
@@ -350,8 +334,10 @@ export const makeMcpClient = (transport: Transport) => {
           : unwrap(ServerStatus, envelope).pipe(Effect.map(toSummary)),
       ),
     )
-  const listed = Effect.all({ list: read("list_epics", {}, ServerEpics), gates: read("inbox", {}, ServerInbox) }).pipe(
-    Effect.map(({ list, gates }) => actionable(list.epics, new Set(gates.items.map((i) => i.epicId)))),
+  // Every part is a `status` view. `view: "epics"` and `view: "inbox"` need no epic.
+  const gates = read("status", { view: "inbox" }, ServerInbox).pipe(Effect.map(({ inbox }) => inbox.map(toGate)))
+  const listed = Effect.all({ list: read("status", { view: "epics" }, ServerEpics), items: gates }).pipe(
+    Effect.map(({ list, items }) => actionable(list.epics, new Set(items.map((i) => i.epicId)))),
   )
 
   return ExecutorAppClient.of({
@@ -363,20 +349,18 @@ export const makeMcpClient = (transport: Transport) => {
     ),
     epics: listed.pipe(Effect.map((epics) => epics.map(toOption))),
     epicStatus: statusOf,
-    inbox: read("inbox", {}, ServerInbox).pipe(
-      Effect.map(({ items }) => items.map((i) => ({ id: i.id, kind: i.kind, epicId: i.epicId, taskId: i.taskId, title: i.note, note: i.kind }))),
-    ),
+    inbox: gates,
     tasteRound: (epicId) =>
-      call("get_taste_round", { epic_id: epicId }).pipe(
+      call("status", { view: "taste", epic_id: epicId }).pipe(
         Effect.flatMap((envelope) =>
-          // An epic with no showcase answers NotFoundError: that is "no round".
+          // An epic with no showcase answers NotFoundError or a null round: that is "no round".
           !envelope.ok && envelope.error?.tag === "NotFoundError"
             ? Effect.succeed(null)
-            : unwrap(ServerRound, envelope).pipe(Effect.map(toRound)),
+            : unwrap(ServerTaste, envelope).pipe(Effect.map(({ tasteRound }) => (tasteRound === null ? null : toRound(tasteRound)))),
         ),
       ),
     waves: (epicId) =>
-      read("list_waves", { epic_id: epicId }, ServerWaves).pipe(
+      read("status", { view: "waves", epic_id: epicId }, ServerWaves).pipe(
         Effect.map(({ waves }) =>
           waves.map((w) => {
             const tasks = w.tasks.map((t) => ({ ...t, status: isDone(t) ? "done" : t.status }))
@@ -405,27 +389,6 @@ export const makeMcpClient = (transport: Transport) => {
           }),
         ),
       ),
-    leases: read("list_leases", {}, ServerLeases).pipe(
-      Effect.map(({ leases }) =>
-        leases.map((l) => ({
-          leaseId: l.leaseId,
-          runnerId: l.runnerId,
-          harness: l.harness,
-          taskId: l.taskId,
-          status: l.status,
-          expiresAt: l.expiresAt,
-          expired: l.expired,
-          note: l.expired ? "lease expired" : "pulling work",
-        })),
-      ),
-    ),
-    hindsight: read("hindsight_report", {}, ServerReport).pipe(
-      Effect.map(({ latestDigest, topCategories }) =>
-        latestDigest === null
-          ? []
-          : [{ digestId: latestDigest.digestId, createdAt: latestDigest.createdAt, title: "Nightly digest", summary: latestDigest.summary, categories: topCategories }],
-      ),
-    ),
     climbStatus: (climbId) =>
       call("climb_status", climbId === undefined ? {} : { climb_id: climbId }).pipe(
         Effect.flatMap((envelope) =>
@@ -435,8 +398,8 @@ export const makeMcpClient = (transport: Transport) => {
             : unwrap(ServerClimbStatus, envelope).pipe(Effect.map(toClimbView)),
         ),
       ),
-    resolveGate: ({ id, outcome, note }) =>
-      call("resolve_gate", { decision_id: id, outcome, note }).pipe(
+    resolveGate: ({ id, outcome, note, allowWithoutProof }) =>
+      call("resolve_gate", { decision_id: id, outcome, note, allow_without_proof: allowWithoutProof ?? false }).pipe(
         // A tool-level refusal arrives as a ClientError; an HTTP 401 or 403 never matches the pattern.
         Effect.catchTag("ClientError", (e) => Effect.fail(gateRefusal.test(e.message) ? fail(GATE_GUIDANCE) : e)),
         Effect.flatMap((envelope) =>
@@ -476,15 +439,15 @@ export interface CheckSummary {
   readonly ok: boolean
   readonly epic?: string | null
   readonly inbox?: number
-  readonly hindsight?: number
+  readonly climb?: string | null
   readonly error?: string
 }
 
-/** `--check`: read an epic, the inbox and the hindsight digest once, for a headless smoke test. */
+/** `--check`: read an epic, the inbox and the newest climb once, for a headless smoke test. */
 export const checkLive: Effect.Effect<CheckSummary, never, ExecutorAppClient> = Effect.gen(function* () {
   const client = yield* ExecutorAppClient
   const epic = yield* client.epic
   const inbox = yield* client.inbox
-  const hindsight = yield* client.hindsight
-  return { ok: true, epic: epic?.epicId ?? null, inbox: inbox.length, hindsight: hindsight.length } satisfies CheckSummary
+  const climb = yield* client.climbStatus()
+  return { ok: true, epic: epic?.epicId ?? null, inbox: inbox.length, climb: climb?.climbId ?? null } satisfies CheckSummary
 }).pipe(Effect.catchTag("ClientError", (e) => Effect.succeed({ ok: false, error: e.message } satisfies CheckSummary)))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { ModelClient } from "../../app/council"
+import { ModelClient } from "../../app/model-client"
 import { ModelCallError } from "../../app/errors"
 import { EpicLifecycle } from "../../app/epic-lifecycle"
 import { EpicStore } from "../../app/store"

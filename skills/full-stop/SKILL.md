@@ -23,8 +23,8 @@ work begins; check again before each push. Report these changes. If you
 cannot prevent automatic merging, report the blocker before proceeding.
 
 With `tools.jstack` in the MCP catalog, pause or abort an epic with
-`tools.jstack.advance_epic` (`pause` or `abort`), and free each active lease
-with `release_lease`. Never call `merge_guarded`.
+`tools.jstack.advance_epic` (`pause` or `abort`). Workers hold no leases. Never
+call `merge_guarded`.
 
 ## Stop at the gate
 

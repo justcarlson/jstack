@@ -1,14 +1,15 @@
 import { Schema } from "effect"
 
 export class ProofMissingError extends Schema.TaggedError<ProofMissingError>()("ProofMissingError", {
-  taskId: Schema.String,
+  /** What the proof is for: `owner/name#number`. */
+  subject: Schema.String,
   message: Schema.String,
 }) {}
 
 export class ProofShaMismatchError extends Schema.TaggedError<ProofShaMismatchError>()(
   "ProofShaMismatchError",
   {
-    taskId: Schema.String,
+    subject: Schema.String,
     expected: Schema.String,
     actual: Schema.String,
     message: Schema.String,
@@ -64,17 +65,6 @@ export class ModelCallError extends Schema.TaggedError<ModelCallError>()("ModelC
   message: Schema.String,
 }) {}
 
-export class LeaseConflictError extends Schema.TaggedError<LeaseConflictError>()("LeaseConflictError", {
-  taskId: Schema.String,
-  paths: Schema.Array(Schema.String),
-  message: Schema.String,
-}) {}
-
-export class LeaseExpiredError extends Schema.TaggedError<LeaseExpiredError>()("LeaseExpiredError", {
-  taskId: Schema.String,
-  message: Schema.String,
-}) {}
-
 export class EpicStoppedError extends Schema.TaggedError<EpicStoppedError>()("EpicStoppedError", {
   epicId: Schema.String,
   message: Schema.String,
@@ -88,8 +78,6 @@ export class TasteVerificationError extends Schema.TaggedError<TasteVerification
 ) {}
 
 export type JstackError =
-  | LeaseConflictError
-  | LeaseExpiredError
   | EpicStoppedError
   | TasteVerificationError
   | ModelCallError

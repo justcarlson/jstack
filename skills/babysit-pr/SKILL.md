@@ -71,9 +71,10 @@ message. Never post or say "still waiting".
 
 ### With the `jstack` app
 
-If `tools.jstack` is in the MCP catalog, register the PR with `tools.jstack.watch_pr`
-(webhooks void proof on a new head). Merge only with `tools.jstack.merge_guarded`
-after checks, proof and a human `resolve_gate` clear.
+With `tools.jstack`, PR watching is automatic: webhooks and `submit_proof`
+track each head; a push voids proof. Run `lint_pr`, then `submit_proof` for
+the live head. Merge only with `merge_guarded`. For Tier 2, ask the human to
+run `resolve_gate`; never call it.
 
 ## GitHub rate limits
 

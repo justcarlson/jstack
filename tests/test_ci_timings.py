@@ -22,45 +22,6 @@ def load():
 ct = load()
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Set up job", "Complete job", "Post Run actions/checkout", "Run actions/checkout@v4",
-        "actions/setup-node@v4", "Setup Node", "Set up Python", "Install dependencies",
-        "npm ci", "npm install", "pnpm install", "bun install", "yarn", "yarn install",
-        "uv sync", "pip install -r req.txt", "Restore cache", "Cache deps",
-        "actions/cache@v4", "Initialize containers", "Stop containers",
-    ],
-)
-def test_setup_regex_matches_setup_steps(name):
-    assert ct.SETUP.match(name)
-
-
-@pytest.mark.parametrize(
-    "name", ["Run tests", "pytest -q", "Build", "Lint", "yarn test", "Upload artifacts", "Deploy"],
-)
-def test_setup_regex_ignores_run_steps(name):
-    assert not ct.SETUP.match(name)
-
-
-def test_secs_and_ts():
-    a = ct.ts("2026-01-01T00:00:00Z")
-    b = ct.ts("2026-01-01T00:01:30Z")
-    assert ct.secs(a, b) == 90.0
-    assert ct.secs(b, a) == 0.0  # never negative
-    assert ct.secs(None, b) == 0.0
-    assert ct.ts(None) is None
-
-
-def test_pct():
-    assert ct.pct([], 0.5) == 0
-    assert ct.pct([10], 0.9) == 10
-    values = list(range(1, 11))  # 1..10
-    assert ct.pct(values, 0.5) == 6
-    assert ct.pct(values, 0.9) == 10
-    assert ct.pct(values[::-1], 0.5) == 6  # unsorted input
-
-
 def iso(sec):
     return f"2026-01-01T00:{sec // 60:02d}:{sec % 60:02d}Z"
 

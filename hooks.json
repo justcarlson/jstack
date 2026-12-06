@@ -1,0 +1,23 @@
+{
+  "jstack-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/pre-tool-guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/stop-proof-guard.py",
+        "timeout": 15
+      }
+    ]
+  }
+}

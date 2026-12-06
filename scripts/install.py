@@ -134,14 +134,17 @@ def detected(home: Path, client: str, env: dict[str, str]) -> bool:
     raise ValueError(client)
 
 
+def choose(home: Path, client: str, env: dict[str, str]) -> list[str]:
+    if client != "all":
+        return [client]
+    chosen = [c for c in CLIENTS if detected(home, c, env)]
+    if not chosen:
+        raise SystemExit(f"no supported client found under {home}; pass --client")
+    return chosen
+
+
 def targets(home: Path, client: str, env: dict[str, str]) -> list[Target]:
-    if client == "all":
-        chosen = [c for c in CLIENTS if detected(home, c, env)]
-        if not chosen:
-            raise SystemExit(f"no supported client found under {home}; pass --client")
-    else:
-        chosen = [client]
-    return [Target(c, d) for c in chosen for d in client_dirs(home, c, env)]
+    return [Target(c, d) for c in choose(home, client, env) for d in client_dirs(home, c, env)]
 
 
 def tree_digest(src: Path, follow: bool = False) -> str:
@@ -409,6 +412,330 @@ def render_skill(name: str, rig: dict, rig_dig: str, render_root: Path) -> None:
     tmp.rename(out)
 
 
+# Plugin bundle -----------------------------------------------------------
+#
+# Claude Code and Antigravity load jstack as one native plugin. The installer
+# stages one rendered bundle (skills with rig slots filled, manifests, hooks,
+# rules) and points both clients at it. Codex and OpenCode have no plugin
+# format here, so they keep single-owner skill links.
+
+PLUGIN_NAME = "jstack"
+PLUGIN_CLIENTS = ("claude", "antigravity")
+SKILL_CLIENTS = ("codex", "opencode")
+BUNDLE_FILES = ("plugin.json", "hooks.json")
+BUNDLE_DIRS = (".claude-plugin", "hooks", "rules")
+
+
+def bundle_inputs_digest(rig_dig: str) -> str:
+    """Digest of everything the bundle is built from, plus the rig."""
+    h = hashlib.sha256()
+    h.update(b"skills\0" + tree_digest(SKILLS_DIR).encode())
+    for rel in BUNDLE_FILES:
+        h.update(rel.encode() + b"\0" + (REPO / rel).read_bytes() + b"\0")
+    for rel in BUNDLE_DIRS:
+        h.update(rel.encode() + b"\0" + tree_digest(REPO / rel).encode())
+    h.update(b"rig\0" + rig_dig.encode())
+    return h.hexdigest()
+
+
+def is_bundle(path: Path) -> bool:
+    """True for a real folder this checkout staged: a non-symlink marker naming this repo."""
+    marker = path / MARKER
+    if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
+        return False
+    try:
+        data = json.loads(marker.read_text())
+        source = data["source"]
+        return bool(data.get("bundle")) and isinstance(source, str) and Path(source).resolve() == REPO.resolve()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def bundle_state(bundle: Path, rig_dig: str) -> str:
+    if not bundle.exists() and not bundle.is_symlink():
+        return "missing"
+    if not is_bundle(bundle):
+        return "conflict"
+    data = json.loads((bundle / MARKER).read_text())
+    if data.get("inputs") != bundle_inputs_digest(rig_dig) or data.get("bundle_digest") != tree_digest(bundle):
+        return "stale"
+    return "ok"
+
+
+def build_bundle(bundle: Path, rig: dict | None, rig_dig: str) -> list[str]:
+    """Stage the plugin bundle. Returns warnings (for example a slot over the overlay cap)."""
+    warnings: list[str] = []
+    if (bundle.exists() or bundle.is_symlink()) and not is_bundle(bundle):
+        raise ValueError(f"{bundle} exists and was not staged by jstack")
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    tmp = bundle.parent / f".{bundle.name}.tmp"
+    if tmp.exists() or tmp.is_symlink():
+        remove(tmp)
+    tmp.mkdir()
+    ignore = shutil.ignore_patterns(*COPY_IGNORE)
+    shutil.copytree(SKILLS_DIR, tmp / "skills", symlinks=False, ignore=ignore)
+    for rel in BUNDLE_DIRS:
+        shutil.copytree(REPO / rel, tmp / rel, symlinks=False, ignore=ignore)
+    for rel in BUNDLE_FILES:
+        shutil.copy2(REPO / rel, tmp / rel)
+    if rig is not None:
+        for name in available_skills():
+            if not has_slot(name):
+                continue
+            skill_md = tmp / "skills" / name / "SKILL.md"
+            stock = skill_md.read_text(encoding="utf-8")
+            text = render_text(stock, rig)
+            growth = len(text.encode("utf-8")) - len(stock.encode("utf-8"))
+            if growth > OVERLAY_CAP:
+                warnings.append(f"{name}: overlay adds {growth} bytes, over the {OVERLAY_CAP}-byte cap; bundled stock")
+                continue
+            skill_md.write_text(text, encoding="utf-8")
+    marker = {
+        "source": str(REPO.resolve()),
+        "bundle": True,
+        "version": version(),
+        # A capped slot means the bundle does not match the rig, so it never reads as current.
+        "inputs": bundle_inputs_digest("" if warnings else rig_dig),
+        "bundle_digest": tree_digest(tmp),
+    }
+    (tmp / MARKER).write_text(json.dumps(marker, indent=2) + "\n")
+    if bundle.exists() or bundle.is_symlink():
+        remove(bundle)
+    tmp.rename(bundle)
+    return warnings
+
+
+def plugin_dirs(home: Path) -> list[Path]:
+    """Antigravity plugin folders: the global one and every T3-managed profile's. Resolved duplicates are dropped."""
+    dirs = [home / ".gemini" / "config" / "plugins"]
+    t3 = home / ".t3" / "userdata" / "providers" / "antigravity"
+    if t3.is_dir():
+        for provider in sorted(t3.iterdir()):
+            if (provider / "config").is_dir():
+                dirs.append(provider / "config" / "plugins")
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for d in dirs:
+        key = d.resolve(strict=False)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def plugin_link_state(entry: Path, bundle: Path) -> str:
+    if not entry.exists() and not entry.is_symlink():
+        return "missing"
+    if not entry.is_symlink():
+        return "conflict"
+    if not entry.exists():
+        return "broken"
+    dest = entry.resolve()
+    if dest == bundle.resolve():
+        return "ok"
+    return "stale" if is_bundle(dest) else "conflict"
+
+
+def legacy_skill_entries(home: Path, client: str, env: dict[str, str]) -> list[tuple[Path, str]]:
+    """Per-skill entries in a plugin client's skills folders: ('duplicate', jstack's own link) or ('conflict', someone else's)."""
+    found: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for folder in client_dirs(home, client, env):
+        if not folder.is_dir():
+            continue
+        for name in available_skills():
+            entry = folder / name
+            if not (entry.exists() or entry.is_symlink()):
+                continue
+            # Key on the folder's own path, not the link target: every jstack link points at one source.
+            real = folder.resolve(strict=False) / name
+            if real in seen:
+                continue
+            seen.add(real)
+            found.append((entry, "duplicate" if owns_link(entry) else "conflict"))
+    return found
+
+
+def claude_registered(home: Path) -> bool:
+    try:
+        data = json.loads((home / ".claude" / "plugins" / "installed_plugins.json").read_text())
+    except (OSError, ValueError):
+        return False
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    return isinstance(plugins, dict) and any(k == PLUGIN_NAME or k.startswith(f"{PLUGIN_NAME}@") for k in plugins)
+
+
+def claude_stale(home: Path, rig_dig: str) -> bool:
+    """True when Claude's installed copy was built from other inputs than the current bundle.
+
+    An entry with no `installPath` cannot be compared, so it counts as current.
+    """
+    try:
+        data = json.loads((home / ".claude" / "plugins" / "installed_plugins.json").read_text())
+    except (OSError, ValueError):
+        return False
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins, dict):
+        return False
+    want = bundle_inputs_digest(rig_dig)
+    for key, records in plugins.items():
+        if not (key == PLUGIN_NAME or key.startswith(f"{PLUGIN_NAME}@")):
+            continue
+        for record in records if isinstance(records, list) else [records]:
+            path = record.get("installPath") if isinstance(record, dict) else None
+            if not isinstance(path, str):
+                continue
+            try:
+                if json.loads((Path(path) / MARKER).read_text()).get("inputs") != want:
+                    return True
+            except (OSError, ValueError, AttributeError):
+                return True
+    return False
+
+
+def claude_cli(args: argparse.Namespace, env: dict[str, str]) -> str | None:
+    explicit = args.claude_bin or env.get("JSTACK_CLAUDE_BIN")
+    if explicit:
+        return str(explicit)
+    return shutil.which("claude", path=env.get("PATH"))
+
+
+def claude_run(binary: str, home: Path, *argv: str) -> bool:
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    proc = subprocess.run([binary, *argv], capture_output=True, text=True, check=False, env=env)
+    if proc.returncode != 0:
+        print(f"claude {' '.join(argv)}: failed: {(proc.stderr or proc.stdout).strip()[:300]}", file=sys.stderr)
+    return proc.returncode == 0
+
+
+def run_plugins(
+    args: argparse.Namespace,
+    home: Path,
+    env: dict[str, str],
+    chosen: list[str],
+    bundle: Path,
+    rig: dict | None,
+    rig_dig: str,
+) -> int:
+    """Install, check, reconcile or remove the native plugin for Claude Code and Antigravity."""
+    rc = 0
+    state = bundle_state(bundle, rig_dig)
+    claude_name = f"{PLUGIN_NAME}@{PLUGIN_NAME}"
+    if args.uninstall:
+        for client in chosen:
+            if client == "antigravity":
+                for folder in plugin_dirs(home):
+                    entry = folder / PLUGIN_NAME
+                    if plugin_link_state(entry, bundle) in ("ok", "stale"):
+                        remove(entry)
+                        print(f"antigravity: {entry}: removed")
+            if client == "claude" and claude_registered(home):
+                binary = claude_cli(args, env)
+                if binary is None:
+                    print(f"claude: CLI not found; run: claude plugin uninstall {claude_name}", file=sys.stderr)
+                    rc = 1
+                else:
+                    claude_run(binary, home, "plugin", "uninstall", claude_name)
+                    claude_run(binary, home, "plugin", "marketplace", "remove", PLUGIN_NAME)
+                    print("claude: plugin removed")
+        # The bundle is shared: keep it while Claude is registered or any Antigravity link still points at it.
+        in_use = claude_registered(home) or any(
+            plugin_link_state(folder / PLUGIN_NAME, bundle) in ("ok", "stale") for folder in plugin_dirs(home)
+        )
+        if in_use:
+            print(f"bundle: {bundle}: kept, another client still uses it")
+        elif is_bundle(bundle):
+            remove(bundle)
+            print(f"bundle: {bundle}: removed")
+        return rc
+    if args.check:
+        print(f"bundle: {bundle}: {state}")
+        rc |= state != "ok"
+        for client in chosen:
+            if client == "claude":
+                registered = claude_registered(home)
+                drifted = registered and claude_stale(home, rig_dig)
+                print(f"claude: plugin {claude_name}: {'stale' if drifted else 'ok' if registered else 'missing'}")
+                rc |= not registered or drifted
+            else:
+                for folder in plugin_dirs(home):
+                    entry = folder / PLUGIN_NAME
+                    link = plugin_link_state(entry, bundle)
+                    print(f"antigravity: {entry}: {link}")
+                    rc |= link != "ok"
+            for entry, kind in legacy_skill_entries(home, client, env):
+                print(f"{client}: {entry}: {kind} (per-skill entry beside the plugin)")
+                rc = 1
+        return rc
+    if args.reconcile and state == "missing":
+        return rc
+    if state == "conflict":
+        print(f"bundle: {bundle}: skipped, not staged by jstack", file=sys.stderr)
+        return 1
+    rebuilt = state != "ok"
+    if rebuilt:
+        try:
+            for warning in build_bundle(bundle, rig, rig_dig):
+                print(f"bundle: {warning}", file=sys.stderr)
+                rc = 1
+        except (OSError, ValueError) as exc:
+            print(f"bundle: {exc}", file=sys.stderr)
+            return 1
+        print(f"bundle: {bundle}: staged")
+    for client in chosen:
+        if client == "antigravity":
+            for folder in plugin_dirs(home):
+                entry = folder / PLUGIN_NAME
+                link = plugin_link_state(entry, bundle)
+                if link == "conflict":
+                    print(f"antigravity: {entry}: skipped, not installed by jstack", file=sys.stderr)
+                    rc = 1
+                elif link == "ok" or (args.reconcile and link == "missing"):
+                    continue
+                else:
+                    if link != "missing":
+                        remove(entry)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    entry.symlink_to(bundle.resolve(), target_is_directory=True)
+                    print(f"antigravity: {entry}: installed")
+        else:
+            registered = claude_registered(home)
+            if args.reconcile and not registered:
+                pass
+            else:
+                binary = claude_cli(args, env)
+                if binary is None:
+                    print(
+                        f"claude: CLI not found; run: claude plugin marketplace add {bundle} && claude plugin install {claude_name}",
+                        file=sys.stderr,
+                    )
+                    rc = 1
+                elif not registered:
+                    claude_run(binary, home, "plugin", "marketplace", "add", str(bundle))
+                    if claude_run(binary, home, "plugin", "install", claude_name):
+                        print("claude: plugin installed")
+                    else:
+                        rc = 1
+                elif rebuilt or claude_stale(home, rig_dig):
+                    # `plugin update` keeps the cached copy when the version stays the same, so reinstall.
+                    claude_run(binary, home, "plugin", "uninstall", claude_name)
+                    claude_run(binary, home, "plugin", "marketplace", "remove", PLUGIN_NAME)
+                    claude_run(binary, home, "plugin", "marketplace", "add", str(bundle))
+                    if claude_run(binary, home, "plugin", "install", claude_name):
+                        print("claude: plugin reinstalled")
+                    else:
+                        rc = 1
+        for entry, kind in legacy_skill_entries(home, client, env):
+            if kind == "duplicate":
+                remove(entry)
+                print(f"{client}: {entry}: removed (the plugin provides this skill)")
+            else:
+                print(f"{client}: {entry}: kept, not installed by jstack; it shadows the plugin skill", file=sys.stderr)
+                rc = 1
+    return rc
+
+
 def hooks_dir(override: Path | None) -> Path:
     if override:
         return override
@@ -445,7 +772,7 @@ def install_hooks(folder: Path, reconcile_args: list[str] | None = None) -> int:
 def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="install.py",
-        description="Install jstack skills into Claude Code, Codex, Antigravity or OpenCode.",
+        description="Install jstack: a native plugin for Claude Code and Antigravity, skill links for Codex and OpenCode.",
     )
     parser.add_argument("--client", choices=(*CLIENTS, "all"), default="all")
     parser.add_argument("--only", help="comma-separated skill names (dependencies are added)")
@@ -461,6 +788,8 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
         action="store_true",
         help="re-render and repair entries this checkout already installed; install nothing new",
     )
+    parser.add_argument("--bundle-dir", type=Path, help="where the plugin bundle is staged (default: ~/.local/share/jstack/rendered/plugin)")
+    parser.add_argument("--claude-bin", help="claude CLI used to register the plugin (default: claude on PATH, or $JSTACK_CLAUDE_BIN)")
     parser.add_argument("--install-hook", action="store_true", help="also add post-merge and post-checkout hooks that run --reconcile")
     parser.add_argument("--hooks-dir", type=Path, help="git hooks folder for --install-hook (default: this checkout's)")
     args = parser.parse_args(argv)
@@ -480,6 +809,7 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
     data_home = Path(env.get("XDG_DATA_HOME") or home / ".local" / "share")
     rig_path = args.rig.expanduser() if args.rig else config_home / "jstack" / "rig.json"
     render_root = args.render_dir.expanduser() if args.render_dir else data_home / "jstack" / "rendered" / "skills"
+    bundle = args.bundle_dir.expanduser() if args.bundle_dir else data_home / "jstack" / "rendered" / "plugin"
     if args.rig and not rig_path.is_file():
         parser.error(f"--rig {rig_path.name} does not exist")
 
@@ -499,12 +829,18 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
         names = available_skills()
 
     rc = 0
+    chosen = choose(home, args.client, env)
+    skill_chosen = [c for c in chosen if c in SKILL_CLIENTS]
+    plugin_chosen = [c for c in chosen if c in PLUGIN_CLIENTS]
     # Slot rendering. With no rig file, nothing here runs and installs stay stock.
     renders: dict[str, Path] = {}
     reasons: dict[str, str] = {}
+    rig: dict | None = None
+    rig_dig = ""
     if rig_path.is_file() and not args.uninstall:
         rig = load_rig(rig_path)
         rig_dig = rig_digest(rig)
+    if rig is not None and skill_chosen:
         for name in names:
             if not has_slot(name):
                 continue
@@ -521,7 +857,11 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
             if why:
                 reasons[name] = why
 
-    for target in targets(home, args.client, env):
+    if plugin_chosen and args.only is None:
+        rc |= run_plugins(args, home, env, plugin_chosen, bundle, rig, rig_dig)
+    elif plugin_chosen:
+        print("plugin clients install the whole bundle; --only applies to codex and opencode", file=sys.stderr)
+    for target in (t for c in skill_chosen for t in targets(home, c, env)):
         label = f"{target.client}: {target.path}"
         if args.reconcile:
             for name in names:
@@ -593,6 +933,10 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
             reconcile_args += ["--rig", str(args.rig.expanduser().resolve())]
         if args.render_dir:
             reconcile_args += ["--render-dir", str(args.render_dir.expanduser().resolve())]
+        if args.bundle_dir:
+            reconcile_args += ["--bundle-dir", str(args.bundle_dir.expanduser().resolve())]
+        if args.claude_bin:
+            reconcile_args += ["--claude-bin", args.claude_bin]
         rc |= install_hooks(hooks_dir(args.hooks_dir), reconcile_args)
     return rc
 

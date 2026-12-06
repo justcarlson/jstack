@@ -9,7 +9,7 @@ import {
   type WorkflowContext,
 } from "apps"
 import { Context, Effect, Layer, Option, Schema } from "effect"
-import { familyOf, ModelClient } from "./council"
+import { familyOf, ModelClient } from "./model-client"
 import {
   EpicStoppedError,
   InvalidInputError,

@@ -5,8 +5,6 @@ import {
   type EpicSummary,
   type GateItem,
   type GateOutcome,
-  type HindsightView,
-  type LeaseView,
   type SteerNote,
   type TasteRoundView,
   type WaveView,
@@ -28,6 +26,8 @@ export interface ResolveGateInput {
   readonly id: string
   readonly outcome: GateOutcome
   readonly note: string
+  /** Clear a head that has no proof pack. Audited on the server. */
+  readonly allowWithoutProof?: boolean
 }
 
 export interface SteerInput {
@@ -59,8 +59,6 @@ export class ExecutorAppClient extends Context.Service<
     readonly inbox: Effect.Effect<ReadonlyArray<GateItem>, ClientError>
     readonly tasteRound: (epicId: string) => Effect.Effect<TasteRoundView | null, ClientError>
     readonly waves: (epicId: string) => Effect.Effect<ReadonlyArray<WaveView>, ClientError>
-    readonly leases: Effect.Effect<ReadonlyArray<LeaseView>, ClientError>
-    readonly hindsight: Effect.Effect<ReadonlyArray<HindsightView>, ClientError>
     /** One climb, or the newest active one when `climbId` is omitted. Null when there is none. */
     readonly climbStatus: (climbId?: string) => Effect.Effect<ClimbStatusView | null, ClientError>
     readonly resolveGate: (input: ResolveGateInput) => Effect.Effect<void, ClientError>
@@ -144,47 +142,20 @@ const demoWaves = (): ReadonlyArray<WaveView> => [
     status: "running",
     tasks: [
       { id: "t-3", title: "Taste showcase", status: "done" },
-      { id: "t-4", title: "Pull-mode runners", status: "running" },
+      { id: "t-4", title: "Proof verifier", status: "running" },
     ],
     council: { approved: 1, total: 2 },
-    ledger: [{ id: "f-6", reviewer: "reviewer-b", round: 1, severity: "should", decision: "open", text: "Heartbeat before the lease ends." }],
+    ledger: [{ id: "f-6", reviewer: "reviewer-b", round: 1, severity: "should", decision: "open", text: "Retry a failed variant once." }],
     proof: { state: "blocked", proven: "7be40d1", head: "c2d9f08" },
   },
   {
     waveId: "wave-2",
     ordinal: 2,
     status: "queued",
-    tasks: [{ id: "t-5", title: "Hindsight digest", status: "queued" }],
+    tasks: [{ id: "t-5", title: "Climb view", status: "queued" }],
     council: null,
     ledger: [],
     proof: null,
-  },
-]
-
-const demoLeases = (): ReadonlyArray<LeaseView> => [
-  { leaseId: "l-1", runnerId: "runner-primary", harness: "generic", taskId: "t-4", status: "active", expiresAt: "in 12 min", expired: false, note: "heartbeat 4s ago" },
-  { leaseId: "l-2", runnerId: "runner-secondary", harness: "generic", taskId: "t-5", status: "active", expiresAt: "in 9 min", expired: false, note: "heartbeat 11s ago" },
-  { leaseId: "l-3", runnerId: "laptop-node", harness: "generic", taskId: "t-6", status: "released", expiresAt: "asleep", expired: true, note: "asleep, skipped in 2.5s" },
-  { leaseId: "l-4", runnerId: "pull-worker", harness: "generic", taskId: "t-7", status: "active", expiresAt: "in 14 min", expired: false, note: "claimed a task" },
-]
-
-const demoHindsight = (): ReadonlyArray<HindsightView> => [
-  {
-    digestId: "d-1",
-    createdAt: "last night",
-    title: "Nightly digest",
-    summary: "Most findings came from tests that read source text instead of behavior.",
-    categories: [
-      { category: "tests", count: 6 },
-      { category: "security", count: 2 },
-    ],
-  },
-  {
-    digestId: "d-2",
-    createdAt: "two nights ago",
-    title: "Runner pulse",
-    summary: "Pull mode kept every lease alive; one sleeping node was skipped in 2.5s.",
-    categories: [{ category: "runners", count: 3 }],
   },
 ]
 
@@ -229,6 +200,11 @@ const initialDemo = (): DemoState => ({
       taskId: "t-2",
       title: "Update production OAuth redirect URI to /v2/callback",
       note: "The new callback ships with this wave. Approve once the old one is retired.",
+      tier: 2,
+      paths: [".github/workflows/ci.yml"],
+      proof: "verified",
+      pr: "acme/console#42",
+      headSha: "a91c3e2",
     },
   ],
   round: demoRound(null),
@@ -252,8 +228,6 @@ export const DemoExecutorAppClient = (latencyMillis = 0): Layer.Layer<ExecutorAp
         inbox: Ref.get(state).pipe(Effect.map((s) => s.gates)),
         tasteRound: () => Ref.get(state).pipe(Effect.map((s) => s.round)),
         waves: () => Effect.succeed(demoWaves()),
-        leases: Effect.succeed(demoLeases()),
-        hindsight: Effect.succeed(demoHindsight()),
         climbStatus: () => Effect.succeed(demoClimb()),
         resolveGate: ({ id }) =>
           pause.pipe(Effect.andThen(Ref.update(state, (s) => ({ ...s, gates: s.gates.filter((g) => g.id !== id) })))),

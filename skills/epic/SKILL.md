@@ -20,16 +20,16 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 1. Pick the mode. Ask one question only when the goal is truly unreadable.
 2. Turn a terse, voice or screenshot steer into a self-contained brief: goal, mode, scope changes, constraints, links, plan URL and, for UI work, the taste notes. The Orchestrator has no chat history.
 3. For Stages 3–6 (`ship epic` or `epic full auto`), check `t3_thread_list` for `pinned`. If this thread is unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-epic, and remember that this epic pinned it. Leave plan-only `epic` unpinned.
-4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`. When resuming after `plan_ready`, `taste_pick` or `needs_user`, start a fresh `delegate_task` with the plan URL, workstream slug and the user's pick or steer.
+4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`. When resuming after `plan_ready`, `taste_pick` or `needs_user`, start a fresh `delegate_task` with the plan URL, epic id and the user's pick or steer.
 5. End the turn. Say in one line what runs and what will wake you.
 6. Answer side questions directly from what you know. Do not poll `task_status`. Do not interrupt the Orchestrator for status. Cancel and re-brief it only when the user changes the goal or scope.
-7. When asked for status, read `tools.jstack.status` or `tools.jstack.inbox` if the `jstack` app is in the catalog. Else read the epic workstream from the host's configured store, if there is one. Quiet read only.
+7. When asked for status, read `tools.jstack.status` if the `jstack` app is in the catalog. It carries stage, tasks, open decisions and steer notes. Else read the living plan and issues. Quiet read only.
 
 ## Main never does
 
 - Discovery reads, `council`, worktree waves, issue filing or feature edits.
 - `watch_pull_request` or `schedule_task` heartbeats.
-- Any `tools.jstack` write (`start_epic`, `advance_epic`, `steer`, `watch_pr`, `run_council`, `merge_guarded`). The Orchestrator owns them. Main stays at 0 noise.
+- Any `tools.jstack` write (`start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`, `submit_proof`, `merge_guarded`). The Orchestrator owns them. Main stays at 0 noise.
 - Engineering questionnaires. The Orchestrator decides reversible choices and logs them.
 
 ## Wake reasons
@@ -37,7 +37,7 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 The Orchestrator wakes Main only with one of: `plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`. Treat any other message as noise.
 
 - `plan_ready`: show the plan link and its top verdict. Wait for `ship epic` or an edit, then start a fresh Orchestrator brief.
-- `taste_pick`: show the numbered showcase. Pass the user's pick or steer back in a fresh Orchestrator `delegate_task` with the plan URL and workstream slug.
+- `taste_pick`: show the numbered showcase. Pass the user's pick or steer back in a fresh Orchestrator `delegate_task` with the plan URL and epic id.
 - `needs_user`: relay the one ask. Use `request_secret` for a secret or login, then resume with a fresh Orchestrator `delegate_task`.
 - `done`: report blockers first, then links and what is live. If every owned PR merged with no open work, blocker or user step left, settle this thread (`t3_thread_organize`, `action: "settle"`, no `threadId`). Otherwise unpin only if this epic pinned it.
 - `blocked`: report the blocker and a recommendation. Unpin only if this epic pinned it and work stops.
@@ -48,7 +48,7 @@ Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `
 
 ## jstack app
 
-When `tools.jstack` is in the MCP catalog, the control plane runs there, not in chat or memory. Layer 0 reads only. Layer 1 owns epic, taste, PR watch and merge calls. Layer 2 workers claim, heartbeat, prove and complete tasks. Details are in `references/orchestrator.md`. Without the app, use the plan, issues and workstream store.
+When `tools.jstack` is in the MCP catalog, the control plane has 10 tools: `lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`. Epic state lives there, not in chat or a memory store (the Engram epic workstreams are retired). Layer 0 reads `status` only. Layer 1 owns the writes. Layer 2 workers only `submit_proof`. PRs are watched automatically. Details are in `references/orchestrator.md`. Without the app, use the plan and issues.
 
 ## References
 

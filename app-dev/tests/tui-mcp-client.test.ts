@@ -7,7 +7,7 @@ const Call = Schema.Struct({ path: Schema.String, input: Schema.Unknown })
 const Body = Schema.fromJsonString(Schema.Struct({ id: Schema.optionalKey(Schema.Number), method: Schema.String, params: Schema.optionalKey(Schema.Struct({ arguments: Schema.optionalKey(Schema.Struct({ calls: Call })) })) }))
 const decodeBody = Schema.decodeUnknownSync(Body)
 const json = (body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json", ...headers } })
-const gate = { ok: true, value: { items: [{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, note: "Approve it" }] } }
+const gate = { ok: true, value: { inbox: [{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, note: "Approve it", repo: null, prNumber: null, headSha: null, riskTier: 0, protectedPaths: [], proofStatus: "n/a" }] } }
 const result = (path: string, ok: boolean, value: unknown) => ({ structuredContent: { status: "completed", execution: { ok: true, value: { path, ok, ...(ok ? { value } : { error: value }) } } } }) // the Executor V2 envelope
 
 /** An Executor stand-in. `answer` shapes each tool result by tool name; `expire` drops the first session once. */
@@ -36,9 +36,9 @@ const use = <A, E>(fetchImpl: FetchLike, f: (c: typeof ExecutorAppClient.Service
 describe("the live MCP client", () => {
   it.effect("reads JSON or an event stream with a bearer token, one session and the call meta-tool", () => Effect.gen(function* () {
       const s = server(ok(gate))
-      expect(yield* use(s.fetchImpl, (c) => c.inbox)).toEqual([{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, title: "Approve it", note: "hard_gate" }])
+      expect(yield* use(s.fetchImpl, (c) => c.inbox)).toEqual([{ id: "g1", kind: "hard_gate", epicId: "e1", taskId: null, title: "Approve it", note: "hard_gate", tier: 0, paths: [], proof: "n/a", pr: null, headSha: null }])
       expect(s.seen.map((r) => r.method)).toEqual(["initialize", "notifications/initialized", "tools/call"])
-      expect(s.seen[2]).toMatchObject({ auth: "Bearer tok", session: "s1", path: "tools.jstack.inbox" })
+      expect(s.seen[2]).toMatchObject({ auth: "Bearer tok", session: "s1", path: "tools.jstack.status" })
       expect(yield* use(server(ok(gate), { sse: true }).fetchImpl, (c) => c.inbox)).toHaveLength(1)
     }))
 
@@ -58,16 +58,11 @@ describe("the live MCP client", () => {
       expect(yield* use(server((t) => ({ structuredContent: result(t, true, gate).structuredContent.execution.value })).fetchImpl, (c) => c.inbox)).toHaveLength(1) // bare, no `execution`
     }))
 
-  it.effect("reads the epic through `status` and the digest through `hindsight_report`", () => Effect.gen(function* () {
-    const values: Record<string, unknown> = {
-      list_epics: { epics: [{ epicId: "e1", title: "E", status: "active", stage: "wave_running" }] }, inbox: gate.value,
-      status: { epicId: "e1", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 3, tasks: [{ id: "t", title: "T", status: "merged" }], pendingDecisions: 2 },
-      hindsight_report: { topCategories: [{ category: "c", count: 2 }], latestDigest: { digestId: "d", createdAt: "now", summary: "s" } },
-    }
-    const s = server((tool) => result(tool, true, { ok: true, value: values[tool] }))
+  it.effect("reads the epic list, the inbox and the epic through `status` views", () => Effect.gen(function* () {
+    const answer = { epics: [{ epicId: "e1", title: "E", status: "active", stage: "wave_running" }], ...gate.value, epicId: "e1", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 3, tasks: [{ id: "t", title: "T", status: "merged" }], pendingDecisions: 2 }
+    const s = server((tool) => result(tool, true, { ok: true, value: answer }))
     expect(yield* use(s.fetchImpl, (c) => c.epic)).toMatchObject({ epicId: "e1", rev: 3, tasksDone: 1, tasksTotal: 1, pendingDecisions: 2 })
-    expect(yield* use(s.fetchImpl, (c) => c.hindsight)).toEqual([{ digestId: "d", createdAt: "now", title: "Nightly digest", summary: "s", categories: [{ category: "c", count: 2 }] }])
-    expect(s.seen.map((r) => r.path)).toEqual([undefined, undefined, "tools.jstack.list_epics", "tools.jstack.inbox", "tools.jstack.status", undefined, undefined, "tools.jstack.hindsight_report"])
+    expect(s.seen.filter((r) => r.path !== undefined).map((r) => r.path)).toEqual(["tools.jstack.status", "tools.jstack.status", "tools.jstack.status"])
   }))
 
   it.effect("a refused gate write points to the web UI, and other failures keep their own words", () => Effect.gen(function* () {
@@ -76,10 +71,10 @@ describe("the live MCP client", () => {
       expect(yield* resolve(server(ok({ ok: false, error: { tag: "NotFoundError", message: "no such gate" } })).fetchImpl)).toMatchObject({ message: "no such gate" })
     }))
 
-  it.effect("--check sums up epic, inbox and digest, and reports a refusal as ok: false", () => Effect.gen(function* () {
+  it.effect("--check sums up epic, inbox and climb, and reports a refusal as ok: false", () => Effect.gen(function* () {
       const run = (s: ReturnType<typeof server>) => checkLive.pipe(Effect.provide(clientLayer(live, s.fetchImpl)))
-      const values: Record<string, unknown> = { list_epics: { epics: [] }, inbox: gate.value, hindsight_report: { topCategories: [], latestDigest: null } }
-      expect(yield* run(server((tool) => result(tool, true, { ok: true, value: values[tool] })))).toEqual({ ok: true, epic: null, inbox: 1, hindsight: 0 })
+      const noClimb = { ok: false, error: { tag: "NotFoundError", message: "none" } }
+      expect(yield* run(server((tool) => result(tool, true, tool === "climb_status" ? noClimb : { ok: true, value: { epics: [], ...gate.value } })))).toMatchObject({ ok: true, epic: null, inbox: 1 })
       expect(yield* run(server(ok({ ok: false, error: { tag: "X", message: "nope" } })))).toEqual({ ok: false, error: "nope" })
     }))
 })

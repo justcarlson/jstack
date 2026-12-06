@@ -61,6 +61,15 @@ export const GateItem = Schema.Struct({
   taskId: Schema.NullOr(Schema.String),
   title: Schema.String,
   note: Schema.String,
+  /** Risk tier of a merge gate: 0 and 1 merge on proof, 2 needs a human. 0 for any other gate. */
+  tier: Schema.Number,
+  /** Protected paths a Tier-2 merge gate touches. */
+  paths: Schema.Array(Schema.String),
+  /** Proof state of the gate's exact head: verified, missing or n/a. */
+  proof: Schema.String,
+  /** `owner/repo#12` of a merge gate. */
+  pr: Schema.NullOr(Schema.String),
+  headSha: Schema.NullOr(Schema.String),
 })
 export type GateItem = typeof GateItem.Type
 
@@ -115,27 +124,6 @@ export const WaveView = Schema.Struct({
   proof: Schema.NullOr(ProofLock),
 })
 export type WaveView = typeof WaveView.Type
-
-export const LeaseView = Schema.Struct({
-  leaseId: Schema.String,
-  runnerId: Schema.String,
-  harness: Schema.String,
-  taskId: Schema.String,
-  status: Schema.String,
-  expiresAt: Schema.String,
-  expired: Schema.Boolean,
-  note: Schema.String,
-})
-export type LeaseView = typeof LeaseView.Type
-
-export const HindsightView = Schema.Struct({
-  digestId: Schema.String,
-  createdAt: Schema.String,
-  title: Schema.String,
-  summary: Schema.String,
-  categories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
-})
-export type HindsightView = typeof HindsightView.Type
 
 export const ClimbLaneStat = Schema.Struct({
   lane: Schema.String,

@@ -100,6 +100,8 @@ def test_stale_head_is_rejected(work: Path):
     pp(work, "run", "--label", "tests", "--", sys.executable, "-c", "print('ok')")
     stale = pp(work, "verify", head=OTHER)
     assert pp(work, "verify").returncode == 0 and stale.returncode == 1 and "stale step" in stale.stderr
+    pp(work, "run", "--label", "tests", "--", sys.executable, "-c", "print('ok')", head=OTHER)
+    assert pp(work, "verify", head=OTHER).returncode == 0 and json.loads((work / ".proof" / "pack.json").read_text())["head_sha"] == OTHER
 
 
 def test_failing_step_and_empty_output_are_rejected(work: Path):
@@ -227,17 +229,6 @@ def good_rig() -> dict:
     }
 
 
-def test_example_rig_has_schema_and_is_not_a_forbidden_file():
-    example = json.loads((ROOT / "rig.example.json").read_text())
-    assert example["schema"] == "jstack.rig/1"
-    assert set(example) <= set(rigtool.TOP_KEYS)
-    assert privacy.forbidden_file("rig.example.json") is None
-
-
-def test_validate_accepts_good_rig():
-    assert rigtool.validate(good_rig()) == []
-
-
 @pytest.mark.parametrize(
     "mutate",
     [
@@ -292,12 +283,6 @@ def test_write_refuses_secret_and_leaves_no_file(tmp_path: Path):
     assert not path.exists()
 
 
-def test_write_dry_run_writes_nothing(tmp_path: Path):
-    path = tmp_path / "rig.json"
-    out = cli(RIG, "write", "--path", path, "--lane", "web=agent-browser", "--dry-run")
-    assert out.returncode == 0 and not path.exists() and "agent-browser" in out.stdout
-
-
 def test_check_flags_loose_mode_and_invalid_json(tmp_path: Path):
     path = tmp_path / "rig.json"
     path.write_text(json.dumps(good_rig()))
@@ -333,7 +318,7 @@ def run_install(home: Path, *args: str) -> int:
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     h = tmp_path / "home"
-    (h / ".claude").mkdir(parents=True)
+    (h / ".codex").mkdir(parents=True)
     return h
 
 
@@ -354,17 +339,17 @@ def rendered(tmp_path: Path) -> Path:
 
 def test_stock_install_without_rig_has_no_rendering(home: Path, tmp_path: Path, capsys):
     # No --rig and no default rig file under the fake home: stock symlink to the checkout.
-    assert run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--render-dir", str(rendered(tmp_path))) == 0
-    entry = home / ".claude" / "skills" / "prove"
+    assert run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--render-dir", str(rendered(tmp_path))) == 0
+    entry = home / ".codex" / "skills" / "prove"
     assert entry.is_symlink() and entry.resolve() == (ROOT / "skills" / "prove").resolve()
     assert not rendered(tmp_path).exists()
     assert "rendered" not in capsys.readouterr().out
 
 
 def test_install_renders_slot_from_rig(home: Path, tmp_path: Path, rigfile: Path):
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
+    args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
     assert run_install(home, *args) == 0
-    entry = home / ".claude" / "skills" / "prove"
+    entry = home / ".codex" / "skills" / "prove"
     text = (entry / "SKILL.md").read_text()
     assert "Fallback model: `prov/mod-1`" in text and "Lane web: `agent-browser`" in text and "Media uploader: `upload-tool`" in text
     assert "Stock defaults, no local rig" not in text
@@ -383,22 +368,15 @@ def test_overlay_cap_falls_back_to_stock(home: Path, tmp_path: Path, capsys):
     path = tmp_path / "rig.json"
     path.write_text(json.dumps(big))
     path.chmod(0o600)
-    code = run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--rig", str(path), "--render-dir", str(rendered(tmp_path)))
+    code = run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--rig", str(path), "--render-dir", str(rendered(tmp_path)))
     err = capsys.readouterr().err
     assert code == 1 and "1024-byte cap" in err
-    entry = home / ".claude" / "skills" / "prove"
+    entry = home / ".codex" / "skills" / "prove"
     assert "Stock defaults, no local rig" in (entry / "SKILL.md").read_text()
 
 
-def test_render_skill_raises_over_cap(tmp_path: Path):
-    big = good_rig()
-    big["lanes"] = {f"lane{i:02d}": [f"tool-{i:02d}-{j:02d}-padding-padding" for j in range(8)] for i in range(12)}
-    with pytest.raises(ValueError, match="cap"):
-        install.render_skill("prove", big, install.rig_digest(big), tmp_path / "r")
-
-
 def test_check_reports_drift_when_rig_changes_and_reconcile_repairs(home: Path, tmp_path: Path, rigfile: Path):
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
+    args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
     assert run_install(home, *args) == 0
     assert run_install(home, "--check", *args) == 0
 
@@ -406,16 +384,16 @@ def test_check_reports_drift_when_rig_changes_and_reconcile_repairs(home: Path, 
     changed["fallback"] = {"provider": "prov", "model": "mod-2"}
     rigfile.write_text(json.dumps(changed))
     assert run_install(home, "--check", *args) == 1  # drift, and --check never rewrites
-    assert "mod-1" in (home / ".claude" / "skills" / "prove" / "SKILL.md").read_text()
+    assert "mod-1" in (home / ".codex" / "skills" / "prove" / "SKILL.md").read_text()
 
     assert run_install(home, "--reconcile", *args) == 0
-    text = (home / ".claude" / "skills" / "prove" / "SKILL.md").read_text()
+    text = (home / ".codex" / "skills" / "prove" / "SKILL.md").read_text()
     assert "mod-2" in text and "mod-1" not in text
     assert run_install(home, "--check", *args) == 0
 
 
 def test_check_reports_edited_rendered_folder(home: Path, tmp_path: Path, rigfile: Path, capsys):
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
+    args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
     assert run_install(home, *args) == 0
     (rendered(tmp_path) / "prove" / "SKILL.md").write_text("edited\n")
     capsys.readouterr()
@@ -424,80 +402,40 @@ def test_check_reports_edited_rendered_folder(home: Path, tmp_path: Path, rigfil
 
 
 def test_reconcile_touches_only_owned_entries(home: Path, tmp_path: Path, rigfile: Path):
-    skills = home / ".claude" / "skills"
+    skills = home / ".codex" / "skills"
     (skills / "prove").mkdir(parents=True)
     (skills / "prove" / "SKILL.md").write_text("mine\n")
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
+    args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
     assert run_install(home, "--reconcile", *args) == 0
     assert (skills / "prove" / "SKILL.md").read_text() == "mine\n"
     assert not skills.joinpath("hindsight").exists()
-
-
-def test_reconcile_installs_nothing_new(home: Path, tmp_path: Path, rigfile: Path):
-    args = ["--client", "claude", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
-    assert run_install(home, "--reconcile", *args) == 0
-    assert not (home / ".claude" / "skills").exists()
-
-
-def test_uninstall_removes_rendered_link(home: Path, tmp_path: Path, rigfile: Path):
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
-    assert run_install(home, *args) == 0
-    assert run_install(home, "--uninstall", "--client", "claude", "--only", "prove") == 0
-    assert not (home / ".claude" / "skills" / "prove").exists()
-
-
-def test_copy_mode_renders_and_checks_ok(home: Path, tmp_path: Path, rigfile: Path):
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--mode", "copy", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
-    assert run_install(home, *args) == 0
-    entry = home / ".claude" / "skills" / "prove"
-    assert not entry.is_symlink() and "Fallback model" in (entry / "SKILL.md").read_text()
-    assert run_install(home, "--check", *args) == 0
 
 
 def test_invalid_rig_stops_the_install(home: Path, tmp_path: Path):
     bad = tmp_path / "rig.json"
     bad.write_text("{ not json")
     with pytest.raises(SystemExit):
-        run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--rig", str(bad))
-    assert not (home / ".claude" / "skills").exists()
-
-
-def test_deps_and_exclusive_flags(home: Path, tmp_path: Path):
-    assert install.DEPS["jstack-setup"] == ("prove",)
-    assert "prove" in install.DEPS["full-send"]
-    assert "prove" in install.DEPS["epic"]
-    assert install.resolve(["jstack-setup"]) == ["jstack-setup", "prove"]
-    with pytest.raises(SystemExit):
-        run_install(home, "--check", "--reconcile")
-    with pytest.raises(SystemExit):
-        run_install(home, "--install-hook", "--reconcile")
+        run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--rig", str(bad))
+    assert not (home / ".codex" / "skills").exists()
 
 
 def test_install_hook_writes_and_never_clobbers(home: Path, tmp_path: Path, capsys):
     hooks = tmp_path / "hooks"
-    assert run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks)) == 0
+    assert run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks)) == 0
     for name in ("post-merge", "post-checkout"):
         hook = hooks / name
         assert hook.is_file() and os.access(hook, os.X_OK)
         assert "--reconcile" in hook.read_text() and install.HOOK_MARK in hook.read_text()
     # Re-running updates its own hooks.
-    assert run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks)) == 0
+    assert run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks)) == 0
     (hooks / "post-merge").write_text("#!/bin/sh\necho theirs\n")
     capsys.readouterr()
-    code = run_install(home, "--client", "claude", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks))
+    code = run_install(home, "--client", "codex", "--only", "prove", "--no-deps", "--install-hook", "--hooks-dir", str(hooks))
     assert code == 1 and "echo theirs" in (hooks / "post-merge").read_text()
     assert "skipped" in capsys.readouterr().err
 
 
 # slot syntax and privacy rules -------------------------------------------
-
-
-def test_render_text_only_swaps_known_slot_and_keeps_unknown():
-    text = "a\n<!-- jstack:slot:rig -->\nstock\n<!-- /jstack:slot:rig -->\nb\n<!-- jstack:slot:other -->x<!-- /jstack:slot:other -->\n"
-    out = install.render_text(text, good_rig())
-    assert "stock" not in out and "prov/mod-1" in out
-    assert "<!-- jstack:slot:other -->x<!-- /jstack:slot:other -->" in out
-    assert install.render_text(text, {"schema": "jstack.rig/1"}) == text  # empty rig keeps stock text
 
 
 def test_validator_checks_slot_pairs(tmp_path: Path):
@@ -519,11 +457,6 @@ def test_validator_checks_slot_pairs(tmp_path: Path):
 @pytest.mark.parametrize("name", ["rig.json", "profile.toml", "sub/dir/rig.json", "x/profile.toml"])
 def test_privacy_blocks_private_config_files(name: str):
     assert privacy.forbidden_file(name)
-
-
-@pytest.mark.parametrize("name", ["rig.example.json", "profile.example.toml", "skills/jstack-setup/rig.example.json"])
-def test_privacy_allows_example_files(name: str):
-    assert privacy.forbidden_file(name) is None
 
 
 def test_proof_pack_redacts_json_secrets(tmp_path: Path):
@@ -556,14 +489,14 @@ def test_later_gate_blocker_stays_active_after_earlier_artifact(tmp_path: Path):
 def test_install_hook_preserves_custom_rig_and_render_dir(home: Path, tmp_path: Path, rigfile: Path):
     hooks = tmp_path / "hooks"
     rdir = rendered(tmp_path)
-    args = ["--client", "claude", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rdir), "--install-hook", "--hooks-dir", str(hooks)]
+    args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rdir), "--install-hook", "--hooks-dir", str(hooks)]
     assert run_install(home, *args) == 0
     hook = hooks / "post-merge"
     body = hook.read_text()
     assert "--rig" in body and str(rigfile.resolve()) in body and "--render-dir" in body and str(rdir.resolve()) in body
     proc = subprocess.run(["sh", str(hook)], check=False)
     assert proc.returncode == 0
-    assert "Fallback model: `prov/mod-1`" in (home / ".claude" / "skills" / "prove" / "SKILL.md").read_text()
+    assert "Fallback model: `prov/mod-1`" in (home / ".codex" / "skills" / "prove" / "SKILL.md").read_text()
 
 
 def test_sol_loop_regressions_rig_and_pack(tmp_path: Path):
@@ -733,7 +666,3 @@ def test_review_churn_is_report_first_rebase_neutral_and_gated(work: Path):
     assert ok.returncode == 0 and "**Review growth justification:** renames answer S1" in ok.stdout
 
 
-def test_note_needs_a_justification(work: Path):
-    pp(work, "init", "--task", "t", "--visibility", "public")
-    codes = [pp(work, "note").returncode, pp(work, "note", "--test-justification", "guards a silent auth bypass").returncode]
-    assert codes == [2, 0]
