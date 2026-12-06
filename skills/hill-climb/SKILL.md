@@ -44,7 +44,7 @@ Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run 
   - **Stall L1 (3).** Rotate lanes. Pick an under-explored stepping stone.
   - **Stall L2 (6).** Run a read-only Diagnose-Before-Prescribe profiler. Then prescribe.
   - **Stall L3 (10).** Attack the Premise. Convene a cross-family `council`. Pivot the paradigm, or graduate on clean convergence.
-- **Simplify.** Run a Simplification Rung every 6 kept rungs.
+- **Simplify.** Run a Simplification Rung every 6 kept rungs using [distill](../distill/SKILL.md) to cut abstractions, branches, and LOC without dropping the metric.
 
 Never wake Main for a stall. `select-parents` reports the level.
 

@@ -60,4 +60,4 @@ None of these wake Main.
 
 ## Periodic Simplification Pass
 
-Every 6 kept rungs, run a Simplification rung on the best parent. The goal is equal metrics with fewer lines. Keep it under the Simplicity Criterion.
+Every 6 kept rungs, run a Simplification rung on the best parent following [distill](../../distill/SKILL.md). Question abstractions, cut branches and LOC without moving them into tiny helper files, and verify with `distill-metrics.py compare --fail-on-shell-game`. Keep it under the Simplicity Criterion.

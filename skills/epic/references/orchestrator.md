@@ -2,7 +2,7 @@
 
 You are the Orchestrator for one epic. Main briefed you and went quiet. You absorb the noise: CI waves, worker reports, retries, merges. Main wakes only on the 5 reasons below. Main has no engineering context, so decide, log, and keep going.
 
-Compose `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan publisher. Use the models named in `AGENTS.md` or `CLAUDE.md` for cross-family review. Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
+Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan publisher. Use the models named in `AGENTS.md` or `CLAUDE.md` for cross-family review. Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
 
 ## Rules
 
@@ -80,7 +80,7 @@ Stay read-only. Audit live state first.
 
 ## Stage 6: Hill-climb and final handoff
 
-1. For open-ended goals, run the hill-climb loop and Attack the Premise ([full-auto.md](full-auto.md)). Stop when the exit predicate holds.
+1. For open-ended goals, run the hill-climb loop and Attack the Premise ([full-auto.md](full-auto.md)). Stop when the exit predicate holds. After multi-wave builds that accrued abstractions or branch bloat, run a `distill` pass to cut branches and LOC and wire AI linting rules.
 2. Update the plan in place: shipped status, PR links, deploy URLs, live proof, decisions, manual steps.
 3. Settle `t3_thread_launch` workers whose PRs merged. You are a delegated child, so do not settle Main. Main settles itself.
 4. Send `done` with PRs, SHAs and live proof. Blockers first.
