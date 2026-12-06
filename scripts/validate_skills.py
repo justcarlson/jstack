@@ -7,9 +7,8 @@ Checks:
 - no symlinks under skills/;
 - relative Markdown links resolve and stay inside their own skills/<name>/,
   or point into a sibling that scripts/install.py declares as a dependency;
-- all 6 manifests share one version (plugin.json, .claude-plugin/plugin.json,
-  .claude-plugin/marketplace.json, .codex-plugin/plugin.json, package.json,
-  app/package.json);
+- all manifests share one version (plugin.json, .claude-plugin/plugin.json,
+  .claude-plugin/marketplace.json, .codex-plugin/plugin.json);
 - both hook configs parse and point at scripts that exist;
 - .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
@@ -273,27 +272,18 @@ VERSION_FILES = (
     "plugin.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
-    "package.json",
-    "app/package.json",
 )
 
 
 def manifest_versions(root: Path) -> dict[str, str]:
     """Version string per manifest. A missing file or key reads as an empty string."""
     out = {}
-    for rel in VERSION_FILES[:3]:
+    for rel in VERSION_FILES:
         out[rel] = str(json.loads((root / rel).read_text()).get("version", "")).strip()
     market = json.loads((root / ".claude-plugin/marketplace.json").read_text())
     for i, plugin in enumerate(market.get("plugins", [])):
         if isinstance(plugin, dict):
             out[f".claude-plugin/marketplace.json plugins[{i}]"] = str(plugin.get("version", "")).strip()
-    for rel in VERSION_FILES[3:]:
-        try:
-            data = json.loads((root / rel).read_text())
-        except (OSError, ValueError):
-            out[rel] = ""
-            continue
-        out[rel] = str(data.get("version", "")).strip() if isinstance(data, dict) else ""
     return out
 
 
@@ -307,7 +297,7 @@ def check_versions(root: Path) -> list[str]:
     if not reference:
         return ["plugin.json: version must be non-empty"]
     errors = []
-    empty = [k for k, v in versions.items() if not v and k != "app/package.json"]
+    empty = [k for k, v in versions.items() if not v]
     if empty:
         errors.append("manifest versions must be non-empty: " + ", ".join(empty))
     off = {k: v for k, v in versions.items() if v != reference}

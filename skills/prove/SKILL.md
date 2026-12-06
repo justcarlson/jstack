@@ -41,7 +41,7 @@ proof-pack.py verify --markdown
 - `baseline --base <ref>` records the non-test diff against `merge-base(HEAD, <ref>)`. Run it once, before `sol-loop` or `council` starts, never inside `init`. Tests, binaries and `.proof/` are excluded. `.git/index` is never touched.
 - With a baseline, `verify` prints `Review churn`: non-test code added or rewritten since. A rebase adds none; an in-place rewrite counts. It only reports, unless you pass `--max-review-churn N`: then churn over N fails until `note --review-growth-justification "<why>"` cites the finding ids (such as `S1`) it answers.
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
-- With `tools.jstack` in the MCP catalog, after `verify` call `tools.jstack.submit_proof` with `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server verifies the packet against the PR head; an exit code alone proves nothing. A push needs a new proof. The `jstack` Stop hook blocks a stop when `pack.json` records a stale `head_sha`.
+- A push needs a new proof. The `jstack` Stop hook blocks a stop when `pack.json` records a stale `head_sha`.
 
 ## Test bar
 

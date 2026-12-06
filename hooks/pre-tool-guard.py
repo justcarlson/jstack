@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """jstack PreToolUse guard for Antigravity and Claude Code. Stdlib only.
 
-Reads one hook payload on stdin and denies tool calls that skip the jstack
-control plane:
+Reads one hook payload on stdin and denies four things:
 
-- direct PR merges (`gh pr merge`, the GitHub merge API, GraphQL merge
-  mutations, T3 `pull_request_merge`, `tools.github.merge_pull_request`);
-- ruleset and branch-protection edits;
+- ruleset and branch-protection edits (REST and GraphQL);
+- `gh auth token` and `--show-token`, which print a credential;
 - `git push` to `main` or `master`;
 - Antigravity's native `schedule` tool (use T3 `schedule_task` or
   `watch_pull_request`).
 
+PR merges are not blocked: an agent merges a ready PR in a repo it owns with
+`gh pr merge --squash`.
+
 It inspects direct tool calls and wrapper calls (`mcp_*_tool_call`,
-`call_mcp_tool`, Executor `call` and `execute`, `run_command`, `Bash`) by
-walking nested arguments. Free text such as file contents, comments and PR
-bodies is never scanned, so reading or writing a file that mentions
-`gh pr merge` is allowed.
+`call_mcp_tool`, `call` and `execute`, `run_command`, `Bash`) by walking
+nested arguments. Free text such as file contents, comments and PR bodies is
+never scanned, so reading or writing a file that mentions a blocked command is
+allowed.
 
 Contracts:
 - Antigravity (camelCase): input `toolCall.name` and `toolCall.args`; output
@@ -38,11 +39,6 @@ import shlex
 import subprocess
 import sys
 
-MERGE_REASON = (
-    "Direct PR merge blocked by the jstack guard. Submit proof with tools.jstack.submit_proof, "
-    "then merge a Tier 0 or 1 PR with tools.jstack.merge_guarded. A Tier 2 PR is merged natively "
-    "in GitHub by a human."
-)
 AUTH_TOKEN_REASON = (
     "Printing a gh credential is blocked by the jstack guard. Use gh auth status to check a login; "
     "agents may not read the host token."
@@ -52,8 +48,7 @@ RULESET_REASON = (
     "the GitHub settings."
 )
 PUSH_REASON = (
-    "Pushing to main or master is blocked by the jstack guard. Push a feature branch, open a PR "
-    "and merge it with tools.jstack.merge_guarded."
+    "Pushing to main or master is blocked by the jstack guard. Push a feature branch and open a PR."
 )
 SCHEDULE_REASON = (
     "The native schedule tool keeps the turn running. Use T3 schedule_task for a long wait or "
@@ -77,7 +72,7 @@ WRAPPER_VALUE_FLAGS = {
 MISE_COMMAND_VERBS = frozenset({"exec", "x"})
 MISE_GLOBAL_VALUE_FLAGS = frozenset({"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"})
 GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname", "-h"})
-# Runners that start `executor` or `acp-mcp-call` as a script or package.
+# Runners that start `executor` or `acp-mcp-call` as a script or package (wrapped tool calls).
 RUNNERS = frozenset({"node", "nodejs", "npx", "bunx", "pnpx", "uvx", "bun", "pnpm", "yarn", "deno", "tsx", "electron", "t3"})
 INPUT_FLAGS = frozenset({"--input", "--input-file", "--file", "-f"})
 FILE_FLAGS = INPUT_FLAGS - {"--input"}
@@ -100,19 +95,12 @@ CONTENT_KEYS = frozenset(
     }
 )
 
-API_MERGE = re.compile(r"/?pulls/[^/\s'\"]+/merge(?![\w-])", re.IGNORECASE)
-GRAPHQL_MERGE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge", re.IGNORECASE)
-RULESET_MUTATION = re.compile(r"(?:create|update|delete)RepositoryRuleset", re.IGNORECASE)
+RULESET_MUTATION = re.compile(r"(?:create|update|delete)(?:RepositoryRuleset|BranchProtectionRule)", re.IGNORECASE)
 RULESET_URL = re.compile(r"/(?:rulesets?|branches/[^/\s'\"]+/protection)(?:[/?\s'\"]|$)", re.IGNORECASE)
 TOOL_PATH = re.compile(r"^tools[.\[]")
-GH_PR_MERGE_LOOSE = re.compile(r"\bgh\b[\"',\s\]\[]+(?:[\w=./-]+[\"',\s\]\[]+)*?pr[\"',\s\]\[]+merge\b")
-CODE_TOOL_MERGE = re.compile(
-    r"\btools[\w.\-\[\]\"'\s]*?(?:merge_?pull_?request|pull_?request_?merge)\b", re.IGNORECASE
-)
 CODE_TOOL_RULESET = re.compile(
     r"\btools[\w.\-\[\]\"'\s]*?(?:create|update|delete|set|put|edit)_?\w*?(?:ruleset|branch_?protection)", re.IGNORECASE
 )
-ANY_MERGE_NAME = re.compile(r"\b(?:merge_?pull_?request|pull_?request_?merge)\b", re.IGNORECASE)
 MUTATING_WORD = re.compile(r"\b(?:POST|PUT|PATCH|DELETE)\b", re.IGNORECASE)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
@@ -123,11 +111,6 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2[ \t]*$", re.DOTAL
 
 def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
-
-
-def merge_tool(name: str) -> bool:
-    n = _norm(name)
-    return n.endswith("mergepullrequest") or n.endswith("pullrequestmerge")
 
 
 def ruleset_tool(name: str) -> bool:
@@ -279,14 +262,10 @@ def gh_auth_shows_token(args: list[str]) -> bool:
 
 def scan_gh(args: list[str]) -> str | None:
     group, verb, rest = gh_subcommand(args)
-    if group == "pr" and verb == "merge":
-        return MERGE_REASON
     if group == "auth" and (verb == "token" or (verb == "status" and gh_auth_shows_token(args))):
         return AUTH_TOKEN_REASON
     if group == "api":
         blob = " ".join([verb, *rest])
-        if API_MERGE.search(blob) or GRAPHQL_MERGE.search(blob):
-            return MERGE_REASON
         if RULESET_MUTATION.search(blob):
             return RULESET_REASON
         if RULESET_URL.search(" " + blob) and gh_api_method([verb, *rest]) != "GET":
@@ -296,8 +275,6 @@ def scan_gh(args: list[str]) -> str | None:
 
 def scan_http(args: list[str]) -> str | None:
     blob = " ".join(args)
-    if API_MERGE.search(blob) or GRAPHQL_MERGE.search(blob):
-        return MERGE_REASON
     if RULESET_MUTATION.search(blob):
         return RULESET_REASON
     if RULESET_URL.search(" " + blob):
@@ -400,8 +377,6 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
 
 def loose_scan(command: str) -> str | None:
     """Fallback for unbalanced quoting: look for the dangerous shapes in the raw text."""
-    if GH_PR_MERGE_LOOSE.search(command) or API_MERGE.search(command) or GRAPHQL_MERGE.search(command):
-        return MERGE_REASON
     if RULESET_MUTATION.search(command):
         return RULESET_REASON
     if re.search(r"\bgit\b.*\bpush\b.*(?<![\w/.-])(?:\+?(?:\w+:)?(?:refs/heads/)?)(?:main|master)\b", command):
@@ -410,11 +385,6 @@ def loose_scan(command: str) -> str | None:
 
 
 def scan_code(code: str, cwd: str | None) -> str | None:
-    if (
-        CODE_TOOL_MERGE.search(code) or ANY_MERGE_NAME.search(code) or GRAPHQL_MERGE.search(code)
-        or API_MERGE.search(code) or GH_PR_MERGE_LOOSE.search(code)
-    ):
-        return MERGE_REASON
     if CODE_TOOL_RULESET.search(code) or RULESET_MUTATION.search(code):
         return RULESET_REASON
     if RULESET_URL.search(code) and MUTATING_WORD.search(code):
@@ -502,8 +472,6 @@ def scan_string(key: str, text: str, cwd: str | None) -> str | None:
     if key in NAME_KEYS or (key == "path" and TOOL_PATH.match(text)):
         return check_tool_name(text)
     if key in ("query", "mutation"):
-        if GRAPHQL_MERGE.search(text):
-            return MERGE_REASON
         if RULESET_MUTATION.search(text):
             return RULESET_REASON
     return None
@@ -512,8 +480,6 @@ def scan_string(key: str, text: str, cwd: str | None) -> str | None:
 def check_tool_name(name: str) -> str | None:
     if name == "schedule":
         return SCHEDULE_REASON
-    if merge_tool(name):
-        return MERGE_REASON
     if ruleset_tool(name):
         return RULESET_REASON
     return None

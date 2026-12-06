@@ -12,10 +12,6 @@ Models can build the optimal solution but cannot pick taste. You can, in seconds
 6. **Take the steer.** Main resumes you in a fresh `delegate_task` with the user's pick (`#04`, `#11`) or voice/screenshot steer ("`#04` with `#11`'s spacing, less chrome"). Run at most one more round, with 3 to 6 variants.
 7. **Ship the pick.** Build the real version from the winning variant. Prove it with `prove` as usual.
 
-## With the `jstack` app
-
-When `tools.jstack` is in the MCP catalog, steps 2 to 6 run there. Call `launch_taste_showcase` with the brief and at least 2 model families. It checks each variant at 390x844 and 1280x900. Read the round in `status`; families stay hidden until the pick. Pass the user's pick to `pick_taste` by blind key, with any steer. Without the app, use the manual loop above.
-
 ## Wake text
 
 Start `taste_pick` with the link. Then give numbered options. End with 3 numbered next-step directions the user can answer with a single digit.

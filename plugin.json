@@ -1,7 +1,7 @@
 {
   "name": "jstack",
   "version": "2.0.0",
-  "description": "Agent skills, merge guards and proof gates for shipping pull requests.",
+  "description": "A pure cross-harness plugin: 23 workflow skills, guard hooks and proof gates for shipping pull requests.",
   "author": {
     "name": "justcarlson"
   },

@@ -2,7 +2,7 @@
   "name": "jstack",
   "displayName": "jstack",
   "version": "2.0.0",
-  "description": "22 agent skills for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
+  "description": "A pure cross-harness plugin of 23 skills, guard hooks and proof gates for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
   "author": {
     "name": "justcarlson"
   },

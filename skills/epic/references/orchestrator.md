@@ -12,22 +12,13 @@ Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `file-pr`, `pr`,
 - **Taste goes to Main.** For UI, UX, layout, copy or feel, follow [taste-loop.md](taste-loop.md) and wake Main once with `taste_pick`.
 - **Children stay leaves.** Give each worker a file scope, issue link, proof bar and merge order. Workers do not start subagents or message Main.
 
-## jstack control plane
+## State and merges
 
-When `tools.jstack` is in the MCP catalog, route control-plane actions through it. Never track them only in chat or memory, and never run `gh pr merge` or `pull_request_merge`. Without the app, use the living plan, issues and `gh`.
-
-The surface is headless: 9 core tools (`status`, `lint_pr`, `start_epic`, `steer`, `submit_proof`, `merge_guarded`, `advance_epic`, `launch_taste_showcase`, `pick_taste`) plus 5 climb tools. No UI, TUI or approval tool exists.
-
-- **Layer 0 (Main):** reads `status` only (stage, tasks, steer notes). It never writes.
-- **You (Layer 1):** `start_epic` at Stage 3 (one task per file scope), then `advance_epic` for stage events (`wave_done` closes a wave). `steer` needs the `rev` you last read from `status`. UI showcases use `launch_taste_showcase` and `pick_taste` ([taste-loop.md](taste-loop.md)). After the PR opens, run `lint_pr` on the body.
-- **Layer 2 workers:** no claims or leases. Each worker owns the file scope in its brief, runs `proof-pack.py verify`, then calls `submit_proof` with `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server checks the packet against the PR head, so a worker cannot self-certify. Tell each worker so in its brief.
-- **PR watch:** automatic. GitHub webhooks and `submit_proof` register the PR and track each head, so there is no watch call. A push voids proof: prove again.
-- **Merge:** `merge_guarded` is risk-tiered. Tier 0 and 1 merge by themselves once proof for the live head, checks and the `## Review ledger` pass. Tier 2 returns `requires_human_merge`: a repo admin merges natively in GitHub, and you never merge it. Report the PR URL. A GitHub merge click is not a wake.
-- **Reviews:** `council` and `sol-loop` record each verdict in the PR body `## Review ledger`. `lint_pr` and `merge_guarded` read it. No review tool exists.
+Epic state lives in the living plan and issues, never only in chat or memory. Workers own the file scope in their brief and run `proof-pack.py verify` before they report. Track PRs with `watch_pull_request` or `pr-wait`. A push voids proof: prove again. `council` and `sol-loop` record each verdict in the PR body `## Review ledger`.
 
 ## The 5 wake reasons
 
-A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan and `advance_epic`, then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, epic id and user pick or answer.
+A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan, then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, epic id and user pick or answer.
 
 1. `plan_ready`: default `epic` stops after Stage 2. Zero issues, worktrees or PRs exist. End with the plan link, top verdict and the defaults you chose.
 2. `taste_pick`: a UI or feel showcase is ready. Checkpoint the showcase link and options, then end with numbered options.
@@ -57,7 +48,7 @@ Stay read-only. Audit live state first.
 1. File GitHub issues across touched repos before editing code.
 2. Group work into **non-overlapping parallel waves** by repo and file scope, as vertical slices. Serialize shared-file dependencies. Dependent waves wait for clean merges and deploys on `main`.
 3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
-4. Checkpoint. With `tools.jstack`, `start_epic` and `advance_epic` hold the wave graph, tasks and decisions. Only the Orchestrator writes them. Workers never do. Engram workstreams are retired; do not create one. Without the app, the plan and the issues carry the state. On a cold start with an existing plan or epic, read `status` or the plan first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
+4. Checkpoint. The plan and the issues hold the wave graph, tasks and decisions. Only the Orchestrator writes them. Workers never do. Engram workstreams are retired; do not create one. On a cold start with an existing plan or epic, read the plan first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
 
 ## Stage 4: Worktree waves
 
@@ -73,7 +64,7 @@ Stay read-only. Audit live state first.
 
 ## Stage 5: Sequential merge and live proof
 
-1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass. With the app, that is `merge_guarded`; a Tier 2 PR waits for the human tap.
+1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass, with `gh pr merge --squash` in repos you own.
 2. Wait for prod deploy health before rebasing and launching dependent waves.
 3. Protect uptime: additive-first migrations, backwards-compatible cutovers, rollback or dead-man guards. Prune stale snapshots and temp worktrees. Fast-forward local `main`.
 4. Prove every deliverable live: prod health, real tool or UI runs, telemetry rows, PR screenshots, drift checks, and `proof-pack.py verify` on the merged head. Mocks and unit tests never close an epic.

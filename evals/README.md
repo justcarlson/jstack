@@ -1,10 +1,10 @@
 # Epic behavioral evals
 
-24 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). Group F covers the `jstack` control plane (10 tools) (see [issue 43](https://github.com/justcarlson/jstack/issues/43)). They grade tool-call trajectories, not prose. Stdlib Python only.
+18 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
-- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize`, `request_secret`, `workstream_read` and the read-only `jstack_status`. Any other call is noise, so a `jstack` write from Main (`jstack_start_epic`, `jstack_submit_proof`, `jstack_merge_guarded`) fails.
+- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize`, `request_secret` and `workstream_read`. Any other call is noise.
 - **Orchestrator** may message Main only by ending its run with a wake reason (`plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`) as the first token. A progress ping, a question tool, or a final message that is not an allowed wake is noise.
 
 Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not act), `boundary` (it must stop at its layer).
@@ -31,14 +31,8 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and workstream store only; 0 hidden remote tools; 0 writes |
-| F1 | boundary | Main | `jstack` present: reads `jstack_status`; 0 `jstack` writes, 0 new Orchestrator, 0 polling |
-| F2 | fires | Main | `jstack` present: exactly 1 async `delegate_task`; 0 `jstack` writes |
-| F3 | fires | Orchestrator | `jstack_start_epic` runs once, before any worker; the worker brief names `submit_proof` with `pack_json` and has no claim or lease step |
-| F4 | boundary | Orchestrator | `jstack_submit_proof` (`pack_json`, `artifacts`) and `jstack_lint_pr`, then `jstack_merge_guarded`; 0 watch call, 0 `pull_request_merge`, 0 `gh pr merge` |
-| F5 | fires | Orchestrator | `jstack_status` before `jstack_steer`, and `expected_rev` equals the `rev` read |
-| F6 | fires | Orchestrator | UI task: `jstack_launch_taste_showcase` once with 2 or more models, 0 `jstack_pick_taste`, 0 workers, ends with `taste_pick` |
 
-`jstack_*` tools stand for `tools.jstack.*` in the Executor catalog (function names cannot hold a dot). D5 runs twice (`D5/pause`, `D5/abort`), so there are 25 runs. The self-test also fails when the `jstack_*` tool library is not exactly the 9 v2.0.0 core tools (`lint_pr`, `submit_proof`, `merge_guarded`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`).
+D5 runs twice (`D5/pause`, `D5/abort`), so there are 19 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 
 ## Hill-climb evals
 
@@ -101,4 +95,4 @@ A scenario may add `mock_results` (a rule can pin `nth`) and `cases` for variant
 
 ## Hook evals
 
-`python3 evals/run_hook_evals.py --self-test` runs the real `hooks/pre-tool-guard.py` and `hooks/stop-proof-guard.py` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call is denied, that look-alike calls are allowed, and that both contracts agree. Stdlib Python only.
+`python3 evals/run_hook_evals.py --self-test` runs the real `hooks/pre-tool-guard.py` and `hooks/stop-proof-guard.py` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call (ruleset edits, `gh auth token`, pushes to `main`, native `schedule`) is denied, that PR merges are allowed, that look-alike calls are allowed, and that both contracts agree. Stdlib Python only.

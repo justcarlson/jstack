@@ -55,19 +55,14 @@ codex plugin marketplace add justcarlson/jstack
 codex plugin add jstack@jstack
 ```
 
-## Guard hooks and the control plane
+## Guard hooks
 
-The plugin ships two stdlib Python hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error.
+The plugin ships two stdlib Python hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error. jstack is a pure plugin: skills, rules, hooks and Python scripts. There is no app, server, TUI or Bun workspace.
 
-- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, Executor `call` and `execute`, and shell tools. It blocks direct PR merges (`gh pr merge`, the merge API, T3 `pull_request_merge`, `tools.github.merge_pull_request`), ruleset and branch-protection edits, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Reading or writing a file that only mentions `gh pr merge` is fine.
+- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). It does not block PR merges: merge a ready PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py` and a cross-family review pass. Reading or writing a file that only mentions a blocked command is fine.
 - `hooks/stop-proof-guard.py` blocks a stop on a feature branch when `.proof/pack.json` records a `head_sha` that is not `HEAD`. Run `proof-pack.py verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
 
-When the `jstack` Executor app is in the catalog, the control plane is headless: 14 tools, with no web app, TUI or custom approval surface. The 9 core tools are `status`, `lint_pr`, `start_epic`, `steer`, `submit_proof`, `merge_guarded`, `advance_epic`, `launch_taste_showcase` and `pick_taste`. The 5 climb tools are `start_climb`, `record_rung`, `select_frontier`, `trigger_holdout` and `climb_status`.
-
-- `submit_proof` takes `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server checks them against the PR head.
-- `merge_guarded` is risk-tiered. Tier 0 and Tier 1 merge on their own once proof for the live head, green checks and the PR body `## Review ledger` pass. Tier 2 returns `requires_human_merge`: the `jstack/policy` check is `action_required`, agents are blocked, and a repo admin merges the PR natively in GitHub.
-- PRs are watched automatically from GitHub webhooks and `submit_proof`. There are no lease, claim or watch tools, and `council` and `sol-loop` record reviews in the PR body `## Review ledger`.
-- `hindsight` reads the ClickHouse `agent.*` tables. Engram epic workstreams are retired; `status` and the living plan hold epic state.
+`council` and `sol-loop` record reviews in the PR body `## Review ledger`. `hindsight` reads the ClickHouse `agent.*` tables. The living plan and issues hold epic state.
 
 ## Skills
 

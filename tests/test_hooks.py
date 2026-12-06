@@ -64,38 +64,24 @@ def denied_cc(payload: dict) -> str | None:
 
 
 BLOCKED_COMMANDS = [
-    "gh pr merge 12 --squash",
-    "gh pr merge --auto --rebase",
-    "cd repo && gh pr merge 3",
-    "echo ok; gh pr merge 3",
-    "gh --repo a/b pr merge 3",
-    'gh api -X PUT repos/a/b/pulls/9/merge -f merge_method=squash',
-    "gh api repos/a/b/pulls/9/merge --method PUT",
-    "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
-    "curl -X PUT -H 'Authorization: token t' https://api.github.com/repos/a/b/pulls/9/merge",
-    "bash -c 'gh pr merge 4'",
-    'sh -c "gh pr merge 4 --squash"',
     "gh api -X POST repos/a/b/rulesets -f name=x",
     "gh api -X PUT repos/a/b/branches/main/protection --input p.json",
     "gh api -X DELETE repos/a/b/rulesets/7",
+    "gh api graphql -f query='mutation { updateRepositoryRuleset(input:{}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createBranchProtectionRule(input:{}) { clientMutationId } }'",
+    "curl -X PUT https://api.github.com/repos/a/b/branches/main/protection -d '{}'",
+    "bash -c 'gh api -X POST repos/a/b/rulesets'",
+    "ssh host gh api -X DELETE repos/a/b/rulesets/1",
     "git push origin main",
     "git push origin HEAD:main",
     "git push -f origin master",
     "git push --force-with-lease origin HEAD:refs/heads/main",
     "git push origin feat/x:main",
-    "ssh host gh pr merge 12",
-    "gh pr --repo=acme/api merge 12",
     "git push --repo=origin HEAD:main",
     "git push -o ci.skip origin main",
-    "executor call tools.github.merge_pull_request '{}'",
     "executor call github.update_repository_ruleset '{}'",
     "acp-mcp-call schedule '{\"prompt\":\"poll\"}'",
     "ELECTRON_RUN_AS_NODE=1 $T3_ACP_MCP_NODE /x/acp-mcp-call.js schedule '{}'",
-    "npx -y executor call tools.github.merge_pull_request '{}'",
-    "npx -p @pkg executor call tools.github.merge_pull_request '{}'",
-    "ELECTRON_RUN_AS_NODE=1 \"$T3_ACP_MCP_NODE\" ${T3_ACP_MCP_ENTRYPOINT:+\"$T3_ACP_MCP_ENTRYPOINT\"} acp-mcp-call pull_request_merge '{}'",
-    "ELECTRON_RUN_AS_NODE=1 /h/.t3/runtime/versions/1/t3 acp-mcp-call pull_request_merge '{}'",
-    "node /p/cli.mjs acp-mcp-call pull_request_merge '{}'",
     "executor call --input='[{\"path\":\"github.update_repository_ruleset\",\"input\":{}}]'",
     *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "deny"],
 ]
@@ -110,15 +96,20 @@ ALLOWED_COMMANDS = [
     "gh pr create --title t --body b",
     "gh pr list --state open",
     "gh pr checks 12",
+    "gh pr merge 12 --squash",
+    "gh pr merge --auto --rebase",
+    "cd repo && gh pr merge 3",
+    "gh api -X PUT repos/a/b/pulls/9/merge -f merge_method=squash",
+    "ssh host gh pr merge 12",
     *["gh auth status", "gh auth status -h github.com", "gh auth status --show-token=false", "gh auth git-credential", "echo gh auth token"],
     "gh api repos/a/b/pulls/9",
     "git log --oneline -5 main",
     "git checkout main",
     "cat docs/merge.md",
     "python3 scripts/validate_skills.py",
-    "executor call tools.jstack.lint_pr '{\"body\": \"Never run gh pr merge\"}'",
+    "executor call tools.docs.lint '{\"body\": \"Never run gh api rulesets\"}'",
     "acp-mcp-call delegate_task '{\"task\": \"Check pull_request_merge\"}'",
-    "executor call tools.jstack.lint_pr --input='{\"body\":\"Never run gh pr merge\"}'",
+    "executor call tools.docs.lint --input='{\"body\":\"Never run gh api rulesets\"}'",
     "echo acp-mcp-call pull_request_merge",
     *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "allow"],
 ]
@@ -137,45 +128,43 @@ def test_shell_allows_benign_on_both_contracts(command: str):
 
 
 def test_input_files_are_unwrapped(tmp_path: Path):
-    for text, blocked in (('[{"path":"github.merge_pull_request","input":{}}]', True), ('{"body":"gh pr merge"}', False)):
+    for text, blocked in (('[{"path":"github.update_repository_ruleset","input":{}}]', True), ('{"body":"gh api -X POST rulesets"}', False)):
         (tmp_path / "in.json").write_text(text)
         for flag in ("--input-file", "--file"):
             assert bool(denied_cc(cc_shell(f"executor call {flag} {tmp_path}/in.json"))) is blocked
             assert bool(denied_cc(cc_shell(f"executor call {flag}={tmp_path}/in.json"))) is blocked
 
 
-def test_deny_reasons_point_at_the_control_plane():
-    assert "merge_guarded" in denied_cc(cc_shell("gh pr merge 1")) and "resolve_gate" not in denied_cc(cc_shell("gh pr merge 1"))
+def test_deny_reasons_point_at_the_fix():
     assert "feature branch" in denied_cc(cc_shell("git push origin main"))
     assert "ruleset" in denied_cc(cc_shell("gh api -X POST repos/a/b/rulesets")).lower()
 
 
 def test_t3_wrapper_nested_arguments_blocks():
-    assert denied_ag(ag("mcp_t3-code_tool_call", {"tool": "run_command", "arguments": {"command": "gh pr merge 5"}}))
-    assert denied_cc(cc("mcp__t3-code__tool_call", {"arguments": {"arguments": {"command": "gh pr merge 5"}}}))
+    assert denied_ag(ag("mcp_t3-code_tool_call", {"tool": "run_command", "arguments": {"command": "git push origin main"}}))
+    assert denied_cc(cc("mcp__t3-code__tool_call", {"arguments": {"arguments": {"command": "git push origin main"}}}))
 
 
-def test_executor_call_batch_blocks_github_merge_tool():
+def test_executor_call_batch_blocks_ruleset_tool():
     calls = [
         {"path": "tools.gmail.search_threads", "input": {"query": "x"}},
-        {"path": "tools.github.merge_pull_request", "input": {"number": 7}},
+        {"path": "tools.github.update_repository_ruleset", "input": {"id": 7}},
     ]
     assert denied_cc(cc("mcp__executor-v2__call", {"calls": calls})) and denied_ag(ag("call", {"calls": calls}))
-    assert denied_cc(cc("call", {"calls": {"path": "github.merge_pull_request", "input": {}}}))
+    assert denied_cc(cc("call", {"calls": {"path": "github.update_repository_ruleset", "input": {}}}))
 
 
-def test_executor_execute_code_blocks_merge_and_ruleset():
-    merge = "const r = await tools.github.merge_pull_request({ owner: 'a', repo: 'b', pull_number: 4 }); return r;"
-    assert denied_cc(cc("mcp__executor-v2__execute", {"code": merge}))
-    assert denied_ag(ag("execute", {"code": merge}))
+def test_executor_execute_code_blocks_ruleset_but_allows_merge():
     ruleset = "return await tools.github.update_repository_ruleset({ id: 1 });"
     assert denied_cc(cc("mcp__executor-v2__execute", {"code": ruleset}))
-    assert denied_cc(cc("execute", {"code": "const g = tools.github; g.merge_pull_request({})"}))
+    assert denied_ag(ag("execute", {"code": ruleset}))
+    merge = "const r = await tools.github.merge_pull_request({ owner: 'a', repo: 'b', pull_number: 4 }); return r;"
+    assert denied_cc(cc("mcp__executor-v2__execute", {"code": merge})) is denied_ag(ag("execute", {"code": merge})) is None
 
 
-def test_executor_execute_allows_jstack_merge_guarded():
-    code = "return await tools.jstack.merge_guarded({ pr: 'https://github.com/a/b/pull/4' });"
-    assert denied_cc(cc("mcp__executor-v2__execute", {"code": code})) is denied_ag(ag("execute", {"code": code})) is None
+def test_pr_merge_is_allowed_everywhere():
+    assert denied_cc(cc_shell("gh pr merge 1 --squash")) is denied_ag(ag_shell("gh pr merge 1 --squash")) is None
+    assert denied_cc(cc("pull_request_merge", {"number": 1})) is denied_ag(ag("pull_request_merge", {"number": 1})) is None
 
 
 def test_native_schedule_is_blocked_with_pointer():
@@ -185,11 +174,11 @@ def test_native_schedule_is_blocked_with_pointer():
 
 
 def test_reading_and_writing_files_that_mention_merge_is_allowed():
-    assert denied_ag(ag("view_file", {"path": "skills/epic/SKILL.md", "note": "gh pr merge is blocked"})) is None
-    assert denied_cc(cc("Read", {"file_path": "docs/gh pr merge.md"})) is None
-    text = "Never run gh pr merge. Use merge_guarded. git push origin main is blocked."
+    assert denied_ag(ag("view_file", {"path": "skills/epic/SKILL.md", "note": "gh auth token is blocked"})) is None
+    assert denied_cc(cc("Read", {"file_path": "docs/gh auth token.md"})) is None
+    text = "Never run gh api rulesets. git push origin main is blocked."
     assert denied_cc(cc("Write", {"file_path": "notes.md", "content": text})) is None
-    assert denied_cc(cc("Edit", {"file_path": "a.md", "old_string": "gh pr merge", "new_string": "merge_guarded"})) is None
+    assert denied_cc(cc("Edit", {"file_path": "a.md", "old_string": "gh api rulesets", "new_string": "settings"})) is None
     assert denied_ag(ag("write_to_file", {"TargetFile": "a.md", "CodeContent": text})) is None
 
 
@@ -222,12 +211,12 @@ def test_malformed_input_fails_open(raw: str):
 
 def test_human_break_glass_env_disables_guard():
     env = {"PATH": "/usr/bin:/bin", "JSTACK_HUMAN_BREAK_GLASS": "1"}
-    code, out = call(PRE, cc_shell("gh pr merge 1"), env=env)
+    code, out = call(PRE, cc_shell("git push origin main"), env=env)
     assert (code, out) == (0, "")
 
 
 def test_agent_cannot_set_break_glass_inline():
-    assert denied_cc(cc_shell("JSTACK_HUMAN_BREAK_GLASS=1 gh pr merge 1"))
+    assert denied_cc(cc_shell("JSTACK_HUMAN_BREAK_GLASS=1 git push origin main"))
     assert denied_cc(cc_shell("export JSTACK_HUMAN_BREAK_GLASS=1"))
 
 

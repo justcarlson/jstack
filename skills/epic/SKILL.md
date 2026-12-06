@@ -23,13 +23,13 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`. When resuming after `plan_ready`, `taste_pick` or `needs_user`, start a fresh `delegate_task` with the plan URL, epic id and the user's pick or steer.
 5. End the turn. Say in one line what runs and what will wake you.
 6. Answer side questions directly from what you know. Do not poll `task_status`. Do not interrupt the Orchestrator for status. Cancel and re-brief it only when the user changes the goal or scope.
-7. When asked for status, read `tools.jstack.status` if the `jstack` app is in the catalog. It carries stage, tasks, open decisions and steer notes. Else read the living plan and issues. Quiet read only.
+7. When asked for status, read the living plan and issues. Quiet read only.
 
 ## Main never does
 
 - Discovery reads, `council`, worktree waves, issue filing or feature edits.
 - `watch_pull_request` or `schedule_task` heartbeats.
-- Any `tools.jstack` write (`start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`, `submit_proof`, `merge_guarded`). The Orchestrator owns them. Main stays at 0 noise.
+- Plan, issue or PR writes. The Orchestrator owns them. Main stays at 0 noise.
 - Engineering questionnaires. The Orchestrator decides reversible choices and logs them.
 
 ## Wake reasons
@@ -45,10 +45,6 @@ The Orchestrator wakes Main only with one of: `plan_ready`, `taste_pick`, `needs
 After an exploratory or steering turn, end with 3 numbered next-step directions.
 
 Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `hard abort` runs `task_cancel` on every active child at once, and writes nothing more.
-
-## jstack app
-
-When `tools.jstack` is in the MCP catalog, the headless control plane has 14 tools: 9 core (`status`, `lint_pr`, `start_epic`, `steer`, `submit_proof`, `merge_guarded`, `advance_epic`, `launch_taste_showcase`, `pick_taste`) and 5 climb tools. Epic state lives there, not in chat or a memory store (the Engram epic workstreams are retired). Layer 0 reads `status` only. Layer 1 owns the writes. Layer 2 workers only `submit_proof`. PRs are watched automatically. Details are in `references/orchestrator.md`. Without the app, use the plan and issues.
 
 ## References
 
