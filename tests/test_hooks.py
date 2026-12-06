@@ -97,28 +97,26 @@ BLOCKED_COMMANDS = [
     "ELECTRON_RUN_AS_NODE=1 /h/.t3/runtime/versions/1/t3 acp-mcp-call pull_request_merge '{}'",
     "node /p/cli.mjs acp-mcp-call pull_request_merge '{}'",
     "executor call --input='[{\"path\":\"github.update_repository_ruleset\",\"input\":{}}]'",
+    *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "deny"],
 ]
 
 ALLOWED_COMMANDS = [
     "git push origin feat/x",
     "git push -u origin feat/v1.0.0-plugin",
     "git push origin HEAD:feat/x",
-    "gh pr view 12",
     "gh pr create --title t --body b",
     "gh pr list --state open",
     "gh pr checks 12",
     "gh api repos/a/b/pulls/9",
-    "gh api repos/a/b/rulesets",
-    "git status",
     "git log --oneline -5 main",
     "git checkout main",
     "cat docs/merge.md",
     "python3 scripts/validate_skills.py",
-    "ls -la",
     "executor call tools.jstack.lint_pr '{\"body\": \"Never run gh pr merge\"}'",
     "acp-mcp-call delegate_task '{\"task\": \"Check pull_request_merge\"}'",
     "executor call tools.jstack.lint_pr --input='{\"body\":\"Never run gh pr merge\"}'",
     "echo acp-mcp-call pull_request_merge",
+    *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "allow"],
 ]
 
 

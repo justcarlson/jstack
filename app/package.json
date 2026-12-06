@@ -1,6 +1,6 @@
 {
   "name": "@justcarlson/jstack",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Executor app that runs epics through council review, proof, pull-mode runners and a guarded merge.",
   "license": "MIT",
   "type": "module",
