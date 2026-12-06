@@ -2,6 +2,7 @@ import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import type { StoreError } from "./errors"
 import type { DigestView, ReportResult } from "./schema"
 import { decodeCounts, EpicStore } from "./store"
+import { LANES } from "./climb"
 
 const TOP_CATEGORIES = 5
 const MAX_WINDOW_DAYS = 90
@@ -21,6 +22,8 @@ const DigestRow = Schema.Struct({
   summary: Schema.String,
   created_at: Schema.String,
 })
+const LaneCountRow = Schema.Struct({ lane: Schema.String, outcome: Schema.String, n: Schema.Number })
+const decodeLaneCounts = Schema.decodeUnknownEffect(Schema.Array(LaneCountRow))
 const decodeDigests = Schema.decodeUnknownEffect(Schema.Array(DigestRow))
 const Categories = Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number }))
 const decodeStoredCategories = Schema.decodeUnknownEffect(Schema.fromJsonString(Categories))
@@ -62,6 +65,35 @@ export class HindsightService extends Context.Service<
           )
           .pipe(Effect.map((rows) => rows.map((r) => ({ category: r.category, count: r.n }))))
 
+      const climbTelemetry = Effect.gen(function* () {
+        const lanes = yield* store.all(
+          decodeLaneCounts,
+          "SELECT lane, outcome, COUNT(*) AS n FROM climb_rungs GROUP BY lane, outcome",
+        )
+        const of = (lane: string, outcome: string) =>
+          lanes.find((r) => r.lane === lane && r.outcome === outcome)?.n ?? 0
+        return {
+          totalClimbs: yield* count("SELECT COUNT(*) AS n FROM climbs"),
+          activeClimbs: yield* count("SELECT COUNT(*) AS n FROM climbs WHERE status = 'active'"),
+          totalRungs: lanes.reduce((sum, r) => sum + r.n, 0),
+          keptRungs: lanes.filter((r) => r.outcome === "kept").reduce((sum, r) => sum + r.n, 0),
+          goodhartAlerts: yield* count("SELECT COUNT(*) AS n FROM climb_holdouts WHERE goodhart_alert = 1"),
+          laneSuccessRates: LANES.map((lane) => {
+            const kept = of(lane, "kept")
+            const reverted = of(lane, "reverted")
+            const infraError = of(lane, "infra_error")
+            return {
+              lane,
+              total: kept + reverted + infraError,
+              kept,
+              reverted,
+              infraError,
+              keepRate: kept + reverted > 0 ? kept / Math.max(1, kept + reverted) : 0,
+            }
+          }),
+        }
+      })
+
       const report = Effect.gen(function* () {
         const base = yield* store.report
         const latest = yield* store.all(
@@ -77,6 +109,7 @@ export class HindsightService extends Context.Service<
             newest === undefined
               ? null
               : { digestId: newest.id, createdAt: newest.created_at, summary: newest.summary },
+          climbTelemetry: yield* climbTelemetry,
         }
       })
 

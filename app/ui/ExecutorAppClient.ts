@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Ref, Schema } from "effect"
 import {
+  type ClimbStatusView,
   type EpicOption,
   type EpicSummary,
   type GateItem,
@@ -60,6 +61,8 @@ export class ExecutorAppClient extends Context.Service<
     readonly waves: (epicId: string) => Effect.Effect<ReadonlyArray<WaveView>, ClientError>
     readonly leases: Effect.Effect<ReadonlyArray<LeaseView>, ClientError>
     readonly hindsight: Effect.Effect<ReadonlyArray<HindsightView>, ClientError>
+    /** One climb, or the newest active one when `climbId` is omitted. Null when there is none. */
+    readonly climbStatus: (climbId?: string) => Effect.Effect<ClimbStatusView | null, ClientError>
     readonly resolveGate: (input: ResolveGateInput) => Effect.Effect<void, ClientError>
     readonly pickTaste: (input: PickTasteInput) => Effect.Effect<TasteRoundView, ClientError>
     readonly steer: (input: SteerInput) => Effect.Effect<SteerAck, ClientError>
@@ -185,6 +188,35 @@ const demoHindsight = (): ReadonlyArray<HindsightView> => [
   },
 ]
 
+const demoClimb = (): ClimbStatusView => ({
+  climbId: "climb-demo",
+  title: "Cut cold-start latency",
+  mode: "pareto_island",
+  status: "active",
+  metricName: "p95 cold start (ms)",
+  metricDirection: "minimize",
+  budgetRungs: 24,
+  rungsUsed: 11,
+  baselineScore: 820,
+  bestScore: 540,
+  stallCount: 3,
+  stallLevel: "L1",
+  holdoutDue: false,
+  simplifyDue: false,
+  frontierSize: 3,
+  scores: [820, 790, 800, 710, 690, 705, 640, 610, 615, 580, 540],
+  lanes: [
+    { lane: "structural", total: 4, kept: 2, reverted: 2, infraError: 0, keepRate: 0.5 },
+    { lane: "systems", total: 4, kept: 3, reverted: 1, infraError: 0, keepRate: 0.75 },
+    { lane: "simplification", total: 2, kept: 1, reverted: 1, infraError: 0, keepRate: 0.5 },
+    { lane: "crossover", total: 2, kept: 0, reverted: 1, infraError: 1, keepRate: 0 },
+  ],
+  recent: [
+    { rungId: "r-11", rungIndex: 12, lane: "systems", hypothesis: "Pool the warm sockets.", devScore: 540, outcome: "kept" },
+    { rungId: "r-10", rungIndex: 11, lane: "crossover", hypothesis: "Merge the lazy-load and pool plans.", devScore: 615, outcome: "reverted" },
+  ],
+})
+
 const initialDemo = (): DemoState => ({
   stage: "taste_pick",
   rev: 7,
@@ -222,6 +254,7 @@ export const DemoExecutorAppClient = (latencyMillis = 0): Layer.Layer<ExecutorAp
         waves: () => Effect.succeed(demoWaves()),
         leases: Effect.succeed(demoLeases()),
         hindsight: Effect.succeed(demoHindsight()),
+        climbStatus: () => Effect.succeed(demoClimb()),
         resolveGate: ({ id }) =>
           pause.pipe(Effect.andThen(Ref.update(state, (s) => ({ ...s, gates: s.gates.filter((g) => g.id !== id) })))),
         pickTaste: ({ variantKey }) =>

@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { Effect, Layer, Option, Ref, Schema, Semaphore } from "effect"
 import { ClientError, DemoExecutorAppClient, ExecutorAppClient } from "../app/ui/ExecutorAppClient"
+import { ServerClimbStatus, toClimbView } from "../app/ui/logic/climb"
 import {
   ServerEpics,
   ServerInbox,
@@ -425,6 +426,15 @@ export const makeMcpClient = (transport: Transport) => {
           : [{ digestId: latestDigest.digestId, createdAt: latestDigest.createdAt, title: "Nightly digest", summary: latestDigest.summary, categories: topCategories }],
       ),
     ),
+    climbStatus: (climbId) =>
+      call("climb_status", climbId === undefined ? {} : { climb_id: climbId }).pipe(
+        Effect.flatMap((envelope) =>
+          // No climb yet answers NotFoundError: that is "no climb", not a failure.
+          !envelope.ok && envelope.error?.tag === "NotFoundError"
+            ? Effect.succeed(null)
+            : unwrap(ServerClimbStatus, envelope).pipe(Effect.map(toClimbView)),
+        ),
+      ),
     resolveGate: ({ id, outcome, note }) =>
       call("resolve_gate", { decision_id: id, outcome, note }).pipe(
         // A tool-level refusal arrives as a ClientError; an HTTP 401 or 403 never matches the pattern.

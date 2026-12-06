@@ -1,5 +1,6 @@
 import type { JsonValue } from "apps"
 import { Effect, Layer, Schema } from "effect"
+import { ClimbService } from "./climb"
 import { CouncilEngine, ModelClient } from "./council"
 import { GitHubGateway } from "./github"
 import { PrBabysitter } from "./babysit"
@@ -59,6 +60,7 @@ export type JstackServices =
   | TasteFanout
   | PullHarness
   | HindsightService
+  | ClimbService
   | EpicViews
 
 /** Wire every service over one invocation's plain context. */
@@ -79,6 +81,7 @@ export const liveLayer = (
     TasteFanout.layer.pipe(Layer.provide(Layer.mergeAll(store, models, TasteVerifier.static))),
     PullHarness.layer.pipe(Layer.provide(Layer.merge(store, proof))),
     HindsightService.layer.pipe(Layer.provide(store)),
+    ClimbService.layer.pipe(Layer.provide(store)),
     EpicViews.layer.pipe(Layer.provide(store)),
   )
 }
