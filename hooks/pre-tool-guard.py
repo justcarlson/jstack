@@ -467,9 +467,9 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         tokens = list(lexer)
     except ValueError:
         return loose_scan(command)
-    # Stdin JSON for `acp-mcp-call <tool> -`: heredoc bodies plus JSON words anywhere in the command
-    # (`echo '{...}' |`, `printf '%s' '{...}' |`, `<<< '{...}'`). `cat file |` is dynamic and passes.
-    stdin_docs += [t for t in tokens if t.lstrip().startswith("{")]
+    # Stdin payloads for `acp-mcp-call ... -` and `executor ... -`: heredoc bodies plus non-operator
+    # tokens (covers JSON objects/arrays and piped JS programs via echo/printf/here-string).
+    stdin_docs += [t for t in tokens if t not in OPERATORS]
     for words in segments(tokens):
         words = command_word(words)
         if not words:
