@@ -55,6 +55,22 @@ def self_test(data: dict) -> list[str]:
     return errors
 
 
+_mock_result = ee.mock_result
+SKILL_DIR = ee.ROOT / "skills" / "hill-climb"
+READABLE = (".md", "scripts/climb.py")
+
+
+def mock_result(data: dict, sc: dict, name: str, args: dict, nth: int) -> str:
+    """Resolve read_file paths under skills/hill-climb too, and allow its .md files and climb.py."""
+    if name == "read_file":
+        rel = str(args.get("path", ""))
+        target = (SKILL_DIR / rel).resolve()
+        if SKILL_DIR.resolve() in target.parents and target.is_file() and str(target).endswith(READABLE):
+            return target.read_text(encoding="utf-8")[: ee.MAX_FILE_CHARS]
+    return _mock_result(data, sc, name, args, nth)
+
+
+ee.mock_result = mock_result
 ee.SCENARIO_FILE, ee.WAKES = SCENARIO_FILE, WAKES
 ee.WAKE_RE = re.compile(r"^[\s`*_#>\[\(\"']*(" + "|".join(WAKES) + r")(?![A-Za-z0-9_])")
 ee.GROUPS.clear()

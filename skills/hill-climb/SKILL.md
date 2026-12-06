@@ -34,7 +34,7 @@ Details: [search topologies](references/search-topologies.md).
 3. **Gate 2, full dev.** `climb.py eval-sprt`: paired SPRT or bootstrap, plus the Simplicity Criterion. See [eval statistics](references/eval-statistics.md).
 4. **Gate 3, sealed holdout.** `climb.py holdout`, the Goodhart gap check, the cross-family critic and `proof-pack.py verify`. See [anti-goodhart](references/anti-goodhart.md).
 
-Run `climb.py record` after every rung.
+Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run `climb.py holdout --run --dev-delta <d>` on the holdout cadence. On `budget_exceeded`, checkpoint and wake Main with `budget_cap`.
 
 ## Prevent, persist, redirect
 

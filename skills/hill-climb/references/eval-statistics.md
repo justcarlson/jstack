@@ -7,7 +7,7 @@ Use `climb.py eval-sprt` to turn two metric runs into one decision.
 For a metric with no noise, compare once. `delta` is positive when the candidate is better (flip the sign for `min`).
 
 - `delta >= min_delta`: **KEEP**.
-- `|delta| <= eps` and `net_loc < 0`: **KEEP** (`keep_simplicity`). Same result, less code.
+- `delta >= -eps` and `net_loc < 0`: **KEEP** (`keep_simplicity`). Same or slightly better result (below `min_delta`), less code. A real loss (`delta < -eps`) is never kept.
 - Tiny or zero gain with added lines: **DISCARD**.
 - Anything else: **DISCARD**.
 
@@ -29,6 +29,8 @@ Between them, the decision is `continue`: run more pairs. The test uses a Gaussi
 ## Paired bootstrap
 
 `eval-sprt` also reports a deterministic paired bootstrap: 2,000 resamples of the paired differences with a fixed `--seed`. It gives a 95% interval `ci95 = [lower, upper]`. Treat a lower bound at or below 0 as no proven gain.
+
+Stochastic Simplicity Criterion: a rejected rung with `net_loc < 0` becomes `keep_simplicity` only if `ci95[0] >= -min_delta` and `ci95[1] >= 0`. A CI wholly below 0 is a proven regression and stays rejected.
 
 ## Reliability: pass^k
 

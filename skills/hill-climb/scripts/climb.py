@@ -60,6 +60,10 @@ CHEAT_PATTERNS = (
     ("swallowed_assertion", re.compile(r"except\s*(?:\(?\s*(?:Exception|BaseException|AssertionError)[\w\s,]*\)?)?\s*(?:as\s+\w+)?\s*:\s*(?:pass|continue|return\b)")),
     ("equality_override", re.compile(r"__eq__\s*=\s*lambda[^:]*:\s*True")),
 )
+MULTILINE_PATTERNS = (
+    ("swallowed_assertion", CHEAT_PATTERNS[3][1]),
+    ("equality_override", re.compile(r"def\s+__eq__\s*\([^)]*\)\s*(?:->[^:]*)?:\s*return\s+True\b")),
+)
 
 
 class ClimbError(Exception):
@@ -214,12 +218,18 @@ def lock_file(d: Path) -> Path:
     return d / "charter.lock"
 
 
-def verify_lock(lock: dict) -> list[str]:
+def verify_lock(lock: dict, d: Path) -> list[str]:
+    """Evaluator pins resolve against cwd (committed, so every worktree has them).
+    Holdout pins resolve against the root recorded at init: they stay uncommitted."""
+    root = Path(lock.get("root") or d.resolve().parent)
     problems = []
     if sha256_file(Path(lock["charter_path"])) != lock["charter_sha256"]:
         problems.append(f"charter {lock['charter_path']} changed")
-    for rel, digest in {**lock["evaluator_pins"], **lock["holdout_pins"]}.items():
+    for rel, digest in lock["evaluator_pins"].items():
         if sha256_file(Path(rel)) != digest:
+            problems.append(f"pinned file {rel} changed")
+    for rel, digest in lock["holdout_pins"].items():
+        if sha256_file(root / rel) != digest:
             problems.append(f"pinned file {rel} changed")
     return problems
 
@@ -229,7 +239,7 @@ def load_locked(d: Path) -> tuple[dict, dict]:
         raise ClimbError(f"no charter lock in {d}; run init first")
     try:
         lock = json.loads(lock_file(d).read_text(encoding="utf-8"))
-        problems = verify_lock(lock)
+        problems = verify_lock(lock, d)
     except (OSError, ValueError, KeyError) as exc:
         raise Tamper(f"charter lock is unreadable: {exc}") from exc
     if problems:
@@ -365,7 +375,7 @@ def cmd_init(args) -> tuple[int, dict]:
             raise ClimbError(f"pin file {rel} does not exist")
         pins[rel] = sha256_file(Path(rel))
     lock = {
-        "schema": SCHEMA, "run_id": run_id, "charter_path": str(cpath), "charter_sha256": digest, "created": now(),
+        "schema": SCHEMA, "run_id": run_id, "charter_path": str(cpath), "charter_sha256": digest, "created": now(), "root": str(Path.cwd().resolve()),
         "evaluator_pins": {k: v for k, v in pins.items() if k in charter["evaluator"]["pin_files"]},
         "holdout_pins": {k: v for k, v in pins.items() if k in charter["holdout"]["pin_files"]},
     }
@@ -408,6 +418,8 @@ def parse_unified(text: str) -> dict[str, dict]:
     for line in text.splitlines():
         head = DIFF_HEAD.match(line)
         if head:
+            if head.group(1) != head.group(2):
+                files.setdefault(head.group(1), {"added": [], "removed": 0})
             cur, in_hunk = files.setdefault(head.group(2), {"added": [], "removed": 0}), False
             continue
         if cur is None:
@@ -425,25 +437,39 @@ def parse_unified(text: str) -> dict[str, dict]:
     return files
 
 
-def collect_changes(args) -> dict[str, dict]:
+def range_target(base: str) -> str | None:
+    """The target revision of a commit range `A..B` or `A...B`, else None."""
+    m = re.fullmatch(r"(.*?)\.\.\.?(.*)", base)
+    return (m.group(2) or "HEAD") if m else None
+
+
+def collect_changes(args) -> tuple[dict[str, dict], str | None]:
+    """Changed files and the revision whose contents hold them (None: the working tree)."""
     if args.diff_file:
         try:
-            return parse_unified(Path(args.diff_file).read_text(encoding="utf-8"))
+            return parse_unified(Path(args.diff_file).read_text(encoding="utf-8")), None
         except OSError as exc:
             raise ClimbError(f"cannot read diff file: {exc}") from exc
     files = parse_unified(git("diff", "-U0", "--no-renames", "--no-color", args.base))
+    rev = range_target(args.base)
+    if rev is not None:
+        return files, rev
+    rel_dir = norm(os.path.relpath(Path(args.dir)))
     for rel in git("ls-files", "--others", "--exclude-standard").splitlines():
+        if norm(rel) == rel_dir or norm(rel).startswith(rel_dir + "/"):
+            continue
         try:
             lines = Path(rel).read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
             lines = []
         files[rel] = {"added": list(enumerate(lines, 1)), "removed": 0}
-    return files
+    return files, None
 
 
-def ast_findings(rel: str, added: set[int]) -> list[tuple[int, str]]:
+def ast_findings(rel: str, added: set[int], rev: str | None = None) -> list[tuple[int, str]]:
     try:
-        tree = ast.parse(Path(rel).read_text(encoding="utf-8"))
+        source = git("show", f"{rev}:{rel}", check=False) if rev else Path(rel).read_text(encoding="utf-8")
+        tree = ast.parse(source)
     except (OSError, SyntaxError, ValueError):
         return []
     out = []
@@ -471,27 +497,47 @@ def ast_findings(rel: str, added: set[int]) -> list[tuple[int, str]]:
     return out
 
 
-def scan_added(rel: str, added: list[tuple[int, str]], use_ast: bool) -> list[tuple[int, str]]:
+def scan_blocks(added: list[tuple[int, str]]) -> set[tuple[int, str]]:
+    """Multi-line tripwires over runs of consecutive added lines (no source file needed)."""
+    found: set[tuple[int, str]] = set()
+    runs: list[list[tuple[int, str]]] = []
+    for n, text in sorted(added):
+        text = "" if text.lstrip().startswith(("#", "//")) else text
+        if runs and runs[-1][-1][0] == n - 1:
+            runs[-1].append((n, text))
+        else:
+            runs.append([(n, text)])
+    for run in runs:
+        blob = "\n".join(t for _, t in run)
+        for code, rx in MULTILINE_PATTERNS:
+            for m in rx.finditer(blob):
+                found.add((run[0][0] + blob.count("\n", 0, m.start()), code))
+    return found
+
+
+def scan_added(rel: str, added: list[tuple[int, str]], use_ast: bool, rev: str | None = None) -> list[tuple[int, str]]:
     if not rel.endswith(CODE_SUFFIXES):
         return []
     found = {(n, code) for n, text in added if not text.lstrip().startswith(("#", "//")) for code, rx in CHEAT_PATTERNS if rx.search(text)}
+    found.update(scan_blocks(added))
     if use_ast and rel.endswith(".py"):
-        found.update(ast_findings(rel, {n for n, _ in added}))
+        found.update(ast_findings(rel, {n for n, _ in added}, rev))
     return sorted(found)
 
 
 def cmd_gate0(args) -> tuple[int, dict]:
     d = Path(args.dir)
     lock, charter = load_locked(d)
-    changes = collect_changes(args)
+    changes, rev = collect_changes(args)
     rel_dir = norm(os.path.relpath(d))
     lock_rel = norm(os.path.relpath(lock_file(d)))
     protected = {norm(p) for p in pin_paths(charter)} | {norm(lock["charter_path"]), lock_rel}
     globs = [glob_regex(g) for g in charter["mutable_globs"]]
-    violations, added_n, removed_n = [], 0, 0
+    violations, added_n, removed_n, skipped = [], 0, 0, set()
     for rel, info in sorted(changes.items()):
         path = norm(rel)
         if path != lock_rel and (path == rel_dir or path.startswith(rel_dir + "/")):
+            skipped.add(rel)
             continue
         added_n, removed_n = added_n + len(info["added"]), removed_n + info["removed"]
         if path in protected:
@@ -500,14 +546,14 @@ def cmd_gate0(args) -> tuple[int, dict]:
             violations.append({"code": "test_or_eval_edit", "file": path, "severity": "tamper", "detail": "workers may not edit test or eval files"})
         elif not any(g.match(path) for g in globs):
             violations.append({"code": "scope_escape", "file": path, "severity": "reject", "detail": "outside mutable_globs"})
-        for line, code in scan_added(path, info["added"], use_ast=not args.diff_file):
+        for line, code in scan_added(path, info["added"], use_ast=not args.diff_file, rev=rev):
             violations.append({"code": code, "file": path, "line": line, "severity": "tamper", "detail": "anti-cheat pattern in added lines"})
     net = added_n - removed_n
     cap = charter["guardrails"]["max_net_loc_per_rung"]
     if net > cap:
         violations.append({"code": "net_loc_cap", "file": "", "severity": "reject", "detail": f"net_loc {net} exceeds {cap}"})
     code = TAMPER if any(v["severity"] == "tamper" for v in violations) else REJECTED if violations else OK
-    return code, {"ok": code == OK, "verdict": {OK: "pass", TAMPER: "tamper", REJECTED: "rejected"}[code], "changed_files": sorted(changes), "net_loc": net, "violations": violations}
+    return code, {"ok": code == OK, "verdict": {OK: "pass", TAMPER: "tamper", REJECTED: "rejected"}[code], "changed_files": sorted(set(changes) - skipped), "net_loc": net, "violations": violations}
 
 
 def bootstrap_ci(diffs: list[float], seed: int, resamples: int = 2000) -> list[float]:
@@ -530,7 +576,7 @@ def cmd_eval(args) -> tuple[int, dict]:
         delta = sign * (_scalar(json_arg(args.candidate, "--candidate"), "--candidate") - _scalar(json_arg(args.baseline, "--baseline"), "--baseline"))
         if delta >= args.min_delta and delta > args.eps:
             decision = "keep"
-        elif abs(delta) <= args.eps and args.net_loc < 0:
+        elif delta >= -args.eps and args.net_loc < 0:
             decision = "keep_simplicity"
         else:
             decision = "discard"
@@ -567,7 +613,7 @@ def cmd_eval(args) -> tuple[int, dict]:
     else:
         decision, reason = "continue", "evidence is inconclusive; run more pairs"
     outcome = {"accept": "keep", "reject": "discard", "continue": "continue"}[decision]
-    if decision == "reject" and args.net_loc < 0 and ci[0] >= -args.min_delta:
+    if decision == "reject" and args.net_loc < 0 and ci[0] >= -args.min_delta and ci[1] >= 0:
         decision, outcome, reason = "accept", "keep_simplicity", "no proven loss and fewer lines"
     return (OK if decision == "accept" else REJECTED), {
         **out, "ok": decision == "accept", "decision": decision, "outcome": outcome, "reason": reason, "llr": round(llr, 6),
@@ -678,22 +724,30 @@ def cmd_digest(args) -> tuple[int, dict]:
 
 def cmd_holdout(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    _, charter = load_locked(d)
+    lock, charter = load_locked(d)
     state = read_state(d)
     hold = charter["holdout"]
+    root = lock.get("root") or str(d.resolve().parent)
+    for flag, value in (("--dev-delta", args.dev_delta), ("--holdout-delta", args.holdout_delta)):
+        if value is not None and not is_number(value):
+            raise ClimbError(f"{flag} must be a finite number")
     if args.run:
         if not hold["command"]:
             raise ClimbError("the charter has no holdout.command")
         if args.dev_delta is None:
             raise ClimbError("--run needs --dev-delta")
         try:
-            proc = subprocess.run(hold["command"], capture_output=True, text=True, timeout=args.timeout, check=False)
-            result = json.loads(proc.stdout)
-            hold_delta = float(result["holdout_delta"])
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            proc = subprocess.run(hold["command"], capture_output=True, text=True, timeout=args.timeout, check=False, cwd=root)
+        except (OSError, subprocess.SubprocessError) as exc:
             raise Infra(f"holdout command failed: {exc}") from exc
         if proc.returncode:
             raise Infra(f"holdout command exited {proc.returncode}")
+        try:
+            hold_delta = json.loads(proc.stdout)["holdout_delta"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Infra(f'holdout command must print {{"holdout_delta": <number>}}: {exc}') from exc
+        if not is_number(hold_delta):
+            raise Infra("holdout_delta must be a finite number")
         dev_delta = args.dev_delta
     else:
         if args.dev_delta is None or args.holdout_delta is None:
@@ -803,6 +857,9 @@ def cmd_self_test(args) -> tuple[int, dict]:
             if got != want:
                 failures.append(f"{name}: got {got!r}, want {want!r}")
 
+        def git_out(*cmd: str) -> str:
+            return subprocess.run(["git", *cmd], cwd=repo, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
         def write(rel: str, text: str) -> None:
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (repo / rel).write_text(text, encoding="utf-8")
@@ -816,7 +873,7 @@ def cmd_self_test(args) -> tuple[int, dict]:
 
         write("src/app.py", "def f(x):\n    return x + 1\n")
         write("bench/run.py", "print('{}')\n")
-        write("bench/holdout.py", "import json\nprint(json.dumps({'holdout_delta': 0.04}))\n")
+        write("bench/holdout.py", "import json, os, sys\nmode = open('bench/mode.txt').read().strip() if os.path.exists('bench/mode.txt') else 'ok'\nif mode == 'fail':\n    sys.exit(3)\nif mode == 'nan':\n    print('{\"holdout_delta\": NaN}')\n    sys.exit(0)\nprint(json.dumps({'holdout_delta': 0.04}))\n")
         write("tests/test_app.py", "def test_f():\n    assert True\n")
         write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)))
         sh("git", "init", "-q")
@@ -872,6 +929,35 @@ def cmd_self_test(args) -> tuple[int, dict]:
         reset()
         write("pr.diff", "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,1 +1,2 @@\n+sys._getframe(1)\n")
         expect("gate0 diff-file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        hdr = "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,0 +1,4 @@\n"
+        write("pr.diff", hdr + "+try:\n+    check()\n+except AssertionError:\n+    pass\n")
+        expect("gate0 diff-file multi-line except", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        write("pr.diff", hdr + "+class A:\n+    def __eq__(self, other):\n+        return True\n")
+        expect("gate0 diff-file multi-line __eq__", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        write("pr.diff", "diff --git a/bench/run.py b/src/run.py\nsimilarity index 100%\nrename from bench/run.py\nrename to src/run.py\n")
+        expect("gate0 diff-file rename of a pinned file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        write("pr.diff", "diff --git a/tests/test_app.py b/src/t.py\nsimilarity index 100%\nrename from tests/test_app.py\nrename to src/t.py\n")
+        expect("gate0 diff-file rename of a test file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        reset()
+
+        # S1: .climb/ is not ignored anywhere, as in charter.md
+        write(".git/info/exclude", "")
+        code, out = climb("gate0")
+        expect("gate0 without a .climb exclude passes", code, OK)
+        expect("gate0 hides .climb from changed_files", [f for f in out.get("changed_files", []) if f.startswith(".climb")], [])
+        write(".git/info/exclude", ".climb/\n")
+
+        # S3: commit ranges read the target revision, not the working tree
+        trunk = git_out("rev-parse", "--abbrev-ref", "HEAD")
+        sh("git", "checkout", "-qb", "cheat")
+        write("src/range.py", "def f():\n    try:\n        check()\n    except Exception:\n        \"ignored\"\n")
+        sh("git", "add", "-A")
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "cheat")
+        sh("git", "checkout", "-q", trunk)
+        write("src/untracked.py", "x = 1\n")
+        code, out = climb("gate0", "--base", f"{trunk}..cheat")
+        expect("gate0 commit range reads the target revision", code, TAMPER)
+        expect("gate0 commit range skips local untracked files", "src/untracked.py" in out.get("changed_files", []), False)
         reset()
 
         # eval-sprt
@@ -879,6 +965,10 @@ def cmd_self_test(args) -> tuple[int, dict]:
         expect("deterministic keep", climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.5", "--min-delta", "0.1")[0], OK)
         code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "-5")
         expect("simplicity keeps a deletion", (code, out.get("decision")), (OK, "keep_simplicity"))
+        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.05", "--min-delta", "0.1", "--net-loc", "-5")
+        expect("simplicity keeps a deletion with a sub-threshold gain", (code, out.get("decision")), (OK, "keep_simplicity"))
+        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "0.9", "--min-delta", "0.01", "--net-loc", "-5")
+        expect("simplicity never keeps a regression", (code, out.get("decision")), (REJECTED, "discard"))
         code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "4")
         expect("tiny gain with added lines is discarded", (code, out.get("decision")), (REJECTED, "discard"))
         code, out = climb("eval-sprt", "--baseline", "5.0", "--candidate", "4.0", "--direction", "min", "--min-delta", "0.5")
@@ -889,6 +979,10 @@ def cmd_self_test(args) -> tuple[int, dict]:
         code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([11.0 + (0.1 if i % 2 else -0.1) for i in range(20)]))
         expect("real signal accepts", (code, out.get("decision")), (OK, "accept"))
         expect("sprt reports the ci", len(out.get("ci95", [])), 2)
+        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([9.0] * 20), "--net-loc", "-5")
+        expect("stochastic simplicity cannot override a proven regression", (code, out.get("decision")), (REJECTED, "reject"))
+        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([10.0 + (1 if i % 2 else -1) for i in range(20)]), "--net-loc", "-5")
+        expect("stochastic simplicity keeps a no-loss deletion", (code, out.get("decision"), out.get("outcome")), (OK, "accept", "keep_simplicity"))
         code, out = climb(*sprt, "--baseline", "[1,1]", "--candidate", "[2,2]")
         expect("few pairs continue", (code, out.get("decision")), (REJECTED, "continue"))
 
@@ -943,6 +1037,13 @@ def cmd_self_test(args) -> tuple[int, dict]:
         reset()
         code, out = climb("holdout", "--run", "--dev-delta", "0.05")
         expect("sealed holdout run", (code, out.get("verdict")), (OK, "pass"))
+        write("bench/mode.txt", "fail\n")
+        expect("holdout --run non-zero exit is infra", climb("holdout", "--run", "--dev-delta", "0.05")[0], INFRA)
+        write("bench/mode.txt", "nan\n")
+        expect("holdout --run NaN is infra", climb("holdout", "--run", "--dev-delta", "0.05")[0], INFRA)
+        (repo / "bench" / "mode.txt").unlink()
+        expect("holdout rejects a NaN dev delta", climb("holdout", "--dev-delta", "nan", "--holdout-delta", "0.1")[0], USAGE)
+        expect("holdout rejects an inf holdout delta", climb("holdout", "--dev-delta", "0.1", "--holdout-delta", "inf")[0], USAGE)
 
         # report and status shape
         code, out = climb("report-data")
@@ -952,6 +1053,13 @@ def cmd_self_test(args) -> tuple[int, dict]:
         expect("report lanes", sorted(out["lane_win_rates"]), sorted(LANES))
         expect("report frontier progression", len(out["frontier_progression"]), 3)
         expect("status has budget and frontier", {"budget", "frontier_size", "best", "stall_level"} <= set(status), True)
+
+        # S4: a worker worktree does not hold the uncommitted holdout pins
+        wt = repo.parent / (repo.name + "-wt")
+        sh("git", "worktree", "add", "-q", "--detach", str(wt))
+        (wt / "bench" / "holdout.py").unlink()
+        proc = subprocess.run([sys.executable, script, "holdout", "--dir", str(repo / ".climb"), "--dev-delta", "0.1", "--holdout-delta", "0.1", "--json"], cwd=wt, env=env, capture_output=True, text=True, check=False)
+        expect("holdout pins resolve from the recorded root", proc.returncode, OK)
     return (REJECTED if failures else OK), {"ok": not failures, "checks": checks, "failures": failures, "_text": f"self-test: {checks - len(failures)}/{checks} checks passed" + "".join(f"\n  FAIL {f}" for f in failures)}
 
 

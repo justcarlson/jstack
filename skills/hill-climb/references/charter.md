@@ -68,6 +68,20 @@ max_wall_hours = 24
 
 1. Draft `climb.toml`. Main asks at most one question, and only when the metric is unreadable.
 2. `climb.py init --charter climb.toml` validates, hashes the charter and every pin file, and writes `.climb/charter.lock`, `.climb/ledger.jsonl` and `.climb/state.json`.
-3. Commit `climb.toml` and the pin files. Do not commit `.climb/`.
-4. Every `preflight` and `gate0` re-checks the hashes. A mismatch exits 3 and stops the rung.
+3. Commit `climb.toml` and `evaluator.pin_files` only. Do not commit `.climb/`. Do not commit `holdout.pin_files` either: keep them uncommitted, for example in `.climb/holdout/holdout.py` or a folder outside git, so no worker worktree holds them. List holdout pins relative to the repo root where you ran `init`.
+4. Every `preflight` and `gate0` re-checks the hashes. A mismatch exits 3 and stops the rung. `init` records the repo root in the untracked `charter.lock`. Holdout pins resolve against it, so `climb.py holdout --dir /repo/.climb` works from a worker worktree. Evaluator pins and the charter resolve against the current folder.
 5. To change the goal, end the run and start a new one with a new run id. Never edit in place.
+
+## Holdout command contract
+
+`holdout.command` runs from the recorded repo root. It must exit 0 and print one JSON object on stdout:
+
+```json
+{"holdout_delta": 0.04}
+```
+
+`holdout_delta` is a finite number: the holdout gain of the candidate over the baseline, in the same units as `--dev-delta`. A non-zero exit, bad JSON, a missing key, `NaN` or `inf` is an `infra_error` (exit 4). It never passes Gate 3.
+
+## Budget cap
+
+When `climb.py status` or `select-parents` reports `budget_exceeded`, the Orchestrator stops dispatching, checkpoints state (the living plan and workstream), and wakes Main with `budget_cap` and a recommendation: extend the budget in a new run, graduate the best rung, or stop.
