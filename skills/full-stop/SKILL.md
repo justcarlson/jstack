@@ -22,9 +22,7 @@ Disable existing auto-merge and remove the PR from any merge queue before
 work begins; check again before each push. Report these changes. If you
 cannot prevent automatic merging, report the blocker before proceeding.
 
-With `tools.jstack` in the MCP catalog, pause or abort an epic with
-`tools.jstack.advance_epic` (`pause` or `abort`). Workers hold no leases. Never
-call `merge_guarded`.
+Never run `gh pr merge` while stopped.
 
 ## Stop at the gate
 

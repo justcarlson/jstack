@@ -51,9 +51,8 @@ and elsewhere a new subagent. Brief the new delegate as in round 1, with the
 current diff. Do not send earlier findings or your replies to them. Check the
 earlier findings against the code yourself.
 
-Use a reviewer from another model family than the author. No `tools.jstack`
-review tool exists: record each verdict in the PR body `## Review ledger`. The
-`lint_pr` check and `merge_guarded` read it.
+Use a reviewer from another model family than the author. Record each verdict
+in the PR body `## Review ledger`. `check-pr-body.py` reads it.
 
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:

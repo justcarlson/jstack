@@ -31,9 +31,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: false
@@ -45,20 +42,9 @@ jobs:
       - name: Validate skills, manifests and size budget
         run: python3 scripts/validate_skills.py
       - name: Test budget
-        run: |
-          python3 scripts/test-budget.py
-          python3 scripts/test-budget.py --budget app-dev/test-budget.json
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.4.5'
-      - name: App typecheck, lint and tests
-        run: |
-          set -euo pipefail
-          bun install --frozen-lockfile
-          cd app-dev
-          bun run typecheck
-          bun run lint
-          bun run test
+        run: python3 scripts/test-budget.py
+      - name: Hook evals self-test (offline)
+        run: python3 evals/run_hook_evals.py --self-test
       - name: Epic evals self-test (offline)
         run: python3 evals/run_epic_evals.py --self-test
       - name: Hill-climb evals self-test (offline)

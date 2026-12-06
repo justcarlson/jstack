@@ -69,12 +69,11 @@ Kill the old one only if its events do not reach you.
 With either watcher: when an event needs no action, end your turn without a
 message. Never post or say "still waiting".
 
-### With the `jstack` app
+### Merge
 
-With `tools.jstack`, PR watching is automatic: webhooks and `submit_proof`
-track each head; a push voids proof. Run `lint_pr`, then `submit_proof` for
-the live head. Merge only with `merge_guarded`. On `requires_human_merge`
-(Tier 2), tell the human to merge in GitHub.
+When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
+for the live head. A push voids proof: prove again. In a repo you own, merge
+with `gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub.
 
 ## GitHub rate limits
 

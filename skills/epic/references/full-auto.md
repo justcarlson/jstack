@@ -10,10 +10,6 @@ The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md
 4. **Multi-day resilience.** Fresh workers, durable checkpoints, side-effect audits.
 5. **Strict autonomy boundary.** Decide and log reversible calls. Pause only on a hard gate.
 
-## With the `jstack` app
-
-When `tools.jstack` is in the MCP catalog, send each stage event through `tools.jstack.advance_epic`: `plan_published`, `council_round`, `approve_plan`, `attempt_failed`, `record_premise`, `hard_gate`, `wave_done`, `pause`, `resume` and `abort`. It returns the stage and any wake. Without the app, keep the same facts in the living plan.
-
 ## Council self-approval (before Stage 3)
 
 All of this runs inside Layer 1. Main does not wake.
