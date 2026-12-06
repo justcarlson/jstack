@@ -5,7 +5,9 @@ import type { SqlRow, SqlValue } from "apps"
 import { Effect } from "effect"
 import { EpicStore, type SqlExec, type SqlLike } from "../../app/store"
 
-const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql"].map((name) => readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"))
+const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql", "0003_hill_climb.sql"].map((name) =>
+  readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"),
+)
 
 const toInput = (value: SqlValue): SQLInputValue => (value instanceof ArrayBuffer ? new Uint8Array(value) : value)
 const fromOutput = (value: SQLOutputValue): SqlValue => (typeof value === "bigint" ? Number(value) : value instanceof Uint8Array ? new Uint8Array(value).buffer : value)

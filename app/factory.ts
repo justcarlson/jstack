@@ -2,6 +2,7 @@ import { appCron, defineApp, mutation, query, router } from "apps"
 import { always, never } from "apps/operations/approval"
 import { Effect, Layer } from "effect"
 import { PrBabysitter } from "./babysit"
+import { ClimbService } from "./climb"
 import { CouncilEngine } from "./council"
 import { mergeWavePr } from "./merge"
 import { lintPrBody } from "./lint-pr"
@@ -18,6 +19,8 @@ import {
   BabysitResult,
   ClaimTaskInput,
   ClaimView,
+  ClimbStatusInput,
+  ClimbStatusResult,
   CompleteInput,
   CompleteTaskResult,
   CouncilResult,
@@ -28,6 +31,7 @@ import {
   EpicListResult,
   Envelope,
   GateResult,
+  HoldoutResult,
   HeartbeatInput,
   InboxResult,
   LaunchTasteInput,
@@ -43,12 +47,18 @@ import {
   ProofResult,
   RecordCouncilInput,
   ReleaseInput,
+  RecordRungInput,
+  RecordRungResult,
   ReleaseResult,
   ReportResult,
   ResolveGateInput,
   RoundInput,
   RunCouncilInput,
+  SelectFrontierInput,
+  SelectFrontierResult,
   StageView,
+  StartClimbInput,
+  StartClimbResult,
   StartEpicInput,
   StartEpicResult,
   StatusResult,
@@ -56,6 +66,7 @@ import {
   SteerResult,
   SubmitProofInput,
   TasteRoundView,
+  TriggerHoldoutInput,
   WaveListResult,
   WatchPrInput,
   WatchResult,
@@ -522,6 +533,119 @@ export const createJstackApp = (options: JstackOptions) => {
       ),
   )
 
+  const startClimb = mutation(
+    {
+      input: StartClimbInput,
+      output: Envelope,
+      description:
+        "Open a hill climb against one locked metric. Mode is ratchet, pareto_island (default) or two_timescale; budget_rungs caps the kept and reverted rungs.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        StartClimbResult,
+        Effect.flatMap(ClimbService, (climbs) =>
+          climbs.start({
+            title: input.title,
+            charterHash: input.charter_hash,
+            goal: input.goal,
+            metricName: input.metric_name,
+            metricDirection: input.metric_direction,
+            mode: input.mode,
+            budgetRungs: input.budget_rungs,
+            holdoutCadence: input.holdout_cadence,
+            epicId: input.epic_id,
+          }),
+        ),
+      ),
+  )
+
+  const recordRung = mutation(
+    {
+      input: RecordRungInput,
+      output: Envelope,
+      description:
+        "Record one rung as kept, reverted or infra_error. Returns stall level, holdout and simplify flags, and budgetExceeded. infra_error never counts. A stopped climb refuses rungs.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        RecordRungResult,
+        Effect.flatMap(ClimbService, (climbs) =>
+          climbs.record({
+            climbId: input.climb_id,
+            lane: input.lane,
+            hypothesis: input.hypothesis,
+            devScore: input.dev_score,
+            devDelta: input.dev_delta,
+            outcome: input.outcome,
+            parentRungId: input.parent_rung_id,
+            commitSha: input.commit_sha,
+            secondaryMetrics: input.secondary_metrics,
+            complexityDelta: input.complexity_delta,
+            reason: input.reason,
+          }),
+        ),
+      ),
+  )
+
+  const selectFrontier = query(
+    {
+      input: SelectFrontierInput,
+      output: Envelope,
+      description:
+        "Pick diverse parents from the Pareto frontier of kept rungs and recommend the next lane. Also reports stall, holdout and simplify state.",
+    },
+    (ctx: Reads, input) =>
+      reads(
+        ctx,
+        SelectFrontierResult,
+        Effect.flatMap(ClimbService, (climbs) =>
+          climbs.select({ climbId: input.climb_id, count: input.count, exploration: input.exploration }),
+        ),
+      ),
+  )
+
+  const triggerHoldout = mutation(
+    {
+      input: TriggerHoldoutInput,
+      output: Envelope,
+      description:
+        "Record a sealed-holdout check for one rung. A wide dev-vs-holdout gap or a failing critic halts the climb with goodhart_alert; a clean check resets the holdout counter.",
+    },
+    (ctx: Writes, input) =>
+      writes(
+        ctx,
+        HoldoutResult,
+        Effect.flatMap(ClimbService, (climbs) =>
+          climbs.holdout({
+            climbId: input.climb_id,
+            rungId: input.rung_id,
+            devDelta: input.dev_delta,
+            holdoutDelta: input.holdout_delta,
+            goodhartThreshold: input.goodhart_threshold,
+            criticVerdict: input.critic_verdict,
+            notes: input.notes,
+          }),
+        ),
+      ),
+  )
+
+  const climbStatus = query(
+    {
+      input: ClimbStatusInput,
+      output: Envelope,
+      description:
+        "Full snapshot of a climb: score trail, budget, stall, holdout, frontier size and per-lane stats. Omit climb_id for the newest active climb.",
+    },
+    (ctx: Reads, input) =>
+      reads(
+        ctx,
+        ClimbStatusResult,
+        Effect.flatMap(ClimbService, (climbs) => climbs.status(input.climb_id)),
+      ),
+  )
+
   return defineApp(requirements, async (ctx) => {
     // App-scope work (a schedule, a webhook) has no caller, so `user` can be absent.
     const verifiedHuman = await verifyHumanOperator(
@@ -555,6 +679,11 @@ export const createJstackApp = (options: JstackOptions) => {
         release_lease: releaseLease,
         list_leases: listLeases,
         record_hindsight_digest: recordHindsightDigest,
+        start_climb: startClimb,
+        record_rung: recordRung,
+        select_frontier: selectFrontier,
+        trigger_holdout: triggerHoldout,
+        climb_status: climbStatus,
       }),
       workflows: {
         epic_lifecycle: epicLifecycleWorkflow(advanceEpic),

@@ -1,4 +1,4 @@
-import { array, boolean, json, number, object, string } from "apps"
+import { array, boolean, json, number, object, record, string } from "apps"
 import { Schema } from "effect"
 
 /** Tool input schemas, in the `apps` author vocabulary. */
@@ -114,6 +114,48 @@ export const CompleteInput = object({
   task_id: string(),
   head_sha: string(),
   runner_id: string({ description: "The runner that holds the lease, when the task was claimed." }).optional(),
+})
+
+export const StartClimbInput = object({
+  title: string({ description: "Short climb title." }),
+  charter_hash: string({ description: "Hash of the locked charter." }),
+  goal: string({ description: "What the climb optimizes." }),
+  metric_name: string({ description: "Name of the primary dev metric." }),
+  metric_direction: string({ description: "maximize or minimize." }),
+  mode: string({ description: "ratchet, pareto_island or two_timescale." }).default("pareto_island"),
+  budget_rungs: number({ description: "Positive integer. Reverted and kept rungs count; infra_error does not." }),
+  holdout_cadence: number({ description: "Kept rungs between holdout checks." }).default(5),
+  epic_id: string({ description: "Owning epic, when there is one." }).optional(),
+})
+export const RecordRungInput = object({
+  climb_id: string(),
+  lane: string({ description: "structural, systems, simplification or crossover." }),
+  hypothesis: string(),
+  dev_score: number(),
+  dev_delta: number({ description: "Change of the dev score against the parent." }),
+  outcome: string({ description: "kept, reverted or infra_error." }),
+  parent_rung_id: string().optional(),
+  commit_sha: string().optional(),
+  secondary_metrics: record(number()).default({}),
+  complexity_delta: number({ description: "Net complexity added; negative means simpler." }).default(0),
+  reason: string().default(""),
+})
+export const SelectFrontierInput = object({
+  climb_id: string(),
+  count: number({ description: "Parents to pick." }).default(3),
+  exploration: number({ description: "0..1 weight of under-explored parents." }).default(0.5),
+})
+export const TriggerHoldoutInput = object({
+  climb_id: string(),
+  rung_id: string(),
+  dev_delta: number(),
+  holdout_delta: number(),
+  goodhart_threshold: number({ description: "Largest tolerated relative gap." }).default(0.5),
+  critic_verdict: string({ description: "pass or fail." }).default("pass"),
+  notes: string().default(""),
+})
+export const ClimbStatusInput = object({
+  climb_id: string({ description: "Climb id. Omit it to use the newest active climb." }).optional(),
 })
 
 /** Every tool answers with this plain-JSON envelope. No Effect type crosses the boundary. */
@@ -292,6 +334,116 @@ export const CouncilResult = Schema.Struct({
   recorded: Schema.Number,
 })
 
+export const LaneStat = Schema.Struct({
+  lane: Schema.String,
+  total: Schema.Number,
+  kept: Schema.Number,
+  reverted: Schema.Number,
+  infraError: Schema.Number,
+  keepRate: Schema.Number,
+})
+export const ClimbTelemetry = Schema.Struct({
+  totalClimbs: Schema.Number,
+  activeClimbs: Schema.Number,
+  totalRungs: Schema.Number,
+  keptRungs: Schema.Number,
+  goodhartAlerts: Schema.Number,
+  laneSuccessRates: Schema.Array(LaneStat),
+})
+
+export const StartClimbResult = Schema.Struct({
+  climbId: Schema.String,
+  status: Schema.String,
+  mode: Schema.String,
+  budgetRungs: Schema.Number,
+  holdoutCadence: Schema.Number,
+})
+export const RecordRungResult = Schema.Struct({
+  climbId: Schema.String,
+  rungId: Schema.String,
+  rungIndex: Schema.Number,
+  outcome: Schema.String,
+  status: Schema.String,
+  rungsUsed: Schema.Number,
+  stallCount: Schema.Number,
+  stallLevel: Schema.NullOr(Schema.String),
+  holdoutDue: Schema.Boolean,
+  simplifyDue: Schema.Boolean,
+  budgetExceeded: Schema.Boolean,
+})
+export const FrontierParent = Schema.Struct({
+  rungId: Schema.String,
+  rungIndex: Schema.Number,
+  lane: Schema.String,
+  devScore: Schema.Number,
+  onFrontier: Schema.Boolean,
+  childrenSpawned: Schema.Number,
+  score: Schema.Number,
+})
+export const SelectFrontierResult = Schema.Struct({
+  climbId: Schema.String,
+  parents: Schema.Array(FrontierParent),
+  frontierSize: Schema.Number,
+  recommendedLane: Schema.String,
+  stallCount: Schema.Number,
+  stallLevel: Schema.NullOr(Schema.String),
+  holdoutDue: Schema.Boolean,
+  simplifyDue: Schema.Boolean,
+})
+export const HoldoutResult = Schema.Struct({
+  climbId: Schema.String,
+  holdoutId: Schema.String,
+  rungId: Schema.String,
+  goodhartGap: Schema.Number,
+  goodhartAlert: Schema.Boolean,
+  status: Schema.String,
+})
+export const RecentRung = Schema.Struct({
+  rungId: Schema.String,
+  rungIndex: Schema.Number,
+  lane: Schema.String,
+  hypothesis: Schema.String,
+  devScore: Schema.Number,
+  devDelta: Schema.Number,
+  outcome: Schema.String,
+  reason: Schema.String,
+})
+export const LatestHoldout = Schema.Struct({
+  rungId: Schema.String,
+  devDelta: Schema.Number,
+  holdoutDelta: Schema.Number,
+  goodhartGap: Schema.Number,
+  goodhartAlert: Schema.Boolean,
+  criticVerdict: Schema.String,
+  notes: Schema.String,
+  createdAt: Schema.String,
+})
+export const ClimbStatusResult = Schema.Struct({
+  climbId: Schema.String,
+  epicId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  mode: Schema.String,
+  status: Schema.String,
+  metricName: Schema.String,
+  metricDirection: Schema.String,
+  budgetRungs: Schema.Number,
+  rungsUsed: Schema.Number,
+  keptCount: Schema.Number,
+  revertedCount: Schema.Number,
+  infraErrorCount: Schema.Number,
+  baselineScore: Schema.NullOr(Schema.Number),
+  bestScore: Schema.NullOr(Schema.Number),
+  stallCount: Schema.Number,
+  stallLevel: Schema.NullOr(Schema.String),
+  holdoutDue: Schema.Boolean,
+  simplifyDue: Schema.Boolean,
+  frontierSize: Schema.Number,
+  laneStats: Schema.Array(LaneStat),
+  scores: Schema.Array(Schema.Number),
+  recentRungs: Schema.Array(RecentRung),
+  latestHoldout: Schema.NullOr(LatestHoldout),
+})
+
 export const ReportResult = Schema.Struct({
   epics: Schema.Number,
   tasksDone: Schema.Number,
@@ -306,6 +458,7 @@ export const ReportResult = Schema.Struct({
   latestDigest: Schema.NullOr(
     Schema.Struct({ digestId: Schema.String, createdAt: Schema.String, summary: Schema.String }),
   ),
+  climbTelemetry: ClimbTelemetry,
 })
 
 export const BabysitResult = Schema.Struct({

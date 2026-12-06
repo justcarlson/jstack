@@ -1,6 +1,7 @@
 import type { Operation } from "apps"
 import { Effect, Layer, Match, Option, Schema } from "effect"
 import { ClientError, ExecutorAppClient } from "./ExecutorAppClient"
+import { ServerClimbStatus, toClimbView } from "./logic/climb"
 import {
   ServerEpics,
   ServerInbox,
@@ -220,6 +221,15 @@ export const ExecutorAppClientLive = Layer.effect(
               ],
         ),
       ),
+      climbStatus: (climbId) =>
+        readEnvelope("climb_status", climbId === undefined ? {} : { climb_id: climbId }).pipe(
+          Effect.flatMap((envelope) =>
+            // No climb yet answers NotFoundError: that is "no climb", not a failure.
+            !envelope.ok && envelope.error?.tag === "NotFoundError"
+              ? Effect.succeed(null)
+              : unwrap(ServerClimbStatus, envelope).pipe(Effect.map(toClimbView)),
+          ),
+        ),
       resolveGate: ({ id, outcome, note }) =>
         write("resolve_gate", { decision_id: id, outcome, note }, Schema.Unknown).pipe(Effect.asVoid),
       pickTaste: (input) =>

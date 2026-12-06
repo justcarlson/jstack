@@ -1,5 +1,6 @@
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { Component, Head, UiSchema } from "effect/ui"
+import { ClimbCommands, ClimbLogic, ClimbMessage, budgetBar, percent, renderSparkline } from "../app/ui/logic/climb"
 import { InboxCommands, InboxLogic, InboxMessage, firstGate } from "../app/ui/logic/inbox"
 import { RigCommands, RigLogic, RigMessage } from "../app/ui/logic/rig"
 import { TasteCommands, TasteLogic, TasteMessage, cardNumber, isOpen } from "../app/ui/logic/taste"
@@ -198,10 +199,48 @@ export const RigScreen = OpenTui.component(RigLogic)
         model.loaded && model.digests.length === 0 && h.text.style(dim).children("No digest was recorded yet."),
         h.text(h.b("Display")),
         h.text(`Theme: ${h.props.theme}   Message log: ${h.props.logOpen ? "shown" : "hidden"}`),
-        h.text.style(dim).children("[1-4] tabs  [t] theme  [l] message log  [f] refresh  [q] quit"),
+        h.text.style(dim).children("[1-4] tabs  [c] climb  [t] theme  [l] message log  [f] refresh  [q] quit"),
       ),
   })
   .pipe(Component.provide(RigCommands))
+
+/* ----------------------------------------------------------------- Climb */
+
+/** The climb overlay. It stays mounted and draws nothing until `c` opens it. */
+export const ClimbScreen = OpenTui.component(ClimbLogic)
+  .make({
+    subscriptions: ({ model }) => [
+      OpenTuiSubscription.shortcuts([
+        { key: "c", message: ClimbMessage.ToggledOpen() },
+        ...(model.open ? [{ key: "escape", message: ClimbMessage.ToggledOpen() }] : []),
+      ]),
+    ],
+    view: (h, model) => {
+      const climb = model.climb
+      if (!model.open) return h.box.style({ ...col })
+      return h.box.style({ ...col, border: true, paddingLeft: 1, paddingRight: 1 }).title("Climb").children(
+        model.error !== null && h.text.style({ fg: "red" }).children(model.error),
+        climb === null && h.text.style(dim).children(model.loaded ? "No climb has started." : "Loading…"),
+        climb !== null && h.text(h.b(climb.title)),
+        climb !== null && h.text.style(dim).children(`${climb.status} · ${climb.mode}`),
+        climb !== null &&
+          h.text(
+            `${climb.metricName} (${climb.metricDirection})  best ${climb.bestScore === null ? "–" : climb.bestScore}  ${renderSparkline(climb.scores)}`,
+          ),
+        climb !== null && h.text(`Budget ${budgetBar(climb.rungsUsed, climb.budgetRungs)} ${climb.rungsUsed}/${climb.budgetRungs}`),
+        climb !== null &&
+          h.text.style({ fg: climb.stallLevel === null ? "green" : "yellow" }).children(
+            `Stall ${climb.stallLevel ?? "none"} (${climb.stallCount})   holdout ${climb.holdoutDue ? "due" : "ok"}   simplify ${climb.simplifyDue ? "due" : "ok"}   frontier ${climb.frontierSize}`,
+          ),
+        climb !== null &&
+          climb.lanes.map((lane) =>
+            h.text(`  ${lane.lane.padEnd(15)} ${percent(lane.keepRate).padStart(4)} kept  ${lane.kept}/${lane.total}`),
+          ),
+        h.text.style(dim).children("[c] close"),
+      )
+    },
+  })
+  .pipe(Component.provide(ClimbCommands))
 
 /* ----------------------------------------------------------------- Shell */
 
@@ -233,7 +272,7 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
     head: ({ model }) => [Head.title(`${TAB_LABELS[model.tab]} · Jstack`)],
     view: (h, model) =>
       h.box.style({ ...col }).children(
-        h.text(h.b("Jstack"), "  ", h.span.style(dim).children("Executor console"), "   ", h.b(`[${pillLabel(model.epic)}]`), `   theme: ${model.theme}`),
+        h.text(h.b("Jstack"), "  ", h.span.style(dim).children("Executor console"), "   ", h.b(`[${pillLabel(model.epic)}]`), `   theme: ${model.theme}   [c] climb`),
         h.text(
           TAB_ORDER.map((tab, i) => {
             const label = `${i + 1} ${TAB_LABELS[tab]}${tab === "inbox" ? ` (${model.inboxCount})` : ""}`
@@ -258,6 +297,7 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
             props: { theme: model.theme, logOpen: model.logOpen },
             onEmit: { CycledTheme: () => ShellMessage.CycledTheme(), ToggledLog: () => ShellMessage.ToggledLog() },
           }),
+        ClimbScreen(h, { key: "climb" }),
         model.logOpen &&
           h.box.style({ ...col, border: true, paddingLeft: 1 }).title("Message log").children(
             model.log.length === 0 ? h.text.style(dim).children("no messages yet") : model.log.slice(-8).map((entry) => h.text(entry)),

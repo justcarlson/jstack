@@ -137,6 +137,50 @@ export const HindsightView = Schema.Struct({
 })
 export type HindsightView = typeof HindsightView.Type
 
+export const ClimbLaneStat = Schema.Struct({
+  lane: Schema.String,
+  total: Schema.Number,
+  kept: Schema.Number,
+  reverted: Schema.Number,
+  infraError: Schema.Number,
+  keepRate: Schema.Number,
+})
+export type ClimbLaneStat = typeof ClimbLaneStat.Type
+
+export const ClimbRungView = Schema.Struct({
+  rungId: Schema.String,
+  rungIndex: Schema.Number,
+  lane: Schema.String,
+  hypothesis: Schema.String,
+  devScore: Schema.Number,
+  outcome: Schema.String,
+})
+export type ClimbRungView = typeof ClimbRungView.Type
+
+/** One hill climb: the score trail, the budget and the search signals. */
+export const ClimbStatusView = Schema.Struct({
+  climbId: Schema.String,
+  title: Schema.String,
+  mode: Schema.String,
+  status: Schema.String,
+  metricName: Schema.String,
+  metricDirection: Schema.String,
+  budgetRungs: Schema.Number,
+  rungsUsed: Schema.Number,
+  baselineScore: Schema.NullOr(Schema.Number),
+  bestScore: Schema.NullOr(Schema.Number),
+  stallCount: Schema.Number,
+  stallLevel: Schema.NullOr(Schema.String),
+  holdoutDue: Schema.Boolean,
+  simplifyDue: Schema.Boolean,
+  frontierSize: Schema.Number,
+  /** Dev scores of the rungs that counted, oldest first. */
+  scores: Schema.Array(Schema.Number),
+  lanes: Schema.Array(ClimbLaneStat),
+  recent: Schema.Array(ClimbRungView),
+})
+export type ClimbStatusView = typeof ClimbStatusView.Type
+
 export const GateOutcome = Schema.Literals(["cleared", "denied"])
 export type GateOutcome = typeof GateOutcome.Type
 
