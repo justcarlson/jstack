@@ -241,7 +241,7 @@ export const ClimbScreen = OpenTui.component(ClimbLogic)
           climb.lanes.map((lane) =>
             h.text(`  ${lane.lane.padEnd(15)} ${percent(lane.keepRate).padStart(4)} kept  ${lane.kept}/${lane.total}`),
           ),
-        h.text.style(dim).children("[c] close"),
+        h.text.style(dim).children("[f] refresh  [c/esc] close"),
       )
     },
   })
@@ -285,6 +285,7 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
           }),
         ),
         model.error !== null && h.text.style({ fg: "red" }).children(model.error),
+        ClimbScreen(h, { key: "climb" }),
         model.tab === "inbox" &&
           InboxScreen(h, {
             key: "inbox",
@@ -302,7 +303,6 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
             props: { theme: model.theme, logOpen: model.logOpen },
             onEmit: { CycledTheme: () => ShellMessage.CycledTheme(), ToggledLog: () => ShellMessage.ToggledLog() },
           }),
-        ClimbScreen(h, { key: "climb" }),
         model.logOpen &&
           h.box.style({ ...col, border: true, paddingLeft: 1 }).title("Message log").children(
             model.log.length === 0 ? h.text.style(dim).children("no messages yet") : model.log.slice(-8).map((entry) => h.text(entry)),

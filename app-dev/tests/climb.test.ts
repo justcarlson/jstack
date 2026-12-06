@@ -86,11 +86,11 @@ describe("climb view", () => {
   })
 
   it.effect("c opens the Climb overlay and leaves the tab alone", () => Effect.gen(function* () {
-      const root = yield* TestHost.mount(TuiApp, { tab: "inbox", theme: "auto" })
-      yield* TestHost.settle
-      yield* TestOpenTuiEvents.pressKey("c").pipe(Effect.andThen(TestHost.settle))
-      expect(root.model()?.tab).toBe("inbox")
-      expect(root.text()).toContain("Cut cold-start latency")
+      const root = yield* TestHost.mount(TuiApp, { tab: "inbox", theme: "auto" }).pipe(Effect.tap(() => TestHost.settle))
+      yield* TestOpenTuiEvents.pressKey("a").pipe(Effect.andThen(TestOpenTuiEvents.pressKey("c")), Effect.andThen(TestHost.settle))
+      expect([root.model()?.tab, root.text().includes("Cut cold-start latency")]).toEqual(["inbox", true])
+      yield* TestOpenTuiEvents.pressKey("escape").pipe(Effect.andThen(TestHost.settle))
+      expect(root.text()).not.toContain("Cut cold-start latency")
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), TestOpenTuiEvents.layer, DemoExecutorAppClient(0))), Effect.scoped))
 
   it.effect("the MCP client reads climb_status and maps NotFoundError to null", () => Effect.gen(function* () {
