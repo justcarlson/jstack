@@ -48,6 +48,11 @@ export const Inbox = Html.component(InboxLogic)
                 h.span.class("eyebrow").children(eyebrowOf(row)),
                 h.h3.children(row.item.title),
                 row.item.note !== "" && h.p.children(row.item.note),
+                row.item.pr !== null &&
+                  h.p.class("mono").attr("data-merge", row.item.pr).children(
+                    `${row.item.pr} · Tier ${row.item.tier} · proof ${row.item.proof}${row.item.headSha === null ? "" : ` · ${row.item.headSha.slice(0, 7)}`}`,
+                  ),
+                row.item.paths.length > 0 && h.p.class("mono").attr("data-paths", "protected").children(row.item.paths.join(" · ")),
                 row.phase === "pending" &&
                   h.div.class("acts").children(
                     h.button
@@ -56,6 +61,13 @@ export const Inbox = Html.component(InboxLogic)
                       .attr("data-act", "approve")
                       .on("click", InboxMessage.ChoseGate({ id: row.item.id, choice: "approve" }))
                       .children("Approve"),
+                    row.item.proof === "missing" &&
+                      h.button
+                        .class("btn")
+                        .attr("type", "button")
+                        .attr("data-act", "approve-without-proof")
+                        .on("click", InboxMessage.ChoseGate({ id: row.item.id, choice: "approve_without_proof" }))
+                        .children("Approve without proof"),
                     h.button
                       .class("btn")
                       .attr("type", "button")
@@ -65,11 +77,13 @@ export const Inbox = Html.component(InboxLogic)
                   ),
                 (row.phase === "confirming" || row.phase === "inflight") &&
                   h.div.class("dlg").attr("role", "group").attr("aria-label", "Confirm").children(
-                    h.h4.children(row.choice === "reject" ? "Reject this gate?" : "Approve this gate?"),
+                    h.h4.children(row.choice === "reject" ? "Reject this gate?" : row.choice === "approve_without_proof" ? "Approve with no proof pack?" : "Approve this gate?"),
                     h.p.children(
                       row.choice === "reject"
                         ? "The epic is told this was denied."
-                        : "The epic is told this was cleared and carries on.",
+                        : row.choice === "approve_without_proof"
+                          ? "No proof pack covers this head. The override is audited, then the merge is tried."
+                          : "The epic is told this was cleared and carries on.",
                     ),
                     h.div.class("acts").children(
                       h.button
@@ -78,7 +92,7 @@ export const Inbox = Html.component(InboxLogic)
                         .attr("data-act", "confirm")
                         .attr("aria-disabled", row.phase === "inflight" ? "true" : "false")
                         .on("click", InboxMessage.ConfirmedGate({ id: row.item.id }))
-                        .children(row.choice === "reject" ? "Yes, reject" : "Yes, approve"),
+                        .children(row.choice === "reject" ? "Yes, reject" : row.choice === "approve_without_proof" ? "Yes, approve without proof" : "Yes, approve"),
                       h.button
                         .class("btn")
                         .attr("type", "button")

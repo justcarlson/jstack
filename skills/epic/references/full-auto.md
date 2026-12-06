@@ -12,7 +12,7 @@ The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md
 
 ## With the `jstack` app
 
-When `tools.jstack` is in the MCP catalog, send each stage event through `tools.jstack.advance_epic`: `plan_published`, `council_round`, `approve_plan`, `attempt_failed`, `record_premise`, `hard_gate`, `pause`, `resume` and `abort`. It returns the stage and any wake. Without the app, keep the same facts in the living plan.
+When `tools.jstack` is in the MCP catalog, send each stage event through `tools.jstack.advance_epic`: `plan_published`, `council_round`, `approve_plan`, `attempt_failed`, `record_premise`, `hard_gate`, `wave_done`, `pause`, `resume` and `abort`. It returns the stage and any wake. Without the app, keep the same facts in the living plan.
 
 ## Council self-approval (before Stage 3)
 

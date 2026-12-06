@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v0.9.1.
+Current release: v1.0.0.
 
 ## Quick install
 
@@ -18,25 +18,27 @@ npx skills add justcarlson/jstack -g
 
 For Antigravity, including Antigravity managed by T3 Code, use `./install.sh --client antigravity` below. The skills CLI's `-a antigravity` writes to `~/.gemini/antigravity/skills`, but Antigravity reads global skills from `~/.gemini/config/skills`.
 
-From a clone, with links back to the checkout so `git pull` updates every client:
+From a clone, one installer sets up every client it detects:
 
 ```sh
 git clone https://github.com/justcarlson/jstack
 cd jstack
 ./install.sh                         # every client it detects
-./install.sh --client claude --only full-send
-./install.sh --check                 # report state, change nothing
+./install.sh --client codex --only full-send
+./install.sh --check                 # exit 0 only with no conflicts or duplicates
 ./install.sh --uninstall             # remove only what jstack installed
 ```
 
-| Client | Folder | Detected by |
-| --- | --- | --- |
-| `claude` | `~/.claude/skills` | `~/.claude` |
-| `codex` | `$CODEX_HOME/skills` (default `~/.codex/skills`) | `$CODEX_HOME` or `~/.codex` |
-| `antigravity` | `~/.gemini/config/skills` (plus real `~/.t3/userdata/providers/antigravity/*/config/skills` folders) | `~/.gemini` or T3's `~/.t3/userdata/providers/antigravity` |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/skills` (default `~/.config/opencode/skills`) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
+The installer stages one rendered bundle (skills with your rig filled in, manifests, guard hooks and rules) under `~/.local/share/jstack/rendered/plugin`. Claude Code and Antigravity load that bundle as a native plugin. Codex and OpenCode have no plugin format here, so they get skill links.
 
-`--only` adds the sibling skills a skill calls, so `--only full-send` also installs `prove`, `sol-loop`, `file-pr`, `babysit-pr`, `leaving-pr-comments` and `pr`. Pass `--no-deps` to skip them, or `--mode copy` to copy instead of link (pair `--check` with `--mode copy` when checking copies). The installer needs only Python 3 and puts nothing on your `$PATH`.
+| Client | How it loads jstack | Detected by |
+| --- | --- | --- |
+| `claude` | Native plugin `jstack@jstack`, registered with the `claude` CLI against the bundle | `~/.claude` |
+| `antigravity` | `plugins/jstack` link to the bundle in `~/.gemini/config` and in every T3 profile `~/.t3/userdata/providers/antigravity/*/config` | `~/.gemini` or T3's `~/.t3/userdata/providers/antigravity` |
+| `codex` | Skill links in `$CODEX_HOME/skills` (default `~/.codex/skills`) | `$CODEX_HOME` or `~/.codex` |
+| `opencode` | Skill links in `$XDG_CONFIG_HOME/opencode/skills` (default `~/.config/opencode/skills`) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
+
+Installing the plugin removes the old per-skill links jstack made in `~/.claude/skills` and `~/.gemini/config/skills`, so no skill loads twice. A skill folder jstack did not make is left alone and `--check` names it as a conflict. `--only`, `--no-deps` and `--mode copy` apply to Codex and OpenCode: `--only` adds the sibling skills a skill calls, so `--only full-send` also installs `prove`, `sol-loop`, `file-pr`, `babysit-pr`, `leaving-pr-comments` and `pr`. The installer needs only Python 3 and puts nothing on your `$PATH`.
 
 As a plugin:
 
@@ -52,6 +54,20 @@ As a plugin:
 codex plugin marketplace add justcarlson/jstack
 codex plugin add jstack@jstack
 ```
+
+## Guard hooks and the control plane
+
+The plugin ships two stdlib Python hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error.
+
+- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, Executor `call` and `execute`, and shell tools. It blocks direct PR merges (`gh pr merge`, the merge API, T3 `pull_request_merge`, `tools.github.merge_pull_request`), ruleset and branch-protection edits, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Reading or writing a file that only mentions `gh pr merge` is fine.
+- `hooks/stop-proof-guard.py` blocks a stop on a feature branch when `.proof/pack.json` records a `head_sha` that is not `HEAD`. Run `proof-pack.py verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
+
+When the `jstack` Executor app is in the catalog, the control plane is 10 tools: `lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase` and `pick_taste`.
+
+- `submit_proof` takes `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server checks them against the PR head.
+- `merge_guarded` is risk-tiered. Tier 0 and Tier 1 merge on their own once proof for the live head, green checks and the PR body `## Review ledger` pass. Tier 2 waits for one tap from a human, who runs `resolve_gate`. Agents never call it.
+- PRs are watched automatically from GitHub webhooks and `submit_proof`. There are no lease, claim or watch tools, and `council` and `sol-loop` record reviews in the PR body `## Review ledger`.
+- `hindsight` reads the ClickHouse `agent.*` tables. Engram epic workstreams are retired; `status` and the living plan hold epic state.
 
 ## Skills
 

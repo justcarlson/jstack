@@ -14,7 +14,7 @@ Models can build the optimal solution but cannot pick taste. You can, in seconds
 
 ## With the `jstack` app
 
-When `tools.jstack` is in the MCP catalog, steps 2 to 6 run there. Call `launch_taste_showcase` with the brief and at least 2 model families. It checks each variant at 390x844 and 1280x900. Read the round with `get_taste_round`; families stay hidden until the pick. Pass the user's pick to `pick_taste` by blind key, with any steer. Without the app, use the manual loop above.
+When `tools.jstack` is in the MCP catalog, steps 2 to 6 run there. Call `launch_taste_showcase` with the brief and at least 2 model families. It checks each variant at 390x844 and 1280x900. Read the round in `status`; families stay hidden until the pick. Pass the user's pick to `pick_taste` by blind key, with any steer. Without the app, use the manual loop above.
 
 ## Wake text
 

@@ -27,7 +27,7 @@ const TAB_LABELS: Readonly<Record<TabId, string>> = {
   inbox: "Inbox",
   taste: "Taste",
   waves: "Waves",
-  rig: "Rig",
+  rig: "Display",
 }
 
 const NAVIGATE = {

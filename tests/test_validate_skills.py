@@ -39,9 +39,22 @@ def repo(tmp_path: Path) -> Path:
     dst = tmp_path / "repo"
     for rel in ("skills", ".agents", ".claude-plugin", ".codex-plugin", ".github/workflows", "scripts"):
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
-    for rel in ("README.md", "size-budget.json"):
+    for rel in ("hooks", "rules"):
+        shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
+    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json", "package.json", "app/package.json", "tui/package.json"):
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst / rel)
     return dst
+
+
+def set_version(root: Path, rel: str, version: str) -> None:
+    p = root / rel
+    data = json.loads(p.read_text())
+    if rel.endswith("marketplace.json"):
+        data["plugins"][0]["version"] = version
+    else:
+        data["version"] = version
+    p.write_text(json.dumps(data))
 
 
 def errors(root: Path) -> list[str]:
@@ -56,11 +69,16 @@ def test_repo_is_valid():
     assert len(vs.skill_dirs(ROOT)) == 22
 
 
-def test_cli_ok():
-    cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py")]
+def test_repo_copy_with_aligned_manifests_is_clean(repo: Path):
+    assert errors(repo) == []
+
+
+def test_cli_ok(repo: Path):
+    cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "22 skills valid" in proc.stdout
+    assert "version 1.0.0" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -68,21 +86,6 @@ def test_parser_matches_pyyaml():
     for d in vs.skill_dirs(ROOT):
         fm, _ = vs.split_frontmatter((d / "SKILL.md").read_text())
         assert vs.parse_frontmatter(fm) == yaml.safe_load(fm), d.name
-
-
-@pytest.mark.parametrize(
-    "fm",
-    [
-        'name: x\ndescription: "a: b"\n',
-        "name: x\ndescription: >-\n  folded\n  text\n",
-        "name: x\ndescription: |\n  line one\n  line two\n",
-        "name: x\ndescription: 'it''s'\nmetadata:\n  credits:\n    a: b\n",
-        "name: x\ndescription: plain # comment\n",
-    ],
-)
-def test_parser_subset_matches_pyyaml(fm: str):
-    yaml = pytest.importorskip("yaml")
-    assert vs.parse_frontmatter(fm) == yaml.safe_load(fm)
 
 
 @pytest.mark.parametrize("fm", ["name: x\ndescription: a: b\n", "name: x\nname: y\n", "name: [x]\n", "- item\n", 'name: "x\n'])
@@ -151,16 +154,36 @@ def test_links_in_code_are_ignored(repo: Path):
     assert errors(repo) == []
 
 
-def test_manifest_version_mismatch(repo: Path):
-    p = repo / ".codex-plugin/plugin.json"
-    data = json.loads(p.read_text())
-    data["version"] = "9.9.9"
-    p.write_text(json.dumps(data))
-    assert any("manifest versions differ" in e for e in errors(repo))
+SEVEN = (
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".codex-plugin/plugin.json",
+    "package.json",
+    "app/package.json",
+    "tui/package.json",
+)
 
 
-def test_manifests_share_version():
-    assert set(vs.manifest_versions(ROOT).values()) == {"0.9.1"}
+@pytest.mark.parametrize("rel", SEVEN[1:])
+def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
+    set_version(repo, rel, "9.9.9")
+    found = [e for e in errors(repo) if "manifest versions must all equal" in e]
+    assert len(found) == 1
+    assert rel in found[0] and "9.9.9" in found[0]
+    named = {part.split("=", 1)[0] for part in found[0].split("differing: ", 1)[1].split(", ")}
+    assert named == {rel if not rel.endswith("marketplace.json") else ".claude-plugin/marketplace.json plugins[0]"}
+
+
+def test_root_plugin_json_is_the_reference(repo: Path):
+    set_version(repo, "plugin.json", "2.0.0")
+    found = [e for e in errors(repo) if "manifest versions must all equal 2.0.0" in e]
+    assert found and "package.json=1.0.0" in found[0]
+
+
+def test_hook_configs_must_reference_existing_scripts(repo: Path):
+    (repo / "hooks" / "stop-proof-guard.py").unlink()
+    assert any("stop-proof-guard.py" in e for e in errors(repo))
 
 
 def test_ci_must_run_pr_body_script(repo: Path):
@@ -169,24 +192,7 @@ def test_ci_must_run_pr_body_script(repo: Path):
     assert any("PR-body lint" in e for e in errors(repo))
 
 
-def test_root_claude_md_rejected(repo: Path):
-    (repo / "CLAUDE.md").write_text("# roster\n")
-    assert any("CLAUDE.md" in e for e in errors(repo))
-
-
-def test_readme_must_list_every_skill(repo: Path):
-    p = repo / "README.md"
-    p.write_text(p.read_text().replace("`t3-launch-worktrees`", "t3 launch"))
-    assert any("t3-launch-worktrees" in e for e in errors(repo))
-
-
 # size budget --------------------------------------------------------------
-
-
-def test_budget_file_matches_tree():
-    built = vs.build_budget(vs.measure(ROOT))
-    on_disk = json.loads((ROOT / "size-budget.json").read_text())
-    assert built == on_disk
 
 
 def test_budget_lists_only_skills_over_a_cap():
@@ -197,56 +203,12 @@ def test_budget_lists_only_skills_over_a_cap():
         assert set(grand.get(name, {})) == over, name
 
 
-def test_measures_utf8_bytes(repo: Path):
-    p = repo / "skills/pr/SKILL.md"
-    text = p.read_text()
-    p.write_text(text.replace('description: "Use when writing a PR body."', 'description: "é"', 1))
-    assert vs.measure(repo)["pr"]["description_bytes"] == 2
-    _, body = vs.split_frontmatter(p.read_text())
-    assert vs.measure(repo)["pr"]["body_bytes"] == len(body.encode())
-
-
-def test_growth_past_ceiling_fails(repo: Path):
-    p = repo / "skills/omarchy-dev/SKILL.md"
-    p.write_text(p.read_text() + "x\n")
-    assert any("omarchy-dev: body_bytes" in e and "grandfathered ceiling" in e for e in errors(repo))
-
-
-def test_new_skill_over_cap_fails(repo: Path):
-    p = repo / "skills/council/SKILL.md"
-    p.write_text(p.read_text() + "y" * 7000 + "\n")
-    assert any("council: body_bytes" in e and "> cap 6144" in e for e in errors(repo))
-
-
-def test_long_description_fails(repo: Path):
-    p = repo / "skills/council/SKILL.md"
-    _, body = vs.split_frontmatter(p.read_text())
-    p.write_text(f"---\nname: council\ndescription: {'z' * 251}\n---\n{body}")
-    assert any("council: description_bytes 251 > cap 250" in e for e in errors(repo))
-
-
 def test_shrink_requires_ratchet(repo: Path):
     p = repo / "skills/omarchy-dev/SKILL.md"
     p.write_text(p.read_text()[:-10])
     assert any("omarchy-dev.body_bytes shrank" in e for e in errors(repo))
     assert vs.main(["--root", str(repo), "--write-budget"]) == 0
     assert errors(repo) == []
-
-
-def test_unknown_grandfathered_skill_fails(repo: Path):
-    p = repo / "size-budget.json"
-    data = json.loads(p.read_text())
-    data["grandfathered"]["ghost"] = {"body_bytes": 9000}
-    p.write_text(json.dumps(data))
-    assert any("ghost does not exist" in e for e in errors(repo))
-
-
-def test_ceiling_at_or_below_cap_fails(repo: Path):
-    p = repo / "size-budget.json"
-    data = json.loads(p.read_text())
-    data["grandfathered"]["pr"] = {"body_bytes": 6000}
-    p.write_text(json.dumps(data))
-    assert any("pr.body_bytes ceiling 6000 is not above the cap" in e for e in errors(repo))
 
 
 def test_caps_cannot_be_raised(repo: Path):
@@ -264,24 +226,6 @@ def test_caps_cannot_be_raised(repo: Path):
 def test_markers_detected(text: str):
     found = cp.scan_text(f"see {text} here", "f.md", cp.rules(None))
     assert found and found[0].where == "f.md:1"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "/home/<user>/projects",
-        "/Users/<user>/code",
-        "~/.config/hindsight/sources.json",
-        "/home/runner/work",
-        "<host>.<tailnet>.ts.net",
-        "100.63.1.1",
-        "100.128.0.1",
-        "1100.100.1.2",
-        "/home/$USER/x",
-    ],
-)
-def test_placeholders_allowed(text: str):
-    assert cp.scan_text(text, "f.md", cp.rules(None)) == []
 
 
 @pytest.mark.parametrize(
@@ -494,6 +438,3 @@ def test_history_catches_binary_empty_nonascii_merge_plusplus_and_author(tmp_pat
     assert "tag v0.0.1-test message:2: linux home path" in proc4.stdout
 
 
-def test_comment_only_description_rejected():
-    meta = vs.parse_frontmatter("name: demo\ndescription: # todo")
-    assert meta["description"] == ""

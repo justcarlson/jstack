@@ -16,14 +16,18 @@ Compose `council`, `sol-loop`, `full-send`, `prove`, `file-pr`, `pr`, `babysit-p
 
 When `tools.jstack` is in the MCP catalog, route control-plane actions through it. Never track them only in chat or memory, and never run `gh pr merge` or `pull_request_merge`. Without the app, use the living plan, issues and `gh`.
 
-- **Layer 0 (Main):** reads `status` and `inbox` only. It never writes.
-- **You (Layer 1):** `start_epic` at Stage 3 (one task per file scope), then `advance_epic` for stage events. `steer` needs the `rev` you last read from `status`. UI showcases use `launch_taste_showcase` and `pick_taste` ([taste-loop.md](taste-loop.md)). After the PR opens, `lint_pr`, then `watch_pr`. Merge only as `resolve_gate` (a human clears it), then `merge_guarded`. An approval prompt is not a wake.
-- **Layer 2 workers:** `claim_task`, `heartbeat_lease` while working, `release_lease` on abort, `submit_proof` with the `proof-pack.py verify` exit code, then `complete_task`. Tell each worker so in its brief.
-- **Reviews:** `run_council` or `record_council` (from `council` and `sol-loop`).
+The surface is 10 tools: `lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`.
+
+- **Layer 0 (Main):** reads `status` only (stage, tasks, open decisions, steer notes). It never writes.
+- **You (Layer 1):** `start_epic` at Stage 3 (one task per file scope), then `advance_epic` for stage events (`wave_done` closes a wave). `steer` needs the `rev` you last read from `status`. UI showcases use `launch_taste_showcase` and `pick_taste` ([taste-loop.md](taste-loop.md)). After the PR opens, run `lint_pr` on the body.
+- **Layer 2 workers:** no claims or leases. Each worker owns the file scope in its brief, runs `proof-pack.py verify`, then calls `submit_proof` with `pack_json` (the `.proof/pack.json` content) and `artifacts`. The server checks the packet against the PR head, so a worker cannot self-certify. Tell each worker so in its brief.
+- **PR watch:** automatic. GitHub webhooks and `submit_proof` register the PR and track each head, so there is no watch call. A push voids proof: prove again.
+- **Merge:** `merge_guarded` is risk-tiered. Tier 0 and 1 merge by themselves once proof for the live head, checks and the `## Review ledger` pass. Tier 2 waits for one tap from a human, who runs `resolve_gate`. You never call `resolve_gate`. An approval prompt is not a wake.
+- **Reviews:** `council` and `sol-loop` record each verdict in the PR body `## Review ledger`. `lint_pr` and `merge_guarded` read it. No review tool exists.
 
 ## The 5 wake reasons
 
-A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan (and workstream store if configured), then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, workstream slug and user pick or answer.
+A delegated Orchestrator wakes Main only by ending its run. Before any wake, checkpoint state to the living plan and `advance_epic`, then end the task with the wake reason as the first token of the final report. Main resumes you with a fresh `delegate_task` carrying the plan URL, epic id and user pick or answer.
 
 1. `plan_ready`: default `epic` stops after Stage 2. Zero issues, worktrees or PRs exist. End with the plan link, top verdict and the defaults you chose.
 2. `taste_pick`: a UI or feel showcase is ready. Checkpoint the showcase link and options, then end with numbered options.
@@ -53,7 +57,7 @@ Stay read-only. Audit live state first.
 1. File GitHub issues across touched repos before editing code.
 2. Group work into **non-overlapping parallel waves** by repo and file scope, as vertical slices. Serialize shared-file dependencies. Dependent waves wait for clean merges and deploys on `main`.
 3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
-4. Checkpoint. If the host has a configured memory or workstream store, keep one single-writer workstream named `epic-<repo>-<topic>`: wave graph, active worker ids and branches, merged SHAs, decisions, open rungs. Only the Orchestrator writes it. Workers never do. Without a store, the plan and the issues carry the state. On a cold start with an existing plan or checkpoint, read the checkpoint first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
+4. Checkpoint. With `tools.jstack`, `start_epic` and `advance_epic` hold the wave graph, tasks and decisions. Only the Orchestrator writes them. Workers never do. Engram workstreams are retired; do not create one. Without the app, the plan and the issues carry the state. On a cold start with an existing plan or epic, read `status` or the plan first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
 
 ## Stage 4: Worktree waves
 
@@ -69,7 +73,7 @@ Stay read-only. Audit live state first.
 
 ## Stage 5: Sequential merge and live proof
 
-1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass.
+1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass. With the app, that is `merge_guarded`; a Tier 2 PR waits for the human tap.
 2. Wait for prod deploy health before rebasing and launching dependent waves.
 3. Protect uptime: additive-first migrations, backwards-compatible cutovers, rollback or dead-man guards. Prune stale snapshots and temp worktrees. Fast-forward local `main`.
 4. Prove every deliverable live: prod health, real tool or UI runs, telemetry rows, PR screenshots, drift checks, and `proof-pack.py verify` on the merged head. Mocks and unit tests never close an epic.
@@ -77,7 +81,7 @@ Stay read-only. Audit live state first.
 ## Stage 6: Hill-climb and final handoff
 
 1. For open-ended goals, run the hill-climb loop and Attack the Premise ([full-auto.md](full-auto.md)). Stop when the exit predicate holds.
-2. Update the plan in place: shipped status, PR links, deploy URLs, live proof, decisions, manual steps. Update the workstream if one exists.
+2. Update the plan in place: shipped status, PR links, deploy URLs, live proof, decisions, manual steps.
 3. Settle `t3_thread_launch` workers whose PRs merged. You are a delegated child, so do not settle Main. Main settles itself.
 4. Send `done` with PRs, SHAs and live proof. Blockers first.
 

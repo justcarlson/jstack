@@ -1,11 +1,16 @@
-import { createHmac } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite"
 import type { SqlRow, SqlValue } from "apps"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
+import { PrBabysitter } from "../../app/babysit"
+import { type CheckRunInfo, type FakeGithub, GitHubGateway, makeFakeGithub } from "../../app/github"
+import { makePolicy } from "../../app/policy"
+import { ProofVerifier } from "../../app/proof"
 import { EpicStore, type SqlExec, type SqlLike } from "../../app/store"
 
-const migrations = ["0001_jstack_core.sql", "0002_jstack_control_plane.sql", "0003_hill_climb.sql"].map((name) =>
+export const migrationText = (name: string): string => readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8")
+const migrations =["0001_jstack_core.sql", "0002_jstack_control_plane.sql", "0003_hill_climb.sql", "0004_jstack_v1.sql"].map((name) =>
   readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"),
 )
 
@@ -49,3 +54,37 @@ export const seedTask = Effect.gen(function* () {
 })
 
 export const sign = (body: string, secret: string): string => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
+
+export const REPO = "justcarlson/jstack"
+/** A repo with a strict overlay rule; the public default knows only `REPO`. */
+export const STRICT_REPO = "acme/strict-repo"
+export const policy = makePolicy({
+  repoRules: { [STRICT_REPO]: { check: "quality-gate", integrationId: 15368, strict: true, requireConversationResolution: true } },
+})
+export const SELF_APP = 99
+/** A PR body that passes `lint_pr`. */
+export const GOOD_BODY =
+  "## Summary\nOne sentence.\n```\na -> b\n```\n## Evidence\n**Before:** it broke.\n**After:** it works.\n## Merge Danger\n**Door:** two-way\n**Blast Radius:** one app\nCreated with a tool"
+export const green = (name = "ci-ok", id = 1): CheckRunInfo => ({ id, name, status: "completed", conclusion: "success", appId: 15368 })
+
+/** One in-memory store, one fake GitHub PR at `head`, and every layer a merge needs. */
+export const world = (head: string, over: Partial<FakeGithub> = {}) => {
+  const sql = makeMemorySql()
+  const fake = makeFakeGithub(head, over)
+  fake.pull = { ...fake.pull, body: GOOD_BODY, ...over.pull }
+  const base = Layer.mergeAll(EpicStore.layer(sql), GitHubGateway.fake(fake))
+  const layer = Layer.mergeAll(base, ProofVerifier.layer.pipe(Layer.provide(base)), PrBabysitter.layer({ selfAppId: SELF_APP, policy }).pipe(Layer.provide(base)))
+  return { sql, fake, layer }
+}
+
+/** A `jstack.proof/1` packet with one passing step at `head`; `over` changes the step. */
+export const proofOf = (head: string, over: Record<string, unknown> = {}) => {
+  const log = "ok\n"
+  const step = { id: "s1", label: "test", level: "L1", exit_code: 0, head_sha: head, log: "s1.log", log_sha256: createHash("sha256").update(log).digest("hex"), output_bytes: 3, ...over }
+  return { packJson: JSON.stringify({ schema: "jstack.proof/1", head_sha: head, required_level: "L1", steps: [step] }), files: [{ path: "s1.log", content: log }] }
+}
+
+export const prove = (head: string, over: Record<string, unknown> = {}) =>
+  Effect.gen(function* () {
+    return yield* (yield* ProofVerifier).submit({ repo: REPO, prNumber: 7, headSha: head, ...proofOf(head, over) })
+  })

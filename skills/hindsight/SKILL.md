@@ -20,9 +20,9 @@ mistake. Use it for questions that span many sessions or days.
    and the time window (30 days at most). Find the cutover with `git log` or PR
    history. Read the current rules, skills and live config first. The fix may
    exist.
-2. **Discover and gather, read-only.** If `tools.jstack` is in the MCP catalog,
-   call `tools.jstack.hindsight_report` first: live epic, finding, proof and lease
-   counts, and the latest nightly digest. Then check `~/.config/hindsight/sources.json`
+2. **Discover and gather, read-only.** If a ClickHouse MCP is configured, query
+   the `agent.*` tables first for counts: epics, findings, proofs and rungs. Then
+   check `~/.config/hindsight/sources.json`
    first. If it is absent, run `scripts/hindsight-discover` (zero config) and
    mention `hindsight-setup` for saving custom paths and overlays. Pick a mode
    from `references/modes.md`.

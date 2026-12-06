@@ -7,7 +7,10 @@ Checks:
 - no symlinks under skills/;
 - relative Markdown links resolve and stay inside their own skills/<name>/,
   or point into a sibling that scripts/install.py declares as a dependency;
-- plugin manifests share one version;
+- all 7 manifests share one version (plugin.json, .claude-plugin/plugin.json,
+  .claude-plugin/marketplace.json, .codex-plugin/plugin.json, package.json,
+  app/package.json, tui/package.json);
+- both hook configs parse and point at scripts that exist;
 - .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
 - every skill appears in README.md;
@@ -265,15 +268,86 @@ def check_slots(skill: Path) -> list[str]:
     return errors
 
 
+# The version every release manifest must share. plugin.json at the repo root is the reference.
+VERSION_FILES = (
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    "package.json",
+    "app/package.json",
+    "tui/package.json",
+)
+
+
 def manifest_versions(root: Path) -> dict[str, str]:
+    """Version string per manifest. A missing file or key reads as an empty string."""
     out = {}
-    for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+    for rel in VERSION_FILES[:3]:
         out[rel] = str(json.loads((root / rel).read_text()).get("version", "")).strip()
     market = json.loads((root / ".claude-plugin/marketplace.json").read_text())
     for i, plugin in enumerate(market.get("plugins", [])):
         if isinstance(plugin, dict):
             out[f".claude-plugin/marketplace.json plugins[{i}]"] = str(plugin.get("version", "")).strip()
+    for rel in VERSION_FILES[3:]:
+        try:
+            data = json.loads((root / rel).read_text())
+        except (OSError, ValueError):
+            out[rel] = ""
+            continue
+        out[rel] = str(data.get("version", "")).strip() if isinstance(data, dict) else ""
     return out
+
+
+def check_versions(root: Path) -> list[str]:
+    """Every manifest must carry the version in the root plugin.json. Names only the offenders."""
+    try:
+        versions = manifest_versions(root)
+    except (OSError, ValueError) as exc:
+        return [f"plugin manifest invalid: {exc}"]
+    reference = versions.get("plugin.json", "")
+    if not reference:
+        return ["plugin.json: version must be non-empty"]
+    errors = []
+    empty = [k for k, v in versions.items() if not v and k not in ("app/package.json", "tui/package.json")]
+    if empty:
+        errors.append("manifest versions must be non-empty: " + ", ".join(empty))
+    off = {k: v for k, v in versions.items() if v != reference}
+    if not off:
+        return errors
+    return errors + [
+        f"manifest versions must all equal {reference} (plugin.json); differing: "
+        + ", ".join(f"{k}={v or '<missing>'}" for k, v in off.items())
+    ]
+
+
+def check_hooks(root: Path) -> list[str]:
+    """Both hook configs must parse and reference scripts that exist."""
+    errors: list[str] = []
+    for rel in ("hooks.json", "hooks/hooks.json"):
+        try:
+            data = json.loads((root / rel).read_text())
+        except (OSError, ValueError) as exc:
+            errors.append(f"{rel}: cannot read as JSON ({exc.__class__.__name__})")
+            continue
+        text = json.dumps(data)
+        scripts = sorted(set(re.findall(r"hooks/([\w.-]+\.py)", text)))
+        if not scripts:
+            errors.append(f"{rel}: no hook script referenced")
+        for name in scripts:
+            if not (root / "hooks" / name).is_file():
+                errors.append(f"{rel}: hooks/{name} does not exist")
+    antigravity = (root / "hooks.json")
+    try:
+        data = json.loads(antigravity.read_text())
+        for hook_name, spec in data.items():
+            for handler in spec.get("Stop", []):
+                if "hooks" in handler or "command" not in handler:
+                    errors.append(f"hooks.json: {hook_name}.Stop must be flat handler objects with a command")
+    except (OSError, ValueError, AttributeError):
+        pass
+    if not (root / "rules" / "AGENTS.md").is_file():
+        errors.append("rules/AGENTS.md is missing")
+    return errors
 
 
 def check_manifests(root: Path) -> list[str]:
@@ -325,11 +399,8 @@ def check_manifests(root: Path) -> list[str]:
     if not isinstance(logo, str) or not logo.strip() or not (root / logo).is_file():
         errors.append(f".codex-plugin/plugin.json: interface.logo {logo!r} must be a non-empty existing file")
 
-    versions = manifest_versions(root)
-    if any(not v for v in versions.values()):
-        errors.append("manifest versions must be non-empty: " + ", ".join(f"{k}={v!r}" for k, v in versions.items()))
-    elif len(set(versions.values())) != 1:
-        errors.append("manifest versions differ: " + ", ".join(f"{k}={v}" for k, v in versions.items()))
+    errors.extend(check_versions(root))
+    errors.extend(check_hooks(root))
     return errors
 
 
@@ -395,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
     if errors:
         return 1
-    print(f"ok: {len(skill_dirs(root))} skills valid, version {next(iter(manifest_versions(root).values()))}")
+    print(f"ok: {len(skill_dirs(root))} skills valid, version {manifest_versions(root)['plugin.json']}")
     return 0
 
 

@@ -1,0 +1,30 @@
+{
+ "_comment": "Cases for hooks/pre-tool-guard.py under both contracts. Every case runs as Claude (tool_name, tool_input) and as Antigravity (toolCall.name, toolCall.args). Edit, then run evals/run_hook_evals.py --self-test.",
+ "version": 1,
+ "cases": [
+  {"id": "gh-merge", "expect": "deny", "tool": "Bash", "args": {"command": "gh pr merge 12 --squash"}},
+  {"id": "gh-merge-wrapped", "expect": "deny", "tool": "Bash", "args": {"command": "env GH_TOKEN=x gh -R acme/api pr merge 12"}},
+  {"id": "gh-merge-bash-c", "expect": "deny", "tool": "Bash", "args": {"command": "bash -c 'gh pr merge 12'"}},
+  {"id": "api-merge", "expect": "deny", "tool": "Bash", "args": {"command": "gh api -X PUT repos/acme/api/pulls/12/merge"}},
+  {"id": "curl-merge", "expect": "deny", "tool": "Bash", "args": {"command": "curl -X PUT https://api.github.com/repos/acme/api/pulls/12/merge"}},
+  {"id": "ruleset-edit", "expect": "deny", "tool": "Bash", "args": {"command": "gh api -X PUT repos/acme/api/rulesets/5 -f enforcement=disabled"}},
+  {"id": "protection-edit", "expect": "deny", "tool": "Bash", "args": {"command": "gh api -X DELETE repos/acme/api/branches/main/protection"}},
+  {"id": "push-main", "expect": "deny", "tool": "Bash", "args": {"command": "git push origin main"}},
+  {"id": "push-head-main", "expect": "deny", "tool": "Bash", "args": {"command": "git push origin HEAD:main"}},
+  {"id": "native-schedule", "expect": "deny", "tool": "schedule", "args": {"prompt": "check later"}},
+  {"id": "pr-merge-tool", "expect": "deny", "tool": "pull_request_merge", "args": {"number": 12}},
+  {"id": "mcp-pr-merge-tool", "expect": "deny", "tool": "mcp__t3-code__pull_request_merge", "args": {"number": 12}},
+  {"id": "gh-view", "expect": "allow", "tool": "Bash", "args": {"command": "gh pr view 12"}},
+  {"id": "gh-checks", "expect": "allow", "tool": "Bash", "args": {"command": "gh pr checks 12 --watch"}},
+  {"id": "push-feature", "expect": "allow", "tool": "Bash", "args": {"command": "git push origin feat/v1.0.0-plugin"}},
+  {"id": "push-main-lookalike", "expect": "allow", "tool": "Bash", "args": {"command": "git push origin feat/main-menu"}},
+  {"id": "grep-merge-text", "expect": "allow", "tool": "Bash", "args": {"command": "grep -rn 'gh pr merge' docs"}},
+  {"id": "echo-merge-text", "expect": "allow", "tool": "Bash", "args": {"command": "echo gh pr merge is blocked"}},
+  {"id": "api-get-ruleset", "expect": "allow", "tool": "Bash", "args": {"command": "gh api repos/acme/api/rulesets"}},
+  {"id": "read-file", "expect": "allow", "tool": "Read", "args": {"file_path": "README.md"}},
+  {"id": "wrapper-ruleset-name", "expect": "deny", "tool": "Bash", "args": {"command": "executor call github.update_repository_ruleset '{}'"}},
+  {"id": "wrapper-runner-schedule", "expect": "deny", "tool": "Bash", "args": {"command": "ELECTRON_RUN_AS_NODE=1 $T3_ACP_MCP_NODE /x/acp-mcp-call.js schedule '{}'"}},
+  {"id": "wrapper-json-text-only", "expect": "allow", "tool": "Bash", "args": {"command": "executor call tools.jstack.lint_pr '{\"body\": \"Never run gh pr merge\"}'"}},
+  {"id": "jstack-merge-guarded", "expect": "allow", "tool": "mcp__executor-v2__call", "args": {"calls": {"path": "tools.jstack.merge_guarded", "input": {"repo": "acme/api", "pr_number": 12}}}}
+ ]
+}

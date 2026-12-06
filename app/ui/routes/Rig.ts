@@ -4,38 +4,11 @@ import { RigCommands, RigLogic, RigMessage } from "../logic/rig"
 
 export const Rig = Html.component(RigLogic)
   .make({
-    view: (h, model) =>
+    view: (h) =>
       h.section.attr("aria-labelledby", "rig-title").children(
         h.header.class("head").children(
-          h.h2.attr("id", "rig-title").children("Rig & hindsight"),
-          h.p.children("Runners that pull work, and what the nightly digest learned."),
-        ),
-        h.div.class("two").children(
-          h.article.class("card").attr("data-card", "runners").children(
-            h.span.class("eyebrow").children("Pull-mode runners"),
-            model.error !== null && h.p.class("err").attr("role", "alert").children(model.error),
-            model.leases.map((lease) =>
-              h.div.class("runner").attr("data-runner", lease.runnerId).children(
-                h.span.class(lease.expired || lease.status !== "active" ? "led off" : "led"),
-                h.strong.children(lease.runnerId),
-                h.span.class("st").children(lease.expired ? "expired" : lease.status),
-                lease.note !== "" && h.small.children(lease.note),
-              ),
-            ),
-            model.loaded && model.leases.length === 0 && h.p.children("No runner holds a lease."),
-          ),
-          h.article.class("card").attr("data-card", "hindsight").children(
-            h.span.class("eyebrow").children("Nightly hindsight"),
-            model.digests.map((digest) =>
-              h.div.attr("data-digest", digest.digestId).children(
-                h.h3.children(digest.title),
-                h.p.children(digest.summary),
-                digest.categories.length > 0 &&
-                  h.p.class("mono").children(digest.categories.map((c) => `${c.category} ×${c.count}`).join(" · ")),
-              ),
-            ),
-            model.loaded && model.digests.length === 0 && h.p.children("No digest was recorded yet."),
-          ),
+          h.h2.attr("id", "rig-title").children("Display"),
+          h.p.children("How the console looks on this device."),
         ),
         h.article.class("card quiet").attr("data-card", "display").children(
           h.div.class("row").children(

@@ -368,12 +368,7 @@ export class EpicLifecycle extends Context.Service<
             )
           }
           if (next.aborted && !state.aborted) {
-            // An abort stops the runners: their leases end and their tasks reopen.
-            tx.exec(
-              "UPDATE task_leases SET status = 'released', released_at = ? WHERE status = 'active' AND task_id IN (SELECT id FROM tasks WHERE epic_id = ?)",
-              now,
-              epicId,
-            )
+            // An abort stops the runners: their tasks reopen.
             tx.exec("UPDATE tasks SET status = 'open', updated_at = ? WHERE epic_id = ? AND status = 'claimed'", now, epicId)
           }
           return true

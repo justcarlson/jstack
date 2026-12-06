@@ -1,0 +1,10 @@
+{
+  "name": "jstack",
+  "version": "1.0.0",
+  "description": "Agent skills, merge guards and proof gates for shipping pull requests.",
+  "author": {
+    "name": "justcarlson"
+  },
+  "homepage": "https://github.com/justcarlson/jstack",
+  "repository": "https://github.com/justcarlson/jstack"
+}

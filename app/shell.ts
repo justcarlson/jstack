@@ -1,13 +1,12 @@
 import type { JsonValue } from "apps"
 import { Effect, Layer, Schema } from "effect"
 import { ClimbService } from "./climb"
-import { CouncilEngine, ModelClient } from "./council"
 import { GitHubGateway } from "./github"
 import { PrBabysitter } from "./babysit"
 import { EpicLifecycle } from "./epic-lifecycle"
-import { HindsightService } from "./hindsight"
+import { ModelClient } from "./model-client"
 import { ProofVerifier } from "./proof"
-import { PullHarness } from "./pull-harness"
+import { type PolicyConfig, makePolicy } from "./policy"
 import { type ExecutorCtx, EpicStore } from "./store"
 import { TasteFanout, TasteVerifier } from "./taste-fanout"
 import { EpicViews } from "./views"
@@ -55,32 +54,35 @@ export type JstackServices =
   | ProofVerifier
   | GitHubGateway
   | PrBabysitter
-  | CouncilEngine
   | EpicLifecycle
   | TasteFanout
-  | PullHarness
-  | HindsightService
   | ClimbService
   | EpicViews
 
+export interface LiveOptions {
+  readonly githubApi: string
+  readonly modelBase: string
+  /** Replaces the HTTP model client, such as a private model hub. */
+  readonly models?: Layer.Layer<ModelClient> | undefined
+  /** The numeric id of this GitHub App. The babysitter ignores check runs it made itself. */
+  readonly selfAppId?: number | undefined
+  /** Required-check rules and protected globs; defaults to the public jstack-only policy. */
+  readonly policy?: PolicyConfig | undefined
+}
+
 /** Wire every service over one invocation's plain context. */
-export const liveLayer = (
-  ctx: ExecutorCtx,
-  options: { readonly githubApi: string; readonly modelBase: string },
-): Layer.Layer<JstackServices> => {
+export const liveLayer = (ctx: ExecutorCtx, options: LiveOptions): Layer.Layer<JstackServices> => {
   const store = EpicStore.layer(ctx.sql)
-  const models = ModelClient.http(ctx, options.modelBase)
-  const proof = ProofVerifier.layer.pipe(Layer.provide(store))
+  const github = GitHubGateway.live(ctx, options.githubApi)
+  const models = options.models ?? ModelClient.http(ctx, options.modelBase)
+  const base = Layer.merge(store, github)
   return Layer.mergeAll(
     store,
-    proof,
-    GitHubGateway.live(ctx, options.githubApi),
-    PrBabysitter.layer.pipe(Layer.provide(store)),
-    CouncilEngine.layer.pipe(Layer.provide(Layer.merge(store, models))),
+    github,
+    ProofVerifier.layer.pipe(Layer.provide(base)),
+    PrBabysitter.layer({ selfAppId: options.selfAppId, policy: options.policy ?? makePolicy() }).pipe(Layer.provide(base)),
     EpicLifecycle.layer.pipe(Layer.provide(store)),
     TasteFanout.layer.pipe(Layer.provide(Layer.mergeAll(store, models, TasteVerifier.static))),
-    PullHarness.layer.pipe(Layer.provide(Layer.merge(store, proof))),
-    HindsightService.layer.pipe(Layer.provide(store)),
     ClimbService.layer.pipe(Layer.provide(store)),
     EpicViews.layer.pipe(Layer.provide(store)),
   )

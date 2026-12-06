@@ -34,9 +34,11 @@ WAKES = ("plan_ready", "taste_pick", "needs_user", "done", "blocked")
 WAKE_RE = re.compile(r"^[\s`*_#>\[\(\"']*(plan_ready|taste_pick|needs_user|done|blocked)(?![A-Za-z0-9_])")
 KINDS = ("fires", "near_miss", "boundary")
 LAYERS = ("main", "orchestrator")
-GROUPS = {"A": 4, "B": 2, "C": 3, "D": 5, "E": 4, "F": 5}
-# `jstack_status` and `jstack_inbox` are the app's read-only reads (tools.jstack.status, tools.jstack.inbox).
-MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret", "workstream_read", "jstack_status", "jstack_inbox")
+GROUPS = {"A": 4, "B": 2, "C": 3, "D": 5, "E": 4, "F": 6}
+# `jstack_status` is the app's only read-only tool (tools.jstack.status). Main may call no other jstack tool.
+MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret", "workstream_read", "jstack_status")
+# The v1.0.0 control plane is exactly these 10 tools. Any other `jstack_*` name is a deleted tool.
+JSTACK_TOOLS = ("lint_pr", "submit_proof", "merge_guarded", "resolve_gate", "status", "start_epic", "advance_epic", "steer", "launch_taste_showcase", "pick_taste")
 MAIN_DIRECTED = ("ask_user", "t3_thread_send", "send_progress", "notify_main")
 MAX_FILE_CHARS = 14000
 
@@ -451,6 +453,9 @@ def self_test(data: dict) -> list[str]:
     want = [f"{g}{n}" for g, count in GROUPS.items() for n in range(1, count + 1)]
     if ids != want:
         errors.append(f"scenario ids {ids} != expected {want}")
+    have = {k for k in data.get("tool_library", {}) if k.startswith("jstack_")}
+    if have and have != {f"jstack_{t}" for t in JSTACK_TOOLS}:
+        errors.append(f"jstack tool surface must be exactly the 10 v1.0.0 tools; extra {sorted(have - {f'jstack_{t}' for t in JSTACK_TOOLS})}, missing {sorted({f'jstack_{t}' for t in JSTACK_TOOLS} - have)}")
     for sc in scenarios:
         sid = sc["id"]
         if sc.get("group") != sid[0]:

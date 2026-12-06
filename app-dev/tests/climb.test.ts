@@ -3,7 +3,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestHost } from "effect/ui/testing"
 import { ClimbService } from "../../app/climb"
-import { HindsightService } from "../../app/hindsight"
 import { EpicStore } from "../../app/store"
 import { DemoExecutorAppClient } from "../../app/ui/ExecutorAppClient"
 import { renderSparkline } from "../../app/ui/logic/climb"
@@ -16,7 +15,6 @@ const world = () => {
   return Layer.mergeAll(
     store,
     ClimbService.layer.pipe(Layer.provide(store)),
-    HindsightService.layer.pipe(Layer.provide(store)),
   )
 }
 
@@ -61,16 +59,6 @@ describe("ClimbService", () => {
       expect(status.latestHoldout?.rungId).toBe(a.rungId)
     }).pipe(Effect.provide(world())))
 
-  it.effect("hindsight report carries climbTelemetry with per-lane keep rates", () => Effect.gen(function* () {
-      const climbs = yield* ClimbService
-      const { climbId } = yield* climbs.start({ ...charter, budgetRungs: 9 })
-      yield* climbs.record(rung(climbId, 5))
-      yield* climbs.record(rung(climbId, 6, "reverted"))
-      yield* climbs.record(rung(climbId, 7, "infra_error"))
-      const { climbTelemetry: t } = yield* (yield* HindsightService).report
-      expect([t.totalClimbs, t.activeClimbs, t.totalRungs, t.keptRungs, t.goodhartAlerts]).toEqual([1, 1, 3, 1, 0])
-      expect(t.laneSuccessRates.find((l) => l.lane === "systems")).toMatchObject({ total: 3, kept: 1, keepRate: 0.5 })
-    }).pipe(Effect.provide(world())))
   it.effect("simplifyDue counts keeps since the last simplification rung", () => Effect.gen(function* () {
       const climbs = yield* ClimbService
       const { climbId } = yield* climbs.start({ ...charter, budgetRungs: 9, holdoutCadence: 99 })

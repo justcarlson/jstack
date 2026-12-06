@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { EpicOption, EpicSummary, TasteRoundView } from "./logic/types"
+import type { EpicOption, EpicSummary, GateItem, TasteRoundView } from "./logic/types"
 
 /**
  * What the server's tools answer, and how it maps onto the view types. The
@@ -25,14 +25,21 @@ export const ServerEpics = Schema.Struct({
     Schema.Struct({ epicId: Schema.String, title: Schema.String, status: Schema.String, stage: Schema.String }),
   ),
 })
+/** `status` with `view: "inbox"`: the open decisions. A merge gate carries its PR, risk tier and proof state. */
 export const ServerInbox = Schema.Struct({
-  items: Schema.Array(
+  inbox: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       kind: Schema.String,
-      epicId: Schema.String,
+      epicId: Schema.NullOr(Schema.String),
       taskId: Schema.NullOr(Schema.String),
       note: Schema.String,
+      repo: Schema.NullOr(Schema.String),
+      prNumber: Schema.NullOr(Schema.Number),
+      headSha: Schema.NullOr(Schema.String),
+      riskTier: Schema.Number,
+      protectedPaths: Schema.Array(Schema.String),
+      proofStatus: Schema.String,
     }),
   ),
 })
@@ -55,6 +62,8 @@ export const ServerRound = Schema.Struct({
     }),
   ),
 })
+/** `status` with `view: "taste"`: the round, or null when the epic has none. */
+export const ServerTaste = Schema.Struct({ tasteRound: Schema.NullOr(ServerRound) })
 /** A steer answers the epic and its new rev. */
 export const ServerSteer = Schema.Struct({ epicId: Schema.String, rev: Schema.Number })
 
@@ -74,7 +83,24 @@ export const toSummary = (s: typeof ServerStatus.Type): EpicSummary => ({
   notes: s.notes ?? [],
 })
 
-export const toRound = (round: typeof ServerRound.Type): TasteRoundView => ({
+type ServerGate = (typeof ServerInbox.Type)["inbox"][number]
+
+/** An open decision as the Approve view shows it. A merge gate names its PR, tier and proof. */
+export const toGate = (i: ServerGate): GateItem => ({
+  id: i.id,
+  kind: i.kind,
+  epicId: i.epicId ?? "",
+  taskId: i.taskId,
+  title: i.note,
+  note: i.kind,
+  tier: i.riskTier,
+  paths: i.protectedPaths,
+  proof: i.proofStatus,
+  pr: i.repo !== null && i.prNumber !== null ? `${i.repo}#${i.prNumber}` : null,
+  headSha: i.headSha,
+})
+
+export const toRound =(round: typeof ServerRound.Type): TasteRoundView => ({
   roundId: round.roundId,
   epicId: round.epicId,
   round: round.round,

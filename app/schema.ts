@@ -13,6 +13,9 @@ export const StartEpicInput = object({
     }),
   ),
   mode: string({ description: "default (plan only) or full_auto (council gate, then waves)." }).default("default"),
+  orchestrator_thread_id: string({ description: "T3 thread that orchestrates this epic." }).optional(),
+  main_thread_id: string({ description: "T3 thread of the human the epic reports to." }).optional(),
+  environment_id: string({ description: "T3 environment that hosts those threads." }).optional(),
 })
 
 export const SteerInput = object({
@@ -21,67 +24,59 @@ export const SteerInput = object({
   note: string({ description: "The steering decision, in one or two sentences." }),
 })
 
-export const EpicIdInput = object({ epic_id: string() })
-export const OptionalEpicInput = object({
-  epic_id: string({ description: "Epic id. Omit it to use the newest active epic." }).optional(),
-})
-export const EmptyInput = object({})
 export const LintPrInput = object({ body: string({ description: "The full PR body." }) })
 
-export const RunCouncilInput = object({
-  task_id: string(),
-  author_model: string({ description: "Model id that wrote the change." }),
-  reviewer_model: string({ description: "Model id asked to review it." }),
-  round: number().default(1),
-  diff: string({ description: "The diff or summary the reviewer sees." }),
+/** All fields are optional, so `status({})` and `status({ epic_id })` keep working. */
+export const StatusInput = object({
+  epic_id: string({ description: "Epic id. Omit it to use the newest active epic." }).optional(),
+  view: string({
+    description:
+      "epic (default), all, epics, waves, inbox, taste or pr. A view fills its own part of the answer; all fills every part it can.",
+  }).optional(),
+  round_id: string({ description: "Taste round id. Omit it for the epic's newest round." }).optional(),
+  repo: string({ description: "owner/name, for the pr view." }).optional(),
+  pr_number: number({ description: "PR number, for the pr view." }).optional(),
+  head_sha: string({ description: "Expected head SHA, for the pr view. A different live head is reported, not hidden." }).optional(),
 })
 
-export const RecordCouncilInput = object({
-  task_id: string(),
-  reviewer: string(),
-  round: number(),
-  verdict: json(),
-})
-
-export const WatchPrInput = object({
-  repo: string({ description: "owner/name." }),
-  pr_number: number(),
-  task_id: string(),
-  head_sha: string({ description: "The head SHA you proved." }),
+export const ProofArtifact = object({
+  path: string({ description: "The packet's own path for this file (a step log or an artifact path)." }),
+  encoding: string({ description: "utf8 (default) or base64." }).optional(),
+  content: string({ description: "Inline bytes. Send either content or url." }).optional(),
+  url: string({ description: "Or a commit-pinned pr-assets link in this repo." }).optional(),
 })
 
 export const SubmitProofInput = object({
-  task_id: string(),
-  head_sha: string(),
-  verify_exit_code: number({ description: "Exit code of `proof-pack.py verify`. Zero means verified." }),
-  level: string().default("L1"),
-  summary: string().default(""),
+  repo: string({ description: "owner/name." }),
+  pr_number: number(),
+  head_sha: string({ description: "The head SHA the packet proves. It must be the live head." }),
+  task_id: string({ description: "The epic task this PR delivers, when there is one." }).optional(),
+  pack_json: string({ description: "The proof packet (packet.json), as text." }),
+  artifacts: array(ProofArtifact).default([]),
 })
-
-export const TaskIdInput = object({ task_id: string(), head_sha: string() })
 
 export const ResolveGateInput = object({
   decision_id: string(),
   outcome: string({ description: "cleared or denied." }),
   note: string().default(""),
+  allow_without_proof: boolean({
+    description: "Clear a head that has no proof pack (Dependabot, a hotfix). The override is audited and bound to this head.",
+  }).default(false),
 })
 
 export const MergeGuardedInput = object({
   repo: string(),
   pr_number: number(),
-  task_id: string(),
-  decision_id: string(),
-})
-
-export const AdvancePrInput = object({
-  event: string({ description: "GitHub event name, such as pull_request or check_suite." }),
-  body: string({ description: "The raw webhook body, exactly as GitHub sent it." }),
-  signature: string({ description: "The X-Hub-Signature-256 header." }).optional(),
+  task_id: string({ description: "The epic task this PR delivers, when there is one." }).optional(),
+  decision_id: string({ description: "A gate you already hold for this head." }).optional(),
 })
 
 export const AdvanceEpicInput = object({
   epic_id: string(),
   event: json(),
+  orchestrator_thread_id: string().optional(),
+  main_thread_id: string().optional(),
+  environment_id: string().optional(),
 })
 export const LaunchTasteInput = object({
   epic_id: string(),
@@ -94,26 +89,6 @@ export const PickTasteInput = object({
   round_id: string(),
   variant_key: string({ description: "The blind key of the variant you picked." }),
   steer: string({ description: "What to keep or change in the wave." }).default(""),
-})
-export const RoundInput = object({ epic_id: string(), round_id: string().optional() })
-export const ClaimTaskInput = object({
-  task_id: string(),
-  runner_id: string({ description: "Stable id of the runner that pulls the task." }),
-  harness: string({ description: "The agent harness the runner drives." }).default("generic"),
-  ttl_seconds: number({ description: "Lease length. Heartbeat to extend it." }).default(900),
-})
-export const HeartbeatInput = object({
-  lease_id: string(),
-  runner_id: string(),
-  ttl_seconds: number().default(900),
-})
-export const ReleaseInput = object({ lease_id: string(), runner_id: string() })
-export const ListLeasesInput = object({ epic_id: string().optional() })
-export const DigestInput = object({ window_days: number().default(7) })
-export const CompleteInput = object({
-  task_id: string(),
-  head_sha: string(),
-  runner_id: string({ description: "The runner that holds the lease, when the task was claimed." }).optional(),
 })
 
 export const StartClimbInput = object({
@@ -183,22 +158,6 @@ export const TaskView = Schema.Struct({
 
 export const SteerNote = Schema.Struct({ id: Schema.String, note: Schema.String, createdAt: Schema.String })
 
-export const StatusResult = Schema.Struct({
-  epicId: Schema.String,
-  title: Schema.String,
-  status: Schema.String,
-  rev: Schema.Number,
-  tasks: Schema.Array(TaskView),
-  pendingDecisions: Schema.Number,
-  mode: Schema.String,
-  stage: Schema.String,
-  paused: Schema.Boolean,
-  aborted: Schema.Boolean,
-  wakeReason: Schema.NullOr(Schema.String),
-  /** The newest steer notes, newest first. */
-  notes: Schema.Array(SteerNote),
-})
-
 const Strings = Schema.Record(Schema.String, Schema.String)
 
 export const StageView = Schema.Struct({
@@ -253,87 +212,122 @@ export const TasteRoundView = Schema.Struct({
   variants: Schema.Array(TasteVariantView),
 })
 
-export const LeaseView = Schema.Struct({
-  leaseId: Schema.String,
-  taskId: Schema.String,
-  epicId: Schema.String,
-  runnerId: Schema.String,
-  harness: Schema.String,
-  fileScope: Schema.Array(Schema.String),
-  status: Schema.String,
-  expiresAt: Schema.String,
-  expired: Schema.Boolean,
-})
-export const ClaimView = Schema.Struct({ ...LeaseView.fields, title: Schema.String })
-export const LeaseListResult = Schema.Struct({ leases: Schema.Array(LeaseView) })
-export const ReleaseResult = Schema.Struct({ leaseId: Schema.String, status: Schema.String })
-
-export const DigestView = Schema.Struct({
-  digestId: Schema.String,
-  windowDays: Schema.Number,
-  epics: Schema.Number,
-  tasksDone: Schema.Number,
-  tasksTotal: Schema.Number,
-  findings: Schema.Number,
-  verifiedProofs: Schema.Number,
-  activeLeases: Schema.Number,
-  topCategories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
-  summary: Schema.String,
-  createdAt: Schema.String,
-  created: Schema.Boolean,
-})
-
+/**
+ * One thing a human must decide. A merge gate carries its PR, head, risk tier, protected paths and
+ * the proof state for that exact head, so the Approve view needs no second call.
+ */
 export const InboxItem = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
-  epicId: Schema.String,
+  epicId: Schema.NullOr(Schema.String),
   taskId: Schema.NullOr(Schema.String),
   note: Schema.String,
+  repo: Schema.NullOr(Schema.String),
+  prNumber: Schema.NullOr(Schema.Number),
+  headSha: Schema.NullOr(Schema.String),
+  riskTier: Schema.Number,
+  protectedPaths: Schema.Array(Schema.String),
+  /** verified, missing or n/a (not a merge gate). */
+  proofStatus: Schema.String,
 })
-export const InboxResult = Schema.Struct({ items: Schema.Array(InboxItem) })
+export type InboxItem = typeof InboxItem.Type
+
+export const PrWatchView = Schema.Struct({
+  repo: Schema.String,
+  prNumber: Schema.Number,
+  watchId: Schema.String,
+  headSha: Schema.String,
+  state: Schema.String,
+  checks: Schema.String,
+  review: Schema.String,
+  threadsUnresolved: Schema.Number,
+  mergeableState: Schema.NullOr(Schema.String),
+  hydrated: Schema.Boolean,
+  taskId: Schema.NullOr(Schema.String),
+  riskTier: Schema.Number,
+  protectedPaths: Schema.Array(Schema.String),
+  gateId: Schema.NullOr(Schema.String),
+  gateStatus: Schema.NullOr(Schema.String),
+  autoMergePending: Schema.Boolean,
+  proofStatus: Schema.String,
+  /** The head you asked about is no longer the newest one this app knows. */
+  stale: Schema.Boolean,
+})
+
+/**
+ * `status` answer. The epic fields keep their old shape. A view other than `epic` may name no epic
+ * (`epicId` is then empty and `status` is `none`); the parts it asked for are still filled.
+ */
+export const StatusResult = Schema.Struct({
+  epicId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  rev: Schema.Number,
+  tasks: Schema.Array(TaskView),
+  pendingDecisions: Schema.Number,
+  mode: Schema.String,
+  stage: Schema.String,
+  paused: Schema.Boolean,
+  aborted: Schema.Boolean,
+  wakeReason: Schema.NullOr(Schema.String),
+  /** The newest steer notes, newest first. */
+  notes: Schema.Array(SteerNote),
+  epics: Schema.Array(EpicSummary),
+  waves: Schema.Array(WaveView),
+  inbox: Schema.Array(InboxItem),
+  tasteRound: Schema.NullOr(TasteRoundView),
+  prWatch: Schema.NullOr(PrWatchView),
+})
+export type StatusResult = typeof StatusResult.Type
 
 export const ProofResult = Schema.Struct({
   packetId: Schema.String,
   verified: Schema.Boolean,
+  level: Schema.String,
+  headSha: Schema.String,
+  failures: Schema.Array(Schema.String),
+  summary: Schema.String,
+  /** The merge gate state after the proof landed: the tier, the gate and what the PR still needs. */
+  state: Schema.String,
+  nextAction: Schema.String,
+  riskTier: Schema.Number,
+  decisionId: Schema.NullOr(Schema.String),
+  checkPosted: Schema.Boolean,
 })
 
-export const CompleteTaskResult = Schema.Struct({ taskId: Schema.String, status: Schema.String })
+export const MergeThread = Schema.Struct({
+  id: Schema.String,
+  path: Schema.NullOr(Schema.String),
+  line: Schema.NullOr(Schema.Number),
+  body: Schema.String,
+})
 
-export const WatchResult = Schema.Struct({ watchId: Schema.String, decisionId: Schema.String })
-
-export const GateResult = Schema.Struct({ decisionId: Schema.String, status: Schema.String })
-
-export const MergeResult = Schema.Struct({
+export const MergeOutcome = Schema.Struct({
+  status: Schema.Literals(["merged", "pending_gate", "waiting", "blocked", "updating_branch"]),
   merged: Schema.Boolean,
-  sha: Schema.String,
-  mergedAt: Schema.String,
+  repo: Schema.String,
+  prNumber: Schema.Number,
+  headSha: Schema.String,
+  tier: Schema.Number,
+  decisionId: Schema.NullOr(Schema.String),
+  sha: Schema.NullOr(Schema.String),
+  mergedAt: Schema.NullOr(Schema.String),
+  reasons: Schema.Array(Schema.String),
+  nextAction: Schema.String,
+  threads: Schema.Array(MergeThread),
+})
+export type MergeOutcome = typeof MergeOutcome.Type
+
+export const GateResult = Schema.Struct({
+  decisionId: Schema.String,
+  status: Schema.String,
+  merge: Schema.optional(MergeOutcome),
 })
 
 export const LintResult = Schema.Struct({
   ok: Schema.Boolean,
   problems: Schema.Array(Schema.String),
 })
-
-export const Severity = Schema.Literals(["blocker", "major", "should", "minor", "nit"])
-
-export const Finding = Schema.Struct({
-  id: Schema.String,
-  severity: Severity,
-  text: Schema.String,
-  category: Schema.optional(Schema.String),
-})
-
-export const CouncilVerdict = Schema.Struct({
-  summary: Schema.String,
-  findings: Schema.Array(Finding),
-})
-export type CouncilVerdict = typeof CouncilVerdict.Type
-
-export const CouncilResult = Schema.Struct({
-  verdict: CouncilVerdict,
-  recorded: Schema.Number,
-})
-
 export const LaneStat = Schema.Struct({
   lane: Schema.String,
   total: Schema.Number,
@@ -342,15 +336,6 @@ export const LaneStat = Schema.Struct({
   infraError: Schema.Number,
   keepRate: Schema.Number,
 })
-export const ClimbTelemetry = Schema.Struct({
-  totalClimbs: Schema.Number,
-  activeClimbs: Schema.Number,
-  totalRungs: Schema.Number,
-  keptRungs: Schema.Number,
-  goodhartAlerts: Schema.Number,
-  laneSuccessRates: Schema.Array(LaneStat),
-})
-
 export const StartClimbResult = Schema.Struct({
   climbId: Schema.String,
   status: Schema.String,
@@ -444,24 +429,12 @@ export const ClimbStatusResult = Schema.Struct({
   latestHoldout: Schema.NullOr(LatestHoldout),
 })
 
-export const ReportResult = Schema.Struct({
-  epics: Schema.Number,
-  tasksDone: Schema.Number,
-  tasksTotal: Schema.Number,
-  findings: Schema.Number,
-  accepted: Schema.Number,
-  declined: Schema.Number,
-  deferred: Schema.Number,
-  verifiedProofs: Schema.Number,
-  activeLeases: Schema.Number,
-  topCategories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
-  latestDigest: Schema.NullOr(
-    Schema.Struct({ digestId: Schema.String, createdAt: Schema.String, summary: Schema.String }),
-  ),
-  climbTelemetry: ClimbTelemetry,
-})
-
-export const BabysitResult = Schema.Struct({
+/** What the GitHub webhook handler reports back to its own log. GitHub reads only the status code. */
+export const WebhookResult = Schema.Struct({
   state: Schema.String,
   nextAction: Schema.String,
+  repo: Schema.String,
+  prNumber: Schema.NullOr(Schema.Number),
+  headSha: Schema.NullOr(Schema.String),
+  merge: Schema.optional(MergeOutcome),
 })

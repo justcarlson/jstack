@@ -7,7 +7,7 @@ import { EpicOption, EpicSummary, GateItem, GateOutcome, TabId } from "./types"
 export const GatePhase = Schema.Literals(["pending", "confirming", "inflight", "approved", "rejected"])
 export type GatePhase = typeof GatePhase.Type
 
-export const GateChoice = Schema.Literals(["approve", "reject"])
+export const GateChoice = Schema.Literals(["approve", "reject", "approve_without_proof"])
 export type GateChoice = typeof GateChoice.Type
 
 export const GateRow = Schema.Struct({
@@ -74,7 +74,7 @@ export class LoadInbox extends Command.Service<LoadInbox>()("jstack/ui/LoadInbox
 }
 
 export class ResolveGate extends Command.Service<ResolveGate>()("jstack/ui/ResolveGate", {
-  args: { id: Schema.String, outcome: GateOutcome, note: Schema.String },
+  args: { id: Schema.String, outcome: GateOutcome, note: Schema.String, allowWithoutProof: Schema.Boolean },
   success: InboxMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -202,7 +202,9 @@ export const InboxLogic = InboxDef.logic({
         ? $.model
         : $.evolve({
             rows: mapRow($.model.rows, id, (row) =>
-              row.phase === "pending" ? { ...row, phase: "confirming", choice, error: null } : row,
+              row.phase === "pending" && (choice !== "approve_without_proof" || row.item.proof === "missing")
+                ? { ...row, phase: "confirming", choice, error: null }
+                : row,
             ),
           }),
     // Escape or "n": back to pending, nothing was sent.
@@ -217,7 +219,7 @@ export const InboxLogic = InboxDef.logic({
       const row = $.model.rows.find((r) => r.item.id === id)
       if (row === undefined || row.phase !== "confirming") return $.model
       return $.evolve({ rows: mapRow($.model.rows, id, (r) => ({ ...r, phase: "inflight" })) }).run(
-        ResolveGate.make({ id, outcome: outcomeOf(row.choice), note: "" }),
+        ResolveGate.make({ id, outcome: outcomeOf(row.choice), note: "", allowWithoutProof: row.choice === "approve_without_proof" }),
       )
     },
     SettledGate: ($, { id, outcome }) => {

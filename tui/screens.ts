@@ -34,6 +34,9 @@ export const InboxScreen = OpenTui.component(InboxLogic)
             : [
                 { key: "a", message: InboxMessage.ChoseGate({ id: pending.item.id, choice: "approve" }) },
                 { key: "r", message: InboxMessage.ChoseGate({ id: pending.item.id, choice: "reject" }) },
+                ...(pending.item.proof === "missing"
+                  ? [{ key: "p", message: InboxMessage.ChoseGate({ id: pending.item.id, choice: "approve_without_proof" }) }]
+                  : []),
               ]),
           ...(confirming === undefined
             ? []
@@ -59,9 +62,15 @@ export const InboxScreen = OpenTui.component(InboxLogic)
           h.box.style({ ...col, border: true, paddingLeft: 1, paddingRight: 1 }).title(row.item.kind).children(
             h.text(h.b(row.item.title)),
             h.text.style(dim).children(row.item.note),
-            row.phase === "pending" && h.text("[a] approve   [r] reject"),
+            row.item.pr !== null &&
+              h.text.style(dim).children(
+                `${row.item.pr}  Tier ${row.item.tier}  proof ${row.item.proof}${row.item.headSha === null ? "" : `  ${row.item.headSha.slice(0, 7)}`}`,
+              ),
+            row.item.paths.length > 0 && h.text.style(dim).children(`Protected: ${row.item.paths.join(", ")}`),
+            row.phase === "pending" &&
+              h.text(`[a] approve   [r] reject${row.item.proof === "missing" ? "   [p] approve without proof" : ""}`),
             row.phase === "confirming" &&
-              h.text.style({ fg: "yellow" }).children(`${row.choice === "reject" ? "Reject" : "Approve"} this gate?  [y] confirm   [n] cancel`),
+              h.text.style({ fg: "yellow" }).children(`${row.choice === "reject" ? "Reject" : row.choice === "approve_without_proof" ? "Approve without proof" : "Approve"} this gate?  [y] confirm   [n] cancel`),
             row.phase === "inflight" && h.text.style({ fg: "yellow" }).children("Sending…"),
             row.phase === "approved" && h.text.style({ fg: "green" }).children("Approved"),
             row.phase === "rejected" && h.text.style({ fg: "red" }).children("Rejected"),
@@ -176,30 +185,13 @@ export const RigScreen = OpenTui.component(RigLogic)
         // The shell owns the theme and the log. The page asks, and the shell answers.
         { key: "t", message: RigMessage.CycledTheme() },
         { key: "l", message: RigMessage.ToggledLog() },
-        { key: "f", message: RigMessage.RequestedRefresh() },
       ]),
     ],
-    view: (h, model) =>
+    view: (h) =>
       h.box.style({ ...col, padding: 1 }).children(
-        h.text(h.b("Pull-mode runners")),
-        model.error !== null && h.text.style({ fg: "red" }).children(model.error),
-        model.leases.map((lease) =>
-          h.text(
-            `${lease.expired || lease.status !== "active" ? "○" : "●"} ${lease.runnerId}  ${lease.harness}  ${lease.expired ? "expired" : lease.status}  ${lease.taskId}`,
-          ),
-        ),
-        model.loaded && model.leases.length === 0 && h.text.style(dim).children("No runner holds a lease."),
-        h.text(h.b("Nightly hindsight digest")),
-        model.digests.map((digest) =>
-          h.box.style({ ...col, border: true, paddingLeft: 1 }).title(digest.title).children(
-            h.text(digest.summary),
-            digest.categories.length > 0 && h.text.style(dim).children(digest.categories.map((c) => `${c.category} ×${c.count}`).join(" · ")),
-          ),
-        ),
-        model.loaded && model.digests.length === 0 && h.text.style(dim).children("No digest was recorded yet."),
         h.text(h.b("Display")),
         h.text(`Theme: ${h.props.theme}   Message log: ${h.props.logOpen ? "shown" : "hidden"}`),
-        h.text.style(dim).children("[1-4] tabs  [c] climb  [t] theme  [l] message log  [f] refresh  [q] quit"),
+        h.text.style(dim).children("[1-4] tabs  [c] climb  [t] theme  [l] message log  [q] quit"),
       ),
   })
   .pipe(Component.provide(RigCommands))
@@ -252,7 +244,7 @@ export const ClimbScreen = OpenTui.component(ClimbLogic)
 /** A message only the terminal has. */
 const TuiMessage = UiSchema.TaggedEnum({ RequestedQuit: {} })
 
-const TAB_LABELS: Readonly<Record<TabId, string>> = { inbox: "Inbox", taste: "Taste", waves: "Waves", rig: "Rig" }
+const TAB_LABELS: Readonly<Record<TabId, string>> = { inbox: "Inbox", taste: "Taste", waves: "Waves", rig: "Display" }
 
 /**
  * The terminal shell: four tabs, the badge, the epic pill, the theme and the
