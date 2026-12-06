@@ -66,7 +66,7 @@ def errors(root: Path) -> list[str]:
 
 def test_repo_is_valid():
     assert vs.validate(ROOT) == []
-    assert len(vs.skill_dirs(ROOT)) == 22
+    assert len(vs.skill_dirs(ROOT)) == 23
 
 
 def test_repo_copy_with_aligned_manifests_is_clean(repo: Path):
@@ -77,7 +77,7 @@ def test_cli_ok(repo: Path):
     cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert "22 skills valid" in proc.stdout
+    assert "23 skills valid" in proc.stdout
     assert "version 1.0.1" in proc.stdout
 
 

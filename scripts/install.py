@@ -61,9 +61,11 @@ DEPS: dict[str, tuple[str, ...]] = {
         "pr",
         "hindsight",
         "hill-climb",
+        "distill",
         "t3-launch-worktrees",
     ),
-    "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send"),
+    "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send", "distill"),
+    "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send"),
     "hindsight-setup": ("hindsight",),
     "jstack-setup": ("prove",),
 }

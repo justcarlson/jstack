@@ -9,5 +9,6 @@ __pycache__/
 *.key
 node_modules/
 .proof/
+.distill/
 dist-ui/
 dist-ui-executor/
