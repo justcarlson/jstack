@@ -39,7 +39,7 @@ def entries(folder: Path) -> list[str]:
 
 
 def test_twenty_one_skills_and_deps_exist():
-    assert len(ALL) == 21
+    assert len(ALL) == 22
     for name, deps in install.DEPS.items():
         assert name in ALL
         assert set(deps) <= set(ALL), name

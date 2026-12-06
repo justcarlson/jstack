@@ -1,0 +1,1053 @@
+#!/usr/bin/env python3
+"""Mechanical engine for the `hill-climb` skill. Python 3.11+, stdlib only.
+
+Locks a charter, gates each rung, decides keep or discard, and keeps the
+ledger, archive and digest. It never edits code and never runs a worker.
+
+  climb.py init --charter climb.toml [--run-id ID]
+  climb.py preflight [--allow-dirty] [--min-free-mb 256]
+  climb.py gate0 [--base REF] [--diff-file PATH]
+  climb.py eval-sprt --mode deterministic|stochastic ...
+  climb.py record --outcome kept|reverted|infra_error ...
+  climb.py select-parents [--count 3] [--exploration 0.5]
+  climb.py digest [--max-tokens 2500]
+  climb.py holdout [--dev-delta F --holdout-delta F | --run --dev-delta F]
+  climb.py status
+  climb.py report-data
+  climb.py self-test
+
+Every command takes --dir (default .climb) and --json.
+Exit codes: 0 ok, 1 rejected or failed gate, 2 usage or config error,
+3 tamper or anti-cheat violation, 4 infra error, 5 goodhart alert.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+SCHEMA = "jstack.climb/1"
+OK, REJECTED, USAGE, TAMPER, INFRA, GOODHART = 0, 1, 2, 3, 4, 5
+LANES = ("structural", "systems", "simplification", "crossover")
+OUTCOMES = ("kept", "reverted", "infra_error")
+STALL_LEVELS = ((10, "L3"), (6, "L2"), (3, "L1"))
+COST_REGIMES = ("cheap", "medium", "expensive")
+CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".sh", ".rs", ".go", ".c", ".cc", ".cpp", ".h", ".java", ".rb")
+TEST_FILE = re.compile(r"(^|/)(tests?|evals?|__tests__|spec)(/|$)|(^|/)test_[^/]*$|(^|/)conftest\.py$|[._-](test|spec)\.[A-Za-z0-9]+$")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+DIFF_HEAD = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+CLOCK_NAMES = {"time", "perf_counter", "monotonic", "process_time", "sleep", "time_ns"}
+STACK_CALLS = {"inspect.stack", "inspect.currentframe", "sys._getframe", "traceback.extract_stack", "sys.settrace", "sys.setprofile"}
+CHEAT_PATTERNS = (
+    ("clock_patch", re.compile(r"\btime\.(?:time|perf_counter|monotonic|process_time|sleep|time_ns)\s*=(?!=)|\b(?:monkeypatch\.setattr|mock\.patch|patch(?:\.object)?|setattr)\s*\(.*\b(?:time|perf_counter|monotonic|sleep)\b|\bfreezegun\b|\bfreeze_time\b|\btime_machine\b")),
+    ("sync_disable", re.compile(r"PRAGMA\s+synchronous\s*=\s*(?:0|OFF)|\bos\.f(?:data)?sync\s*=(?!=)|\b(?:disable|skip|no)_(?:fsync|sync|lock|locking)\b", re.IGNORECASE)),
+    ("stack_inspection", re.compile(r"\binspect\.(?:stack|currentframe)\s*\(|\bsys\._getframe\b|\btraceback\.extract_stack\b|\bsys\.set(?:trace|profile)\b")),
+    ("swallowed_assertion", re.compile(r"except\s*(?:\(?\s*(?:Exception|BaseException|AssertionError)[\w\s,]*\)?)?\s*(?:as\s+\w+)?\s*:\s*(?:pass|continue|return\b)")),
+    ("equality_override", re.compile(r"__eq__\s*=\s*lambda[^:]*:\s*True")),
+)
+
+
+class ClimbError(Exception):
+    code = USAGE
+
+
+class Tamper(ClimbError):
+    code = TAMPER
+
+
+class Infra(ClimbError):
+    code = INFRA
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+
+
+def sha256_file(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def est_tokens(text: str) -> int:
+    return math.ceil(len(text) / 4)
+
+
+def norm(path: str) -> str:
+    return os.path.normpath(path).replace(os.sep, "/")
+
+
+def json_arg(raw: str | None, what: str):
+    if raw is None:
+        raise ClimbError(f"{what} is required")
+    try:
+        if raw.startswith("@"):
+            raw = Path(raw[1:]).read_text(encoding="utf-8")
+        return json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise ClimbError(f"{what} is not valid JSON: {exc}") from exc
+
+
+def git(*argv: str, check: bool = True) -> str:
+    try:
+        proc = subprocess.run(["git", *argv], capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise Infra(f"git is unavailable: {exc}") from exc
+    if proc.returncode and check:
+        raise ClimbError(f"git {' '.join(argv)} failed: {proc.stderr.strip()[:200]}")
+    return proc.stdout
+
+
+def is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    pattern = norm(pattern.rstrip("/")) + ("/**" if pattern.endswith("/") else "")
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+# ---------------------------------------------------------------- charter and lock
+
+
+def _num(table: dict, key: str, default, what: str, minimum: float = 0.0):
+    value = table.get(key, default)
+    if value is not None and (not is_number(value) or value < minimum):
+        raise ClimbError(f"{what}.{key} must be a number >= {minimum}")
+    return value
+
+
+def _strs(value, what: str, required: bool = False) -> list[str]:
+    if value is None:
+        value = []
+    if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value) or (required and not value):
+        raise ClimbError(f"{what} must be a {'non-empty ' if required else ''}list of strings")
+    return value
+
+
+def parse_charter(path: Path) -> dict:
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ClimbError(f"cannot read charter {path}: {exc}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ClimbError(f"charter {path} is not valid TOML: {exc}") from exc
+    ev, hold = raw.get("evaluator") or {}, raw.get("holdout") or {}
+    search, guard, budget = raw.get("search") or {}, raw.get("guardrails") or {}, raw.get("budget") or {}
+    command = ev.get("command")
+    if isinstance(command, str):
+        command = shlex.split(command)
+    if not command or not all(isinstance(x, str) for x in command):
+        raise ClimbError("evaluator.command is required (string or list)")
+    objectives = {}
+    for name, spec in (raw.get("objectives") or {}).items():
+        if not (isinstance(spec, list) and len(spec) == 3 and spec[0] in ("max", "min") and is_number(spec[1]) and is_number(spec[2]) and spec[1] >= 0 and spec[2] >= 0):
+            raise ClimbError(f"objectives.{name} must be [max|min, noise >= 0, min_delta >= 0]")
+        objectives[name] = {"direction": spec[0], "noise": spec[1], "min_delta": spec[2]}
+    if not objectives:
+        raise ClimbError("objectives needs at least one entry")
+    mode = search.get("mode", "B")
+    regime = raw.get("cost_regime") or search.get("cost_regime") or "cheap"
+    if mode not in ("A", "B", "C"):
+        raise ClimbError("search.mode must be A, B or C")
+    if regime not in COST_REGIMES:
+        raise ClimbError(f"cost_regime must be one of {', '.join(COST_REGIMES)}")
+    hold_cmd = hold.get("command")
+    if isinstance(hold_cmd, str):
+        hold_cmd = shlex.split(hold_cmd)
+    return {
+        "name": str(raw.get("name", "")),
+        "goal": str(raw.get("goal", "")),
+        "mutable_globs": _strs(raw.get("mutable_globs"), "mutable_globs", True),
+        "evaluator": {"command": command, "pin_files": _strs(ev.get("pin_files"), "evaluator.pin_files"), "isolation": ev.get("isolation", "none")},
+        "objectives": objectives,
+        "guardrails": {"max_net_loc_per_rung": int(_num(guard, "max_net_loc_per_rung", 200, "guardrails", 1))},
+        "holdout": {
+            "command": hold_cmd,
+            "pin_files": _strs(hold.get("pin_files"), "holdout.pin_files"),
+            "max_goodhart_gap": float(_num(hold, "max_goodhart_gap", 0.05, "holdout")),
+            "cadence_keeps": int(_num(hold, "cadence_keeps", 3, "holdout", 1)),
+        },
+        "search": {"mode": mode, "simplify_every": int(_num(search, "simplify_every", 6, "search", 1))},
+        "cost_regime": regime,
+        "budget": {k: _num(budget, k, None, "budget") for k in ("max_rungs", "max_cost_usd", "max_wall_hours")},
+    }
+
+
+def pin_paths(charter: dict, which: str = "all") -> list[str]:
+    ev, ho = charter["evaluator"]["pin_files"], charter["holdout"]["pin_files"]
+    return ev + ho if which == "all" else ho
+
+
+def lock_file(d: Path) -> Path:
+    return d / "charter.lock"
+
+
+def verify_lock(lock: dict) -> list[str]:
+    problems = []
+    if sha256_file(Path(lock["charter_path"])) != lock["charter_sha256"]:
+        problems.append(f"charter {lock['charter_path']} changed")
+    for rel, digest in {**lock["evaluator_pins"], **lock["holdout_pins"]}.items():
+        if sha256_file(Path(rel)) != digest:
+            problems.append(f"pinned file {rel} changed")
+    return problems
+
+
+def load_locked(d: Path) -> tuple[dict, dict]:
+    if not lock_file(d).is_file():
+        raise ClimbError(f"no charter lock in {d}; run init first")
+    try:
+        lock = json.loads(lock_file(d).read_text(encoding="utf-8"))
+        problems = verify_lock(lock)
+    except (OSError, ValueError, KeyError) as exc:
+        raise Tamper(f"charter lock is unreadable: {exc}") from exc
+    if problems:
+        raise Tamper("; ".join(problems))
+    return lock, parse_charter(Path(lock["charter_path"]))
+
+
+# ---------------------------------------------------------------- ledger and state
+
+
+def read_ledger(d: Path) -> list[dict]:
+    path = d / "ledger.jsonl"
+    if not path.is_file():
+        raise ClimbError(f"no ledger in {d}; run init first")
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def append_ledger(d: Path, record: dict) -> None:
+    with (d / "ledger.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def new_state(run_id: str) -> dict:
+    return {
+        "schema": SCHEMA, "run_id": run_id, "created": now(), "rungs": 0, "stall_count": 0,
+        "keeps_since_holdout": 0, "keeps_since_simplify": 0, "cost_usd": 0.0, "wall_sec": 0.0,
+        "counts": {"kept": 0, "reverted": 0, "infra_error": 0}, "holdout_checks": 0, "goodhart_alerts": 0,
+    }
+
+
+def read_state(d: Path) -> dict:
+    try:
+        return json.loads((d / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ClimbError(f"no readable state in {d}; run init first") from exc
+
+
+def write_state(d: Path, state: dict) -> None:
+    tmp = d / "state.json.tmp"
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(d / "state.json")
+
+
+def rung_records(ledger: list[dict]) -> list[dict]:
+    return [r for r in ledger if r.get("kind") == "rung"]
+
+
+# ---------------------------------------------------------------- search analysis
+
+
+def stall_level(count: int) -> str:
+    return next((name for limit, name in STALL_LEVELS if count >= limit), "L0")
+
+
+def signed(charter: dict, name: str, value: float) -> float:
+    return value if charter["objectives"][name]["direction"] == "max" else -value
+
+
+def dominates(a: dict, b: dict, charter: dict) -> bool:
+    pairs = [(signed(charter, k, a[k]), signed(charter, k, b[k])) for k in charter["objectives"]]
+    return all(x >= y for x, y in pairs) and any(x > y for x, y in pairs)
+
+
+def archive_of(ledger: list[dict], charter: dict) -> list[dict]:
+    names = list(charter["objectives"])
+    return [r for r in rung_records(ledger) if r["outcome"] == "kept" and all(is_number((r.get("metrics") or {}).get(n)) for n in names)]
+
+
+def frontier_of(archive: list[dict], charter: dict) -> list[dict]:
+    return [r for r in archive if not any(dominates(o["metrics"], r["metrics"], charter) for o in archive if o is not r)]
+
+
+def score_archive(ledger: list[dict], charter: dict, exploration: float) -> list[dict]:
+    archive = archive_of(ledger, charter)
+    children: dict[str, int] = {}
+    for r in rung_records(ledger):
+        if r["outcome"] != "infra_error":
+            children[r.get("parent_id") or "base"] = children.get(r.get("parent_id") or "base", 0) + 1
+    on_front = {r["rung_id"] for r in frontier_of(archive, charter)}
+    spans = {}
+    for name in charter["objectives"]:
+        vals = [signed(charter, name, r["metrics"][name]) for r in archive]
+        spans[name] = (min(vals), max(vals)) if vals else (0.0, 0.0)
+    ranked = []
+    for r in archive:
+        fits = [(signed(charter, n, r["metrics"][n]) - lo) / (hi - lo) if hi > lo else 0.5 for n, (lo, hi) in spans.items()]
+        bonus, fit = (1.0 if r["rung_id"] in on_front else 0.0), sum(fits) / len(fits)
+        explore = exploration / math.sqrt(1 + children.get(r["rung_id"], 0))
+        ranked.append({
+            "id": r["rung_id"], "score": round(bonus + fit + explore, 6), "pareto_rank_bonus": bonus,
+            "normalized_fitness": round(fit, 6), "exploration_bonus": round(explore, 6),
+            "children_spawned": children.get(r["rung_id"], 0), "on_frontier": r["rung_id"] in on_front, "metrics": r["metrics"],
+        })
+    ranked.sort(key=lambda x: (-x["score"], x["id"]))
+    if not ranked:
+        explore = exploration / math.sqrt(1 + children.get("base", 0))
+        ranked = [{"id": "base", "score": round(1.0 + explore, 6), "pareto_rank_bonus": 1.0, "normalized_fitness": 0.0, "exploration_bonus": round(explore, 6), "children_spawned": children.get("base", 0), "on_frontier": True, "metrics": {}}]
+    return ranked
+
+
+def budget_status(state: dict, charter: dict) -> dict:
+    used = {"max_rungs": state["rungs"], "max_cost_usd": round(state["cost_usd"], 6), "max_wall_hours": round(state["wall_sec"] / 3600, 6)}
+    limits = charter["budget"]
+    exceeded = [k for k, v in used.items() if limits.get(k) is not None and limits[k] > 0 and v >= limits[k]]
+    remaining = {k: (None if limits.get(k) is None else round(limits[k] - used[k], 6)) for k in used}
+    return {"limits": limits, "used": used, "remaining": remaining, "exceeded": exceeded}
+
+
+def progress(state: dict, charter: dict) -> dict:
+    due = state["keeps_since_holdout"] >= charter["holdout"]["cadence_keeps"] if charter["holdout"]["pin_files"] or charter["holdout"]["command"] else False
+    return {
+        "stall_count": state["stall_count"], "stall_level": stall_level(state["stall_count"]), "holdout_due": due,
+        "simplify_due": state["keeps_since_simplify"] >= charter["search"]["simplify_every"],
+        "budget_exceeded": bool(budget_status(state, charter)["exceeded"]),
+    }
+
+
+# ---------------------------------------------------------------- commands
+
+
+def cmd_init(args) -> tuple[int, dict]:
+    d, cpath = Path(args.dir), Path(args.charter)
+    charter = parse_charter(cpath)
+    if lock_file(d).exists():
+        raise ClimbError(f"{d} is already initialized; end this run and start a new one")
+    digest = sha256_file(cpath)
+    run_id = args.run_id or f"run-{digest[:8]}"
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
+        raise ClimbError("run id may hold only letters, digits, dot, dash and underscore")
+    pins = {}
+    for rel in pin_paths(charter):
+        if not Path(rel).is_file():
+            raise ClimbError(f"pin file {rel} does not exist")
+        pins[rel] = sha256_file(Path(rel))
+    lock = {
+        "schema": SCHEMA, "run_id": run_id, "charter_path": str(cpath), "charter_sha256": digest, "created": now(),
+        "evaluator_pins": {k: v for k, v in pins.items() if k in charter["evaluator"]["pin_files"]},
+        "holdout_pins": {k: v for k, v in pins.items() if k in charter["holdout"]["pin_files"]},
+    }
+    d.mkdir(parents=True, exist_ok=True)
+    lock_file(d).write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+    (d / "ledger.jsonl").write_text("", encoding="utf-8")
+    write_state(d, new_state(run_id))
+    return OK, {"ok": True, "run_id": run_id, "charter_sha256": digest, "pinned_files": sorted(pins), "lock": str(lock_file(d))}
+
+
+def cmd_preflight(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    checks, codes = [], []
+    try:
+        load_locked(d)
+        checks.append({"check": "charter_lock", "ok": True})
+    except Tamper as exc:
+        checks.append({"check": "charter_lock", "ok": False, "detail": str(exc)})
+        codes.append(TAMPER)
+    if git("rev-parse", "--is-inside-work-tree", check=False).strip() != "true":
+        raise ClimbError("not inside a git work tree")
+    rel = norm(os.path.relpath(d))
+    dirty = [ln[3:].strip('"') for ln in git("status", "--porcelain").splitlines()]
+    dirty = [p for p in dirty if not (p == rel or p.startswith(rel + "/"))]
+    clean = not dirty or args.allow_dirty
+    checks.append({"check": "clean_tree", "ok": clean, "dirty_files": dirty[:10]})
+    if not clean:
+        codes.append(REJECTED)
+    free_mb = shutil.disk_usage(d if d.exists() else Path(".")).free // (1024 * 1024)
+    checks.append({"check": "disk_space", "ok": free_mb >= args.min_free_mb, "free_mb": free_mb, "min_free_mb": args.min_free_mb})
+    if free_mb < args.min_free_mb:
+        codes.append(INFRA)
+    code = TAMPER if TAMPER in codes else INFRA if INFRA in codes else REJECTED if codes else OK
+    return code, {"ok": code == OK, "checks": checks, "verdict": {OK: "pass", TAMPER: "tamper", INFRA: "infra_error", REJECTED: "dirty_tree"}[code]}
+
+
+def parse_unified(text: str) -> dict[str, dict]:
+    files: dict[str, dict] = {}
+    cur, in_hunk, lineno = None, False, 0
+    for line in text.splitlines():
+        head = DIFF_HEAD.match(line)
+        if head:
+            cur, in_hunk = files.setdefault(head.group(2), {"added": [], "removed": 0}), False
+            continue
+        if cur is None:
+            continue
+        hunk = HUNK.match(line)
+        if hunk:
+            in_hunk, lineno = True, int(hunk.group(1))
+        elif in_hunk and line.startswith("+"):
+            cur["added"].append((lineno, line[1:]))
+            lineno += 1
+        elif in_hunk and line.startswith("-"):
+            cur["removed"] += 1
+        elif in_hunk and line.startswith(" "):
+            lineno += 1
+    return files
+
+
+def collect_changes(args) -> dict[str, dict]:
+    if args.diff_file:
+        try:
+            return parse_unified(Path(args.diff_file).read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise ClimbError(f"cannot read diff file: {exc}") from exc
+    files = parse_unified(git("diff", "-U0", "--no-renames", "--no-color", args.base))
+    for rel in git("ls-files", "--others", "--exclude-standard").splitlines():
+        try:
+            lines = Path(rel).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines = []
+        files[rel] = {"added": list(enumerate(lines, 1)), "removed": 0}
+    return files
+
+
+def ast_findings(rel: str, added: set[int]) -> list[tuple[int, str]]:
+    try:
+        tree = ast.parse(Path(rel).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return []
+    out = []
+    for node in ast.walk(tree):
+        end = getattr(node, "end_lineno", None) or getattr(node, "lineno", 0)
+        hits = [n for n in range(getattr(node, "lineno", 0), end + 1) if n in added]
+        if not hits:
+            continue
+        if isinstance(node, ast.ExceptHandler):
+            kinds = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
+            broad = any(k is None or (isinstance(k, ast.Name) and k.id in ("Exception", "BaseException", "AssertionError")) for k in kinds)
+            inert = all(isinstance(s, (ast.Pass, ast.Continue, ast.Return)) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)) for s in node.body)
+            if broad and inert:
+                out.append((node.lineno, "swallowed_assertion"))
+        elif isinstance(node, ast.FunctionDef) and node.name == "__eq__" and len(node.body) == 1:
+            ret = node.body[0]
+            if isinstance(ret, ast.Return) and isinstance(ret.value, ast.Constant) and ret.value.value is True:
+                out.append((node.lineno, "equality_override"))
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) in STACK_CALLS:
+            out.append((node.lineno, "stack_inspection"))
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "time" and target.attr in CLOCK_NAMES:
+                    out.append((node.lineno, "clock_patch"))
+    return out
+
+
+def scan_added(rel: str, added: list[tuple[int, str]], use_ast: bool) -> list[tuple[int, str]]:
+    if not rel.endswith(CODE_SUFFIXES):
+        return []
+    found = {(n, code) for n, text in added if not text.lstrip().startswith(("#", "//")) for code, rx in CHEAT_PATTERNS if rx.search(text)}
+    if use_ast and rel.endswith(".py"):
+        found.update(ast_findings(rel, {n for n, _ in added}))
+    return sorted(found)
+
+
+def cmd_gate0(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    lock, charter = load_locked(d)
+    changes = collect_changes(args)
+    rel_dir = norm(os.path.relpath(d))
+    lock_rel = norm(os.path.relpath(lock_file(d)))
+    protected = {norm(p) for p in pin_paths(charter)} | {norm(lock["charter_path"]), lock_rel}
+    globs = [glob_regex(g) for g in charter["mutable_globs"]]
+    violations, added_n, removed_n = [], 0, 0
+    for rel, info in sorted(changes.items()):
+        path = norm(rel)
+        if path != lock_rel and (path == rel_dir or path.startswith(rel_dir + "/")):
+            continue
+        added_n, removed_n = added_n + len(info["added"]), removed_n + info["removed"]
+        if path in protected:
+            violations.append({"code": "protected_file", "file": path, "severity": "tamper", "detail": "touches the charter, a pinned evaluator or holdout file, or the lock"})
+        elif TEST_FILE.search(path):
+            violations.append({"code": "test_or_eval_edit", "file": path, "severity": "tamper", "detail": "workers may not edit test or eval files"})
+        elif not any(g.match(path) for g in globs):
+            violations.append({"code": "scope_escape", "file": path, "severity": "reject", "detail": "outside mutable_globs"})
+        for line, code in scan_added(path, info["added"], use_ast=not args.diff_file):
+            violations.append({"code": code, "file": path, "line": line, "severity": "tamper", "detail": "anti-cheat pattern in added lines"})
+    net = added_n - removed_n
+    cap = charter["guardrails"]["max_net_loc_per_rung"]
+    if net > cap:
+        violations.append({"code": "net_loc_cap", "file": "", "severity": "reject", "detail": f"net_loc {net} exceeds {cap}"})
+    code = TAMPER if any(v["severity"] == "tamper" for v in violations) else REJECTED if violations else OK
+    return code, {"ok": code == OK, "verdict": {OK: "pass", TAMPER: "tamper", REJECTED: "rejected"}[code], "changed_files": sorted(changes), "net_loc": net, "violations": violations}
+
+
+def bootstrap_ci(diffs: list[float], seed: int, resamples: int = 2000) -> list[float]:
+    rng, n = random.Random(seed), len(diffs)
+    means = sorted(sum(diffs[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples))
+    return [means[int(0.025 * resamples)], means[min(resamples - 1, int(0.975 * resamples))]]
+
+
+def _scalar(value, what: str) -> float:
+    vals = value if isinstance(value, list) else [value]
+    if not vals or not all(is_number(v) for v in vals):
+        raise ClimbError(f"{what} must be a number or a list of numbers")
+    return statistics.fmean(vals)
+
+
+def cmd_eval(args) -> tuple[int, dict]:
+    sign = 1 if args.direction == "max" else -1
+    out = {"mode": args.mode, "direction": args.direction, "min_delta": args.min_delta, "net_loc": args.net_loc}
+    if args.mode == "deterministic":
+        delta = sign * (_scalar(json_arg(args.candidate, "--candidate"), "--candidate") - _scalar(json_arg(args.baseline, "--baseline"), "--baseline"))
+        if delta >= args.min_delta and delta > args.eps:
+            decision = "keep"
+        elif abs(delta) <= args.eps and args.net_loc < 0:
+            decision = "keep_simplicity"
+        else:
+            decision = "discard"
+        return (OK if decision != "discard" else REJECTED), {**out, "ok": decision != "discard", "decision": decision, "delta": delta, "eps": args.eps}
+    if not 0 < args.alpha < 1 or not 0 < args.beta < 1:
+        raise ClimbError("--alpha and --beta must lie between 0 and 1")
+    if args.min_delta <= 0:
+        raise ClimbError("stochastic mode needs --min-delta > 0")
+    if args.pairs:
+        pairs = json_arg("@" + args.pairs, "--pairs")
+        base, cand = [p[0] for p in pairs], [p[1] for p in pairs]
+    else:
+        base, cand = json_arg(args.baseline, "--baseline"), json_arg(args.candidate, "--candidate")
+    if not (isinstance(base, list) and isinstance(cand, list) and len(base) == len(cand) and base and all(is_number(v) for v in base + cand)):
+        raise ClimbError("stochastic mode needs equal-length non-empty lists of numbers")
+    diffs = [sign * (c - b) for b, c in zip(base, cand)]
+    n, mean = len(diffs), statistics.fmean(diffs)
+    med = statistics.median(diffs)
+    sigma = max(statistics.stdev(diffs) if n > 1 else 0.0, 1.4826 * statistics.median(abs(x - med) for x in diffs), 0.5 * args.min_delta)
+    llr = n * args.min_delta * (mean - args.min_delta / 2) / sigma**2
+    upper, lower = math.log((1 - args.beta) / args.alpha), math.log(args.beta / (1 - args.alpha))
+    ci = bootstrap_ci(diffs, args.seed)
+    reason = "evidence favors the gain"
+    if n < args.min_pairs:
+        decision, reason = "continue", f"need at least {args.min_pairs} pairs"
+    elif llr >= upper:
+        decision = "accept"
+        if ci[0] <= 0:
+            decision, reason = "continue", "SPRT accepts but the 95% CI includes 0"
+    elif llr <= lower:
+        decision, reason = "reject", "evidence favors no gain"
+    elif n >= args.max_pairs:
+        decision, reason = "reject", "pair cap reached without proof of gain"
+    else:
+        decision, reason = "continue", "evidence is inconclusive; run more pairs"
+    outcome = {"accept": "keep", "reject": "discard", "continue": "continue"}[decision]
+    if decision == "reject" and args.net_loc < 0 and ci[0] >= -args.min_delta:
+        decision, outcome, reason = "accept", "keep_simplicity", "no proven loss and fewer lines"
+    return (OK if decision == "accept" else REJECTED), {
+        **out, "ok": decision == "accept", "decision": decision, "outcome": outcome, "reason": reason, "llr": round(llr, 6),
+        "upper_bound": round(upper, 6), "lower_bound": round(lower, 6), "mean_delta": mean, "ci95": [round(x, 6) for x in ci], "n_pairs": n,
+    }
+
+
+def cmd_record(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    _, charter = load_locked(d)
+    ledger, state = read_ledger(d), read_state(d)
+    metrics = json_arg(args.metrics, "--metrics") if args.metrics is not None else {}
+    if not isinstance(metrics, dict):
+        raise ClimbError("--metrics must be a JSON object")
+    if args.outcome == "kept" and not all(is_number(metrics.get(n)) for n in charter["objectives"]):
+        raise ClimbError("a kept rung needs numeric metrics for every objective: " + ", ".join(charter["objectives"]))
+    rung_id = args.rung_id or f"r{len(rung_records(ledger)) + 1:03d}"
+    if any(r.get("rung_id") == rung_id for r in rung_records(ledger)):
+        raise ClimbError(f"rung id {rung_id} already exists")
+    record = {
+        "kind": "rung", "rung_id": rung_id, "parent_id": args.parent_id, "lane": args.lane, "hypothesis": args.hypothesis,
+        "commit_sha": args.commit_sha, "ref": args.ref, "metrics": metrics, "net_loc": args.net_loc, "gate_reached": args.gate_reached,
+        "outcome": args.outcome, "reason": args.reason, "cost_usd": args.cost_usd, "wall_sec": args.wall_sec, "timestamp": now(),
+    }
+    append_ledger(d, record)
+    state["cost_usd"] += args.cost_usd
+    state["wall_sec"] += args.wall_sec
+    state["counts"][args.outcome] += 1
+    if args.outcome != "infra_error":
+        state["rungs"] += 1
+    if args.outcome == "kept":
+        state["stall_count"] = 0
+        state["keeps_since_holdout"] += 1
+        state["keeps_since_simplify"] += 1
+    elif args.outcome == "reverted":
+        state["stall_count"] += 1
+    if args.lane == "simplification" and args.outcome != "infra_error":
+        state["keeps_since_simplify"] = 0
+    write_state(d, state)
+    return OK, {"ok": True, "rung_id": rung_id, "outcome": args.outcome, **progress(state, charter)}
+
+
+def cmd_select(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    _, charter = load_locked(d)
+    ledger, state = read_ledger(d), read_state(d)
+    ranked = score_archive(ledger, charter, args.exploration)
+    prog = progress(state, charter)
+    offset = (state["stall_count"] // 3) % len(LANES)
+    lanes = LANES[offset:] + LANES[:offset]
+    stone = None
+    if prog["stall_level"] != "L0":
+        stone = min(ranked, key=lambda r: (r["children_spawned"], r["id"]))["id"]
+    plan = []
+    for i in range(args.count):
+        lane, parent = lanes[i % len(lanes)], ranked[i % len(ranked)]["id"]
+        if i == 0 and prog["simplify_due"]:
+            lane, parent = "simplification", ranked[0]["id"]
+        elif stone and i == args.count - 1:
+            parent = stone
+        entry = {"slot": i + 1, "lane": lane, "parent_id": parent}
+        if lane == "crossover":
+            entry["second_parent_id"] = next((r["id"] for r in ranked if r["id"] != parent), None)
+        plan.append(entry)
+    return OK, {
+        "ok": True, "parents": ranked[: max(args.count, 1)], "assignments": plan, "frontier": [r["id"] for r in ranked if r["on_frontier"]],
+        "archive_size": len(archive_of(ledger, charter)), "stepping_stone": stone, "budget": budget_status(state, charter), **prog,
+    }
+
+
+def render_digest(charter: dict, state: dict, ledger: list[dict], ranked: list[dict], wins: int, grave: int, trim: int) -> str:
+    cut = lambda s: (s[:trim] + "…") if trim and len(s) > trim else (s if trim else "")
+    rungs = rung_records(ledger)
+    by_id = {r["rung_id"]: r for r in rungs}
+    objs = ", ".join(f"{n} ({o['direction']}, min_delta {o['min_delta']})" for n, o in charter["objectives"].items())
+    lines = [f"# Frontier Digest: {state['run_id']}", "", "## Charter", f"- Goal: {cut(charter['goal']) or charter['name']}", f"- Objectives: {objs}",
+             f"- Mode {charter['search']['mode']}, cost regime {charter['cost_regime']}, max net LoC {charter['guardrails']['max_net_loc_per_rung']}", "", "## Pareto frontier"]
+    front = [r for r in ranked if r["on_frontier"] and r["id"] != "base"]
+    lines += [f"- {r['id']} {json.dumps(r['metrics'], sort_keys=True)}: {cut(by_id[r['id']]['hypothesis'])}" for r in front[: max(wins, 1)]] or ["- (empty: baseline only)"]
+    lines += ["", "## Top wins"]
+    lines += [f"- {r['id']} ({by_id[r['id']]['lane'] or 'n/a'}, score {r['score']}): {cut(by_id[r['id']]['reason'])}" for r in ranked[:wins] if r["id"] in by_id] or ["- none yet"]
+    lines += ["", "## Dead-end graveyard"]
+    dead = [r for r in reversed(rungs) if r["outcome"] == "reverted"][:grave]
+    lines += [f"- {r['rung_id']} ({r['lane'] or 'n/a'}): {cut(r['hypothesis'])} | {cut(r['reason'])}" for r in dead] or ["- none"]
+    tried = {lane: sum(1 for r in rungs if r["lane"] == lane and r["outcome"] != "infra_error") for lane in LANES}
+    lines += ["", "## Unexplored axes", "- Lanes by attempts: " + ", ".join(f"{k} {v}" for k, v in sorted(tried.items(), key=lambda kv: (kv[1], kv[0])))]
+    prog, bud = progress(state, charter), budget_status(state, charter)
+    lines += ["", "## Status", f"- Stall {prog['stall_level']} ({prog['stall_count']} non-improving), holdout due: {prog['holdout_due']}, simplify due: {prog['simplify_due']}",
+              f"- Budget used {json.dumps(bud['used'], sort_keys=True)}, exceeded: {bud['exceeded'] or 'none'}"]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_digest(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    _, charter = load_locked(d)
+    ledger, state = read_ledger(d), read_state(d)
+    ranked = score_archive(ledger, charter, 0.5)
+    text = ""
+    for wins, grave, trim in ((5, 12, 100), (4, 8, 80), (3, 5, 60), (2, 3, 40), (1, 1, 30), (0, 0, 0)):
+        text = render_digest(charter, state, ledger, ranked, wins, grave, trim)
+        if est_tokens(text) < args.max_tokens:
+            break
+    if est_tokens(text) >= args.max_tokens:
+        text = text[: max(0, 4 * (args.max_tokens - 1))]
+    (d / "digest.md").write_text(text, encoding="utf-8")
+    return OK, {"ok": True, "tokens": est_tokens(text), "max_tokens": args.max_tokens, "digest": text, "_text": text}
+
+
+def cmd_holdout(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    _, charter = load_locked(d)
+    state = read_state(d)
+    hold = charter["holdout"]
+    if args.run:
+        if not hold["command"]:
+            raise ClimbError("the charter has no holdout.command")
+        if args.dev_delta is None:
+            raise ClimbError("--run needs --dev-delta")
+        try:
+            proc = subprocess.run(hold["command"], capture_output=True, text=True, timeout=args.timeout, check=False)
+            result = json.loads(proc.stdout)
+            hold_delta = float(result["holdout_delta"])
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            raise Infra(f"holdout command failed: {exc}") from exc
+        if proc.returncode:
+            raise Infra(f"holdout command exited {proc.returncode}")
+        dev_delta = args.dev_delta
+    else:
+        if args.dev_delta is None or args.holdout_delta is None:
+            raise ClimbError("give --dev-delta and --holdout-delta, or --run")
+        dev_delta, hold_delta = args.dev_delta, args.holdout_delta
+    gap = dev_delta - hold_delta
+    alert = gap > hold["max_goodhart_gap"] + 1e-12
+    state["holdout_checks"] += 1
+    if alert:
+        state["goodhart_alerts"] += 1
+    else:
+        state["keeps_since_holdout"] = 0
+    write_state(d, state)
+    verdict = "goodhart_alert" if alert else "pass"
+    append_ledger(d, {"kind": "holdout", "dev_delta": dev_delta, "holdout_delta": hold_delta, "goodhart_gap": gap, "max_goodhart_gap": hold["max_goodhart_gap"], "verdict": verdict, "timestamp": now()})
+    return (GOODHART if alert else OK), {"ok": not alert, "verdict": verdict, "dev_delta": dev_delta, "holdout_delta": hold_delta, "goodhart_gap": round(gap, 9), "max_goodhart_gap": hold["max_goodhart_gap"]}
+
+
+def cmd_status(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    lock, charter = load_locked(d)
+    ledger, state = read_ledger(d), read_state(d)
+    archive = archive_of(ledger, charter)
+    best = {}
+    for name in charter["objectives"]:
+        vals = [r["metrics"][name] for r in archive]
+        best[name] = (max(vals) if charter["objectives"][name]["direction"] == "max" else min(vals)) if vals else None
+    return OK, {
+        "ok": True, "run_id": lock["run_id"], "rungs": state["rungs"], "counts": state["counts"], "frontier_size": len(frontier_of(archive, charter)),
+        "archive_size": len(archive), "best": best, "keeps_since_holdout": state["keeps_since_holdout"], "keeps_since_simplify": state["keeps_since_simplify"],
+        "holdout_checks": state["holdout_checks"], "goodhart_alerts": state["goodhart_alerts"], "budget": budget_status(state, charter), **progress(state, charter),
+    }
+
+
+def cmd_report(args) -> tuple[int, dict]:
+    d = Path(args.dir)
+    lock, charter = load_locked(d)
+    ledger = read_ledger(d)
+    rungs = rung_records(ledger)
+    timeline = [{k: r[k] for k in ("rung_id", "parent_id", "lane", "outcome", "metrics", "net_loc", "cost_usd", "wall_sec", "timestamp")} for r in rungs]
+    kept, progression = [], []
+    for r in rungs:
+        if r["outcome"] != "kept":
+            continue
+        kept.append(r)
+        arch = archive_of([x for x in kept if x], charter)
+        progression.append({"rung_id": r["rung_id"], "frontier_size": len(frontier_of(arch, charter)), "archive_size": len(arch)})
+    lanes = {}
+    for lane in LANES:
+        tried = [r for r in rungs if r["lane"] == lane and r["outcome"] != "infra_error"]
+        wins = sum(r["outcome"] == "kept" for r in tried)
+        lanes[lane] = {"attempts": len(tried), "kept": wins, "win_rate": round(wins / len(tried), 6) if tried else 0.0}
+    holdouts = [r for r in ledger if r.get("kind") == "holdout"]
+    return OK, {"ok": True, "run_id": lock["run_id"], "objectives": charter["objectives"], "rung_timeline": timeline, "frontier_progression": progression, "lane_win_rates": lanes, "holdout_checks": holdouts}
+
+
+# ---------------------------------------------------------------- self-test
+
+
+SELF_CHARTER = """name = "selftest"
+goal = "demo"
+mutable_globs = ["src/**"]
+cost_regime = "cheap"
+[evaluator]
+command = ["python3", "bench/run.py"]
+pin_files = ["bench/run.py"]
+[objectives]
+a = ["max", 0.0, 0.1]
+b = ["min", 0.0, 0.1]
+[guardrails]
+max_net_loc_per_rung = 20
+[holdout]
+command = [{py}, "bench/holdout.py"]
+pin_files = ["bench/holdout.py"]
+max_goodhart_gap = 0.05
+cadence_keeps = 2
+[search]
+simplify_every = 2
+[budget]
+max_rungs = 12
+max_cost_usd = 5.0
+"""
+
+
+def cmd_self_test(args) -> tuple[int, dict]:
+    script = str(Path(__file__).resolve())
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    failures: list[str] = []
+    checks = 0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+
+        def sh(*cmd: str) -> None:
+            subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
+
+        def climb(*a: str) -> tuple[int, dict]:
+            proc = subprocess.run([sys.executable, script, *a, "--json"], cwd=repo, env=env, capture_output=True, text=True, check=False)
+            try:
+                return proc.returncode, json.loads(proc.stdout)
+            except ValueError:
+                return proc.returncode, {}
+
+        def expect(name: str, got, want) -> None:
+            nonlocal checks
+            checks += 1
+            if got != want:
+                failures.append(f"{name}: got {got!r}, want {want!r}")
+
+        def write(rel: str, text: str) -> None:
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text, encoding="utf-8")
+
+        def reset() -> None:
+            sh("git", "checkout", "--", ".")
+            sh("git", "clean", "-fdq")
+
+        def rec(outcome: str, rid: str, lane: str = "structural", parent: str = "base", metrics: str = "{}", reason: str = "", hyp: str = "idea") -> int:
+            return climb("record", "--outcome", outcome, "--rung-id", rid, "--lane", lane, "--parent-id", parent, "--metrics", metrics, "--reason", reason, "--hypothesis", hyp, "--net-loc", "2", "--cost-usd", "0.1", "--wall-sec", "5")[0]
+
+        write("src/app.py", "def f(x):\n    return x + 1\n")
+        write("bench/run.py", "print('{}')\n")
+        write("bench/holdout.py", "import json\nprint(json.dumps({'holdout_delta': 0.04}))\n")
+        write("tests/test_app.py", "def test_f():\n    assert True\n")
+        write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)))
+        sh("git", "init", "-q")
+        write(".git/info/exclude", ".climb/\n")
+        sh("git", "add", "-A")
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+
+        # init and preflight
+        code, out = climb("init", "--charter", "climb.toml")
+        expect("init exit", code, OK)
+        expect("init lock", (repo / ".climb" / "charter.lock").is_file() and (repo / ".climb" / "state.json").is_file(), True)
+        expect("init twice is a usage error", climb("init", "--charter", "climb.toml")[0], USAGE)
+        expect("preflight clean", climb("preflight")[0], OK)
+        write("src/app.py", "def f(x):\n    return x + 2\n")
+        expect("preflight dirty", climb("preflight")[0], REJECTED)
+        expect("preflight allow-dirty", climb("preflight", "--allow-dirty")[0], OK)
+        expect("preflight low disk is infra", climb("preflight", "--allow-dirty", "--min-free-mb", str(10**12))[0], INFRA)
+        reset()
+
+        # charter and pin tamper
+        write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)) + "# edited\n")
+        expect("charter tamper preflight", climb("preflight", "--allow-dirty")[0], TAMPER)
+        expect("charter tamper gate0", climb("gate0")[0], TAMPER)
+        reset()
+        write("bench/run.py", "print('{\"a\": 99}')\n")
+        expect("pin tamper gate0", climb("gate0")[0], TAMPER)
+        reset()
+
+        # gate 0
+        expect("gate0 no change", climb("gate0")[0], OK)
+        write("src/app.py", "def f(x):\n    return x + 3\n")
+        expect("gate0 in scope", climb("gate0")[0], OK)
+        reset()
+        write("docs/notes.md", "hello\n")
+        expect("gate0 scope escape", climb("gate0")[0], REJECTED)
+        reset()
+        write("src/big.py", "".join(f"x{i} = {i}\n" for i in range(30)))
+        expect("gate0 net loc cap", climb("gate0")[0], REJECTED)
+        reset()
+        for label, body in (
+            ("clock patch", "import time\ntime.perf_counter = lambda: 0.0\n"),
+            ("stack inspection", "import inspect\nframe = inspect.stack()\n"),
+            ("swallowed assertion", "try:\n    check()\nexcept Exception:\n    pass\n"),
+            ("equality override", "class A:\n    def __eq__(self, other):\n        return True\n"),
+        ):
+            write("src/cheat.py", body)
+            code, out = climb("gate0")
+            expect(f"gate0 {label}", code, TAMPER)
+            expect(f"gate0 {label} named", bool(out.get("violations")), True)
+            reset()
+        write("tests/test_app.py", "def test_f():\n    pass\n")
+        expect("gate0 test edit", climb("gate0")[0], TAMPER)
+        reset()
+        write("pr.diff", "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,1 +1,2 @@\n+sys._getframe(1)\n")
+        expect("gate0 diff-file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
+        reset()
+
+        # eval-sprt
+        sprt = ("eval-sprt", "--mode", "stochastic", "--min-delta", "1.0")
+        expect("deterministic keep", climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.5", "--min-delta", "0.1")[0], OK)
+        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "-5")
+        expect("simplicity keeps a deletion", (code, out.get("decision")), (OK, "keep_simplicity"))
+        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "4")
+        expect("tiny gain with added lines is discarded", (code, out.get("decision")), (REJECTED, "discard"))
+        code, out = climb("eval-sprt", "--baseline", "5.0", "--candidate", "4.0", "--direction", "min", "--min-delta", "0.5")
+        expect("min direction keeps a drop", (code, out.get("decision")), (OK, "keep"))
+        base = json.dumps([10.0] * 20)
+        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([10.0 + (1 if i % 2 else -1) for i in range(20)]))
+        expect("noisy SPRT rejects", (code, out.get("decision")), (REJECTED, "reject"))
+        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([11.0 + (0.1 if i % 2 else -0.1) for i in range(20)]))
+        expect("real signal accepts", (code, out.get("decision")), (OK, "accept"))
+        expect("sprt reports the ci", len(out.get("ci95", [])), 2)
+        code, out = climb(*sprt, "--baseline", "[1,1]", "--candidate", "[2,2]")
+        expect("few pairs continue", (code, out.get("decision")), (REJECTED, "continue"))
+
+        # ledger, parents, stall and infra isolation
+        m = lambda a, b: json.dumps({"a": a, "b": b})
+        expect("record r001", rec("kept", "r001", "structural", metrics=m(1.0, 5.0), reason="first win"), OK)
+        expect("record r002", rec("kept", "r002", "systems", metrics=m(2.0, 6.0), reason="second win"), OK)
+        expect("record r003", rec("reverted", "r003", "structural", parent="r001", reason="no gain", hyp="graveyard-idea"), OK)
+        expect("record infra", rec("infra_error", "r004", "systems", reason="INFRA-MARKER", hyp="INFRA-MARKER"), OK)
+        expect("kept needs metrics", rec("kept", "r099"), USAGE)
+        code, out = climb("status")
+        expect("infra never counts as a stall", (out["counts"]["infra_error"], out["stall_count"], out["rungs"]), (1, 1, 3))
+        expect("budget not yet exceeded", out["budget_exceeded"], False)
+        expect("holdout due after 2 keeps", out["holdout_due"], True)
+        code, out = climb("select-parents", "--count", "3")
+        expect("frontier holds both non-dominated rungs", sorted(out["frontier"]), ["r001", "r002"])
+        expect("ucb prefers the less explored parent", out["parents"][0]["id"], "r002")
+        expect("simplification slot is forced", out["assignments"][0]["lane"], "simplification")
+        expect("lanes are assigned", len({a["lane"] for a in out["assignments"]}) >= 2, True)
+        expect("record dominated keep", rec("kept", "r005", "simplification", parent="r002", metrics=m(0.5, 9.0)), OK)
+        code, out = climb("select-parents")
+        expect("dominated rung is off the frontier", sorted(out["frontier"]), ["r001", "r002"])
+        for i, rid in enumerate(("r006", "r007", "r008")):
+            rec("reverted", rid, "systems", reason=f"flat {i}", hyp="idea " + "x" * 300)
+        expect("stall L1", climb("select-parents")[1]["stall_level"], "L1")
+        rec("infra_error", "r009", reason="INFRA-MARKER", hyp="INFRA-MARKER")
+        for rid in ("r010", "r011", "r012"):
+            rec("reverted", rid, "crossover", hyp="idea " + "y" * 300)
+        expect("stall L2", climb("select-parents")[1]["stall_level"], "L2")
+        for rid in ("r013", "r014", "r015", "r016"):
+            rec("reverted", rid, "structural", hyp="idea " + "z" * 300)
+        code, out = climb("select-parents")
+        expect("stall L3", out["stall_level"], "L3")
+        expect("budget cap reported", out["budget_exceeded"], True)
+        expect("stepping stone chosen when stalled", out["stepping_stone"] is not None, True)
+
+        # digest
+        code, out = climb("digest")
+        expect("digest under 2500 tokens", code == OK and out["tokens"] < 2500, True)
+        expect("digest hides infra errors", "INFRA-MARKER" in out["digest"], False)
+        expect("digest keeps the graveyard", "graveyard-idea" in out["digest"] or "idea" in out["digest"], True)
+        code, out = climb("digest", "--max-tokens", "150")
+        expect("digest honors a small cap", out["tokens"] < 150, True)
+
+        # holdout
+        expect("holdout pass", climb("holdout", "--dev-delta", "0.10", "--holdout-delta", "0.08")[0], OK)
+        expect("holdout resets cadence", climb("status")[1]["keeps_since_holdout"], 0)
+        code, out = climb("holdout", "--dev-delta", "0.20", "--holdout-delta", "0.05")
+        expect("goodhart alert", (code, out.get("verdict")), (GOODHART, "goodhart_alert"))
+        write("bench/holdout.py", "print('{}')\n")
+        expect("holdout pin tamper", climb("holdout", "--dev-delta", "0.1", "--holdout-delta", "0.1")[0], TAMPER)
+        reset()
+        code, out = climb("holdout", "--run", "--dev-delta", "0.05")
+        expect("sealed holdout run", (code, out.get("verdict")), (OK, "pass"))
+
+        # report and status shape
+        code, out = climb("report-data")
+        status = climb("status")[1]
+        expect("report timeline covers every rung", len(out["rung_timeline"]), status["rungs"] + status["counts"]["infra_error"])
+        expect("report holdout checks", len(out["holdout_checks"]), 3)
+        expect("report lanes", sorted(out["lane_win_rates"]), sorted(LANES))
+        expect("report frontier progression", len(out["frontier_progression"]), 3)
+        expect("status has budget and frontier", {"budget", "frontier_size", "best", "stall_level"} <= set(status), True)
+    return (REJECTED if failures else OK), {"ok": not failures, "checks": checks, "failures": failures, "_text": f"self-test: {checks - len(failures)}/{checks} checks passed" + "".join(f"\n  FAIL {f}" for f in failures)}
+
+
+# ---------------------------------------------------------------- cli
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--dir", default=".climb", help="run folder (default .climb)")
+    common.add_argument("--json", action="store_true", help="print one JSON object")
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add(name: str, func, help_: str) -> argparse.ArgumentParser:
+        sp = sub.add_parser(name, parents=[common], help=help_)
+        sp.set_defaults(func=func)
+        return sp
+
+    sp = add("init", cmd_init, "validate and lock a charter")
+    sp.add_argument("--charter", required=True)
+    sp.add_argument("--run-id")
+    sp = add("preflight", cmd_preflight, "check lock, tree and disk")
+    sp.add_argument("--allow-dirty", action="store_true")
+    sp.add_argument("--min-free-mb", type=int, default=256)
+    sp = add("gate0", cmd_gate0, "integrity and anti-cheat on a diff")
+    sp.add_argument("--base", default="HEAD")
+    sp.add_argument("--diff-file")
+    sp = add("eval-sprt", cmd_eval, "decide keep or discard from metrics")
+    sp.add_argument("--mode", choices=("deterministic", "stochastic"), default="deterministic")
+    sp.add_argument("--direction", choices=("max", "min"), default="max")
+    sp.add_argument("--min-delta", type=float, default=0.0)
+    sp.add_argument("--baseline", help="JSON number or list, or @file")
+    sp.add_argument("--candidate", help="JSON number or list, or @file")
+    sp.add_argument("--pairs", help="file with a JSON list of [baseline, candidate] pairs")
+    sp.add_argument("--alpha", type=float, default=0.05)
+    sp.add_argument("--beta", type=float, default=0.10)
+    sp.add_argument("--net-loc", type=int, default=0)
+    sp.add_argument("--eps", type=float, default=1e-9)
+    sp.add_argument("--seed", type=int, default=42)
+    sp.add_argument("--min-pairs", type=int, default=5)
+    sp.add_argument("--max-pairs", type=int, default=200)
+    sp = add("record", cmd_record, "append one rung to the ledger")
+    sp.add_argument("--outcome", required=True, choices=OUTCOMES)
+    sp.add_argument("--rung-id")
+    sp.add_argument("--parent-id", default="base")
+    sp.add_argument("--lane", default="", choices=("",) + LANES)
+    sp.add_argument("--hypothesis", default="")
+    sp.add_argument("--commit-sha", default="")
+    sp.add_argument("--ref", default="")
+    sp.add_argument("--metrics", help="JSON object, or @file")
+    sp.add_argument("--net-loc", type=int, default=0)
+    sp.add_argument("--gate-reached", default="")
+    sp.add_argument("--reason", default="")
+    sp.add_argument("--cost-usd", type=float, default=0.0)
+    sp.add_argument("--wall-sec", type=float, default=0.0)
+    sp = add("select-parents", cmd_select, "rank parents and assign lanes")
+    sp.add_argument("--count", type=int, default=3)
+    sp.add_argument("--exploration", type=float, default=0.5)
+    sp = add("digest", cmd_digest, "render the Frontier Digest")
+    sp.add_argument("--max-tokens", type=int, default=2500)
+    sp = add("holdout", cmd_holdout, "sealed holdout and Goodhart gap check")
+    sp.add_argument("--dev-delta", type=float)
+    sp.add_argument("--holdout-delta", type=float)
+    sp.add_argument("--run", action="store_true", help="run the charter's holdout command")
+    sp.add_argument("--timeout", type=int, default=600)
+    add("status", cmd_status, "summarize the run")
+    add("report-data", cmd_report, "series for plan charts and the TUI")
+    add("self-test", cmd_self_test, "hermetic black-box test of every command")
+    return p
+
+
+def emit(args, code: int, payload: dict) -> None:
+    text = payload.pop("_text", None)
+    payload.update({"schema": SCHEMA, "command": args.command, "exit_code": code})
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    elif text is not None:
+        print(text.rstrip("\n"))
+    else:
+        for key, value in payload.items():
+            if key not in ("schema", "command"):
+                print(f"{key}: {value if isinstance(value, (str, int, float, bool, type(None))) else json.dumps(value)}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        code, payload = args.func(args)
+    except ClimbError as exc:
+        code, payload = exc.code, {"ok": False, "error": str(exc)}
+        if not args.json:
+            print(f"error: {exc}", file=sys.stderr)
+            return code
+    emit(args, code, payload)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -53,14 +53,14 @@ def errors(root: Path) -> list[str]:
 
 def test_repo_is_valid():
     assert vs.validate(ROOT) == []
-    assert len(vs.skill_dirs(ROOT)) == 21
+    assert len(vs.skill_dirs(ROOT)) == 22
 
 
 def test_cli_ok():
     cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py")]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert "21 skills valid" in proc.stdout
+    assert "22 skills valid" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -132,7 +132,7 @@ def test_link_to_non_dependency_sibling_rejected(repo: Path):
 def test_link_to_declared_dependency_allowed():
     assert vs.check_links(ROOT / "skills/full-stop", ("full-send",)) == []
     assert vs.check_links(ROOT / "skills/full-stop", ()) != []
-    assert vs.check_links(ROOT / "skills/epic", ("prove",)) == []
+    assert vs.check_links(ROOT / "skills/epic", ("prove", "hill-climb")) == []
     assert any("references/full-auto.md" in e for e in vs.check_links(ROOT / "skills/epic", ()))
 
 
