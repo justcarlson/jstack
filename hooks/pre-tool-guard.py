@@ -58,9 +58,20 @@ SCHEDULE_REASON = (
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
 
 DEFAULT_BRANCHES = frozenset({"main", "master"})
-SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su"})
-WRAPPERS = frozenset({"env", "command", "exec", "sudo", "nohup", "time", "nice", "builtin", "doas", "timeout", "stdbuf"})
-OPERATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "\n"})
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "sc-remote", "mosh"})
+WRAPPERS = frozenset({"env", "command", "exec", "sudo", "nohup", "time", "nice", "builtin", "doas", "timeout", "stdbuf", "xargs"})
+OPERATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "()", "\n", ";;", ";&", ";;&"})
+# Compound-command keywords and negation. Only a leading one is skipped, so `echo do gh` stays text.
+KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "do", "done", "while", "until", "{", "}", "!"})
+DEFAULT_VALUE_FLAGS = frozenset({"-u", "--unset", "-C", "--chdir", "-g", "-n", "-p", "-s", "-k"})
+WRAPPER_VALUE_FLAGS = {
+    "xargs": frozenset({
+        "-I", "-J", "-L", "-n", "-P", "-d", "-E", "-s", "-a", "-R", "-S",
+        "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--max-chars", "--process-slot-var",
+    }),
+}
+MISE_COMMAND_VERBS = frozenset({"exec", "x"})
+MISE_GLOBAL_VALUE_FLAGS = frozenset({"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"})
 GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname"})
 # Runners that start `executor` or `acp-mcp-call` as a script or package.
 RUNNERS = frozenset({"node", "nodejs", "npx", "bunx", "pnpx", "uvx", "bun", "pnpm", "yarn", "deno", "tsx", "electron", "t3"})
@@ -156,13 +167,24 @@ def command_word(words: list[str]) -> list[str]:
     index = 0
     while index < len(words):
         word = words[index]
-        if ASSIGNMENT.match(word):
+        if ASSIGNMENT.match(word) or word in KEYWORDS:
             index += 1
+        elif word == "function":
+            index += 1
+            if index < len(words) and words[index] not in ("{", "("):
+                index += 1
+        elif word == "coproc":
+            index += 1
+            if index + 1 < len(words) and words[index + 1] in ("{", "(", "if", "for", "while", "until", "case"):
+                index += 1
+        elif os.path.basename(word) == "mise" and (rest := mise_command(words[index + 1 :])) is not None:
+            return command_word(rest)
         elif os.path.basename(word) in WRAPPERS:
             wrapper = os.path.basename(word)
+            value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, DEFAULT_VALUE_FLAGS)
             index += 1
             while index < len(words) and (words[index].startswith("-") or ASSIGNMENT.match(words[index])):
-                if words[index] in ("-u", "--unset", "-C", "--chdir", "-g", "-n", "-p", "-s", "-k"):
+                if words[index] in value_flags:
                     index += 1
                 index += 1
             if wrapper == "timeout" and index < len(words):
@@ -170,6 +192,30 @@ def command_word(words: list[str]) -> list[str]:
         else:
             break
     return words[index:]
+
+
+def mise_command(args: list[str]) -> list[str] | None:
+    """Words of the command that `mise exec|x ...` runs, or None when args are not an exec."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        if args[index] in MISE_GLOBAL_VALUE_FLAGS:
+            index += 1
+        index += 1
+    if index >= len(args) or args[index] not in MISE_COMMAND_VERBS:
+        return None
+    rest = args[index + 1 :]
+    for position, arg in enumerate(rest):
+        if arg == "--":
+            return rest[position + 1 :]
+        if arg in ("-c", "--command") and position + 1 < len(rest):
+            return ["sh", "-c", rest[position + 1]]
+        if arg.startswith("--command="):
+            return ["sh", "-c", arg.split("=", 1)[1]]
+    # No `--`: drop flags and `tool@version` specs; the rest is the command.
+    position = 0
+    while position < len(rest) and (rest[position].startswith("-") or "@" in rest[position]):
+        position += 1
+    return rest[position:]
 
 
 def wrapped_program(words: list[str]) -> int | None:

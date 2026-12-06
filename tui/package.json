@@ -1,6 +1,6 @@
 {
   "name": "jstack-tui",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "jstack tui: the terminal host for the shared UI logic.",
