@@ -37,6 +37,7 @@ const ClimbRow = Schema.Struct({
   status: Schema.String,
   stall_count: Schema.Number,
   kept_since_holdout: Schema.Number,
+  kept_since_simplify: Schema.Number,
 })
 const RungRow = Schema.Struct({
   id: Schema.String,
@@ -70,7 +71,7 @@ const decodeClimbsSync = Schema.decodeUnknownSync(Schema.Array(ClimbRow))
 const decodeOutcomeCountsSync = Schema.decodeUnknownSync(Schema.Array(OutcomeCount))
 
 const CLIMB_COLS =
-  "id, epic_id, title, charter_hash, goal, metric_name, metric_direction, mode, budget_rungs, holdout_cadence, status, stall_count, kept_since_holdout"
+  "id, epic_id, title, charter_hash, goal, metric_name, metric_direction, mode, budget_rungs, holdout_cadence, status, stall_count, kept_since_holdout, kept_since_simplify"
 const RUNG_COLS =
   "id, rung_index, lane, hypothesis, parent_rung_id, dev_score, dev_delta, secondary_metrics_json, complexity_delta, outcome, reason"
 
@@ -81,11 +82,11 @@ type Rung = typeof RungRow.Type
 export const stallLevelOf = (stall: number): string | null =>
   stall >= 10 ? "L3" : stall >= 6 ? "L2" : stall >= 3 ? "L1" : null
 
-const signals = (stall: number, keptSinceHoldout: number, cadence: number, kept: number) => ({
+const signals = (stall: number, keptSinceHoldout: number, cadence: number, keptSinceSimplify: number) => ({
   stallCount: stall,
   stallLevel: stallLevelOf(stall),
   holdoutDue: keptSinceHoldout >= cadence,
-  simplifyDue: kept > 0 && kept % SIMPLIFY_EVERY === 0,
+  simplifyDue: keptSinceSimplify >= SIMPLIFY_EVERY,
 })
 
 const finite = (value: number): boolean => Number.isFinite(value)
@@ -394,9 +395,12 @@ export class ClimbService extends Context.Service<
           }
           const counted = outcome !== "infra_error"
           const rungsUsed = used + (counted ? 1 : 0)
-          const kept = of("kept") + (outcome === "kept" ? 1 : 0)
           const stall = outcome === "kept" ? 0 : outcome === "reverted" ? climb.stall_count + 1 : climb.stall_count
           const sinceHoldout = climb.kept_since_holdout + (outcome === "kept" ? 1 : 0)
+          const sinceSimplify =
+            lane === "simplification" && outcome !== "infra_error"
+              ? 0
+              : climb.kept_since_simplify + (outcome === "kept" ? 1 : 0)
           const budgetExceeded = counted && rungsUsed >= climb.budget_rungs
           const status = budgetExceeded ? "budget_cap" : climb.status
           tx.exec(
@@ -417,9 +421,10 @@ export class ClimbService extends Context.Service<
             now,
           )
           tx.exec(
-            "UPDATE climbs SET stall_count = ?, kept_since_holdout = ?, status = ?, updated_at = ? WHERE id = ?",
+            "UPDATE climbs SET stall_count = ?, kept_since_holdout = ?, kept_since_simplify = ?, status = ?, updated_at = ? WHERE id = ?",
             stall,
             sinceHoldout,
+            sinceSimplify,
             status,
             now,
             input.climbId,
@@ -433,7 +438,7 @@ export class ClimbService extends Context.Service<
               outcome,
               status,
               rungsUsed,
-              ...signals(stall, sinceHoldout, climb.holdout_cadence, kept),
+              ...signals(stall, sinceHoldout, climb.holdout_cadence, sinceSimplify),
               budgetExceeded,
             },
           } as const
@@ -496,7 +501,7 @@ export class ClimbService extends Context.Service<
           picked.push(best)
           taken.set(best.rung.lane, (taken.get(best.rung.lane) ?? 0) + 1)
         }
-        const sig = signals(climb.stall_count, climb.kept_since_holdout, climb.holdout_cadence, kept.length)
+        const sig = signals(climb.stall_count, climb.kept_since_holdout, climb.holdout_cadence, climb.kept_since_simplify)
         // Stalled searches rotate which lane leads, as the Wave 1 engine does.
         const offset = Math.trunc(climb.stall_count / 3) % LANES.length
         const rotated = [...LANES.slice(offset), ...LANES.slice(0, offset)]
@@ -542,11 +547,13 @@ export class ClimbService extends Context.Service<
         if (onClimb.length === 0) {
           return yield* new NotFoundError({ entity: "rung", id: input.rungId, message: `no rung ${input.rungId} on climb ${input.climbId}` })
         }
-        const gap =
-          input.devDelta > 0 ? (input.devDelta - input.holdoutDelta) / Math.max(Math.abs(input.devDelta), 1e-9) : 0
+        // Deltas are raw signed `new - baseline`; normalize so a positive gain is an improvement on either direction.
+        const sign = climb.metric_direction === "maximize" ? 1 : -1
+        const devGain = sign * input.devDelta
+        const holdoutGain = sign * input.holdoutDelta
+        const gap = devGain > 0 ? (devGain - holdoutGain) / Math.max(Math.abs(devGain), 1e-9) : 0
         const alert =
-          input.criticVerdict === "fail" ||
-          (input.devDelta > 0 && (input.holdoutDelta <= 0 || gap > input.goodhartThreshold))
+          input.criticVerdict === "fail" || (devGain > 0 && (holdoutGain <= 0 || gap > input.goodhartThreshold))
         const holdoutId = yield* store.newId
         const now = yield* store.stamp
         const status = alert && !FINISHED.includes(climb.status) ? "goodhart_alert" : climb.status
@@ -616,7 +623,7 @@ export class ClimbService extends Context.Service<
           infraErrorCount: t.infraError,
           baselineScore: first === undefined ? null : first.dev_score - first.dev_delta,
           bestScore: keptScores.length === 0 ? null : best,
-          ...signals(climb.stall_count, climb.kept_since_holdout, climb.holdout_cadence, t.kept),
+          ...signals(climb.stall_count, climb.kept_since_holdout, climb.holdout_cadence, climb.kept_since_simplify),
           frontierSize: front.size,
           laneStats: laneStatsOf(rungs),
           scores: counted.map((r) => r.dev_score),

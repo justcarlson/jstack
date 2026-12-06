@@ -29,9 +29,7 @@ describe("ClimbService", () => {
   it.effect("start_climb refuses a bad direction, mode and budget", () => Effect.gen(function* () {
       const climbs = yield* ClimbService
       const bad = [{ metricDirection: "up" }, { mode: "random" }, { budgetRungs: 0 }, { title: " " }]
-      for (const patch of bad) {
-        expect(yield* climbs.start({ ...charter, ...patch }).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidInputError" })
-      }
+      for (const patch of bad) expect(yield* climbs.start({ ...charter, ...patch }).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidInputError" })
       expect((yield* climbs.start(charter)).status).toBe("active")
     }).pipe(Effect.provide(world())))
 
@@ -39,17 +37,15 @@ describe("ClimbService", () => {
       const climbs = yield* ClimbService
       const { climbId } = yield* climbs.start(charter)
       expect(yield* climbs.record(rung(climbId, 5, "kept", "nope")).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidInputError" })
-      const infra = yield* climbs.record(rung(climbId, 9, "infra_error"))
-      expect([infra.rungsUsed, infra.stallCount]).toEqual([0, 0])
-      const reverted = yield* climbs.record(rung(climbId, 9, "reverted"))
-      expect([reverted.rungsUsed, reverted.stallCount]).toEqual([1, 1])
+      expect(yield* climbs.record(rung(climbId, 9, "infra_error"))).toMatchObject({ rungsUsed: 0, stallCount: 0 })
+      expect(yield* climbs.record(rung(climbId, 9, "reverted"))).toMatchObject({ rungsUsed: 1, stallCount: 1 })
       yield* climbs.record(rung(climbId, 4))
       const last = yield* climbs.record(rung(climbId, 3))
       expect([last.status, last.budgetExceeded]).toEqual(["budget_cap", true])
       expect(yield* climbs.record(rung(climbId, 2)).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidInputError" })
     }).pipe(Effect.provide(world())))
 
-  it.effect("select_frontier, trigger_holdout and climb_status agree on one climb", () => Effect.gen(function* () {
+  it.effect("select_frontier, trigger_holdout (minimize, signed deltas) and climb_status agree", () => Effect.gen(function* () {
       const climbs = yield* ClimbService
       expect(yield* climbs.status().pipe(Effect.flip)).toMatchObject({ _tag: "NotFoundError" })
       const { climbId } = yield* climbs.start({ ...charter, budgetRungs: 9 })
@@ -58,8 +54,8 @@ describe("ClimbService", () => {
       const picked = yield* climbs.select({ climbId, count: 1, exploration: 0.5 })
       expect([picked.parents.length, picked.frontierSize]).toEqual([1, 1])
       expect(yield* climbs.select({ climbId, count: 0, exploration: 0.5 }).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidInputError" })
-      const alert = yield* climbs.holdout({ climbId, rungId: a.rungId, devDelta: 5, holdoutDelta: -1, goodhartThreshold: 0.5, criticVerdict: "pass", notes: "" })
-      expect(alert.goodhartAlert).toBe(true)
+      const hold = (d: number, h: number) => climbs.holdout({ climbId, rungId: a.rungId, devDelta: d, holdoutDelta: h, goodhartThreshold: 0.5, criticVerdict: "pass", notes: "" })
+      expect([(yield* hold(-5, -4)).goodhartAlert, (yield* hold(5, 1)).goodhartAlert, (yield* hold(-5, 1)).goodhartAlert]).toEqual([false, false, true])
       const status = yield* climbs.status()
       expect([status.rungsUsed, status.bestScore, status.scores]).toEqual([2, 6, [8, 6]])
       expect(status.latestHoldout?.rungId).toBe(a.rungId)
@@ -75,14 +71,18 @@ describe("ClimbService", () => {
       expect([t.totalClimbs, t.activeClimbs, t.totalRungs, t.keptRungs, t.goodhartAlerts]).toEqual([1, 1, 3, 1, 0])
       expect(t.laneSuccessRates.find((l) => l.lane === "systems")).toMatchObject({ total: 3, kept: 1, keepRate: 0.5 })
     }).pipe(Effect.provide(world())))
+  it.effect("simplifyDue counts keeps since the last simplification rung", () => Effect.gen(function* () {
+      const climbs = yield* ClimbService
+      const { climbId } = yield* climbs.start({ ...charter, budgetRungs: 9, holdoutCadence: 99 })
+      for (let i = 0; i < 5; i++) yield* climbs.record(rung(climbId, 10 - i))
+      expect((yield* climbs.record(rung(climbId, 4))).simplifyDue).toBe(true)
+      expect((yield* climbs.record(rung(climbId, 9, "reverted", "simplification"))).simplifyDue).toBe(false)
+    }).pipe(Effect.provide(world())))
 })
 
 describe("climb view", () => {
   it("renderSparkline scales between the lowest and the highest score", () => {
-    expect(renderSparkline([])).toBe("")
-    expect(renderSparkline([4])).toBe("▄")
-    expect(renderSparkline([2, 2, 2])).toBe("▄▄▄")
-    expect(renderSparkline([1, 2, 3, 4, 5, 6, 7, 8])).toBe("▁▂▃▄▅▆▇█")
+    expect([[], [4], [2, 2, 2], [1, 2, 3, 4, 5, 6, 7, 8]].map(renderSparkline)).toEqual(["", "▄", "▄▄▄", "▁▂▃▄▅▆▇█"])
   })
 
   it.effect("c opens the Climb overlay and leaves the tab alone", () => Effect.gen(function* () {

@@ -117,18 +117,22 @@ const ClimbDef = Component.define({
 })
 
 export const ClimbLogic = ClimbDef.logic({
-  init: ($) => $.set({ open: false, loaded: false, error: null, climb: null }).run(LoadClimb.make()),
+  init: ($) => $.set({ open: false, loaded: false, error: null, climb: null }),
   update: {
     LoadedClimb: ($, { climb }) => $.evolve({ loaded: true, error: null, climb }),
     FailedLoad: ($, { reason }) => $.evolve({ loaded: true, error: reason }),
     RequestedRefresh: ($) => $.run(LoadClimb.make()),
-    ToggledOpen: ($) => $.evolve({ open: !$.model.open }),
+    ToggledOpen: ($) => ($.model.open ? $.evolve({ open: false }) : $.evolve({ open: true }).run(LoadClimb.make())),
   },
-  subscriptions: () => [
-    Subscription.make("climb-refresh", "10s", () =>
-      Stream.fromSchedule(Schedule.spaced("10 seconds")).pipe(Stream.map(() => ClimbMessage.RequestedRefresh())),
-    ),
-  ],
+  // Poll only while the overlay is open: a shut view makes no MCP calls.
+  subscriptions: ({ model }) =>
+    model.open
+      ? [
+          Subscription.make("climb-refresh", "10s", () =>
+            Stream.fromSchedule(Schedule.spaced("10 seconds")).pipe(Stream.map(() => ClimbMessage.RequestedRefresh())),
+          ),
+        ]
+      : [],
 })
 
 export const ClimbCommands = Layer.mergeAll(LoadClimb.layer)

@@ -212,7 +212,12 @@ export const ClimbScreen = OpenTui.component(ClimbLogic)
     subscriptions: ({ model }) => [
       OpenTuiSubscription.shortcuts([
         { key: "c", message: ClimbMessage.ToggledOpen() },
-        ...(model.open ? [{ key: "escape", message: ClimbMessage.ToggledOpen() }] : []),
+        ...(model.open
+          ? [
+              { key: "escape", message: ClimbMessage.ToggledOpen() },
+              { key: "f", message: ClimbMessage.RequestedRefresh() },
+            ]
+          : []),
       ]),
     ],
     view: (h, model) => {

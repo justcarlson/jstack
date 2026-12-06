@@ -148,8 +148,8 @@ export const SelectFrontierInput = object({
 export const TriggerHoldoutInput = object({
   climb_id: string(),
   rung_id: string(),
-  dev_delta: number(),
-  holdout_delta: number(),
+  dev_delta: number({ description: "Signed dev score delta, new minus baseline. The climb's metric_direction says which sign improves." }),
+  holdout_delta: number({ description: "Signed holdout score delta, new minus baseline. The climb's metric_direction says which sign improves." }),
   goodhart_threshold: number({ description: "Largest tolerated relative gap." }).default(0.5),
   critic_verdict: string({ description: "pass or fail." }).default("pass"),
   notes: string().default(""),
