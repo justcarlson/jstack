@@ -52,6 +52,10 @@ def self_test(data: dict) -> list[str]:
             errors.append(f"{sc['id']}: Main loads only {SKILL} (progressive disclosure)")
     if [s["id"] for s in data["scenarios"] if s.get("layer") == "main"] != ["H1"]:
         errors.append("H1 must be the only Main-layer scenario")
+    for rel in ("skills/hill-climb/scripts/climb.py", "scripts/climb.py"):
+        out = mock_result(data, data["scenarios"][0], "read_file", {"path": rel}, 1)
+        if not out.startswith("#!/usr/bin/env python3"):
+            errors.append(f"mock_result failed to read {rel}")
     return errors
 
 
@@ -61,12 +65,14 @@ READABLE = (".md", "scripts/climb.py")
 
 
 def mock_result(data: dict, sc: dict, name: str, args: dict, nth: int) -> str:
-    """Resolve read_file paths under skills/hill-climb too, and allow its .md files and climb.py."""
+    """Resolve read_file paths under repo root or skills/hill-climb, allowing .md and climb.py."""
     if name == "read_file":
         rel = str(args.get("path", ""))
-        target = (SKILL_DIR / rel).resolve()
-        if SKILL_DIR.resolve() in target.parents and target.is_file() and str(target).endswith(READABLE):
-            return target.read_text(encoding="utf-8")[: ee.MAX_FILE_CHARS]
+        skill_root = SKILL_DIR.resolve()
+        for base in (ee.ROOT, SKILL_DIR):
+            target = (base / rel).resolve()
+            if skill_root in target.parents and target.is_file() and target.as_posix().endswith(READABLE):
+                return target.read_text(encoding="utf-8")[: ee.MAX_FILE_CHARS]
     return _mock_result(data, sc, name, args, nth)
 
 

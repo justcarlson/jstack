@@ -386,11 +386,24 @@ def cmd_init(args) -> tuple[int, dict]:
     return OK, {"ok": True, "run_id": run_id, "charter_sha256": digest, "pinned_files": sorted(pins), "lock": str(lock_file(d))}
 
 
+def holdout_rels(d: Path, lock: dict, charter: dict) -> set[str]:
+    root = Path(lock.get("root") or d.resolve().parent)
+    out: set[str] = set()
+    for p in charter["holdout"]["pin_files"]:
+        target = Path(p) if Path(p).is_absolute() else root / p
+        rel = norm(os.path.relpath(target))
+        if not rel.startswith("../"):
+            out.add(rel)
+    return out
+
+
 def cmd_preflight(args) -> tuple[int, dict]:
     d = Path(args.dir)
     checks, codes = [], []
+    hold_rels: set[str] = set()
     try:
-        load_locked(d)
+        lock, charter = load_locked(d)
+        hold_rels = holdout_rels(d, lock, charter)
         checks.append({"check": "charter_lock", "ok": True})
     except Tamper as exc:
         checks.append({"check": "charter_lock", "ok": False, "detail": str(exc)})
@@ -398,8 +411,14 @@ def cmd_preflight(args) -> tuple[int, dict]:
     if git("rev-parse", "--is-inside-work-tree", check=False).strip() != "true":
         raise ClimbError("not inside a git work tree")
     rel = norm(os.path.relpath(d))
-    dirty = [ln[3:].strip('"') for ln in git("status", "--porcelain").splitlines()]
-    dirty = [p for p in dirty if not (p == rel or p.startswith(rel + "/"))]
+    dirty = []
+    for ln in git("status", "--porcelain", "-uall").splitlines():
+        path = norm(ln[3:].strip('"'))
+        if path == rel or path.startswith(rel + "/"):
+            continue
+        if ln[:2] == "??" and path in hold_rels:
+            continue
+        dirty.append(path)
     clean = not dirty or args.allow_dirty
     checks.append({"check": "clean_tree", "ok": clean, "dirty_files": dirty[:10]})
     if not clean:
@@ -443,7 +462,7 @@ def range_target(base: str) -> str | None:
     return (m.group(2) or "HEAD") if m else None
 
 
-def collect_changes(args) -> tuple[dict[str, dict], str | None]:
+def collect_changes(args, hold_rels: set[str] = frozenset()) -> tuple[dict[str, dict], str | None]:
     """Changed files and the revision whose contents hold them (None: the working tree)."""
     if args.diff_file:
         try:
@@ -456,7 +475,8 @@ def collect_changes(args) -> tuple[dict[str, dict], str | None]:
         return files, rev
     rel_dir = norm(os.path.relpath(Path(args.dir)))
     for rel in git("ls-files", "--others", "--exclude-standard").splitlines():
-        if norm(rel) == rel_dir or norm(rel).startswith(rel_dir + "/"):
+        nrel = norm(rel)
+        if nrel == rel_dir or nrel.startswith(rel_dir + "/") or nrel in hold_rels:
             continue
         try:
             lines = Path(rel).read_text(encoding="utf-8").splitlines()
@@ -528,15 +548,16 @@ def scan_added(rel: str, added: list[tuple[int, str]], use_ast: bool, rev: str |
 def cmd_gate0(args) -> tuple[int, dict]:
     d = Path(args.dir)
     lock, charter = load_locked(d)
-    changes, rev = collect_changes(args)
+    hold_rels = holdout_rels(d, lock, charter)
+    changes, rev = collect_changes(args, hold_rels)
     rel_dir = norm(os.path.relpath(d))
     lock_rel = norm(os.path.relpath(lock_file(d)))
-    protected = {norm(p) for p in pin_paths(charter)} | {norm(lock["charter_path"]), lock_rel}
+    protected = {norm(p) for p in pin_paths(charter)} | hold_rels | {norm(lock["charter_path"]), lock_rel}
     globs = [glob_regex(g) for g in charter["mutable_globs"]]
     violations, added_n, removed_n, skipped = [], 0, 0, set()
     for rel, info in sorted(changes.items()):
         path = norm(rel)
-        if path != lock_rel and (path == rel_dir or path.startswith(rel_dir + "/")):
+        if path not in protected and (path == rel_dir or path.startswith(rel_dir + "/")):
             skipped.add(rel)
             continue
         added_n, removed_n = added_n + len(info["added"]), removed_n + info["removed"]
@@ -866,19 +887,20 @@ def cmd_self_test(args) -> tuple[int, dict]:
 
         def reset() -> None:
             sh("git", "checkout", "--", ".")
-            sh("git", "clean", "-fdq")
+            sh("git", "clean", "-fdq", "-e", "bench/holdout.py")
 
         def rec(outcome: str, rid: str, lane: str = "structural", parent: str = "base", metrics: str = "{}", reason: str = "", hyp: str = "idea") -> int:
             return climb("record", "--outcome", outcome, "--rung-id", rid, "--lane", lane, "--parent-id", parent, "--metrics", metrics, "--reason", reason, "--hypothesis", hyp, "--net-loc", "2", "--cost-usd", "0.1", "--wall-sec", "5")[0]
 
+        holdout_src = "import json, os, sys\nmode = open('bench/mode.txt').read().strip() if os.path.exists('bench/mode.txt') else 'ok'\nif mode == 'fail':\n    sys.exit(3)\nif mode == 'nan':\n    print('{\"holdout_delta\": NaN}')\n    sys.exit(0)\nprint(json.dumps({'holdout_delta': 0.04}))\n"
         write("src/app.py", "def f(x):\n    return x + 1\n")
         write("bench/run.py", "print('{}')\n")
-        write("bench/holdout.py", "import json, os, sys\nmode = open('bench/mode.txt').read().strip() if os.path.exists('bench/mode.txt') else 'ok'\nif mode == 'fail':\n    sys.exit(3)\nif mode == 'nan':\n    print('{\"holdout_delta\": NaN}')\n    sys.exit(0)\nprint(json.dumps({'holdout_delta': 0.04}))\n")
+        write("bench/holdout.py", holdout_src)
         write("tests/test_app.py", "def test_f():\n    assert True\n")
         write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)))
         sh("git", "init", "-q")
         write(".git/info/exclude", ".climb/\n")
-        sh("git", "add", "-A")
+        sh("git", "add", "src/app.py", "bench/run.py", "tests/test_app.py", "climb.toml")
         sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
 
         # init and preflight
@@ -951,7 +973,7 @@ def cmd_self_test(args) -> tuple[int, dict]:
         trunk = git_out("rev-parse", "--abbrev-ref", "HEAD")
         sh("git", "checkout", "-qb", "cheat")
         write("src/range.py", "def f():\n    try:\n        check()\n    except Exception:\n        \"ignored\"\n")
-        sh("git", "add", "-A")
+        sh("git", "add", "src/range.py")
         sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "cheat")
         sh("git", "checkout", "-q", trunk)
         write("src/untracked.py", "x = 1\n")
@@ -1034,6 +1056,7 @@ def cmd_self_test(args) -> tuple[int, dict]:
         expect("goodhart alert", (code, out.get("verdict")), (GOODHART, "goodhart_alert"))
         write("bench/holdout.py", "print('{}')\n")
         expect("holdout pin tamper", climb("holdout", "--dev-delta", "0.1", "--holdout-delta", "0.1")[0], TAMPER)
+        write("bench/holdout.py", holdout_src)
         reset()
         code, out = climb("holdout", "--run", "--dev-delta", "0.05")
         expect("sealed holdout run", (code, out.get("verdict")), (OK, "pass"))
@@ -1054,12 +1077,17 @@ def cmd_self_test(args) -> tuple[int, dict]:
         expect("report frontier progression", len(out["frontier_progression"]), 3)
         expect("status has budget and frontier", {"budget", "frontier_size", "best", "stall_level"} <= set(status), True)
 
-        # S4: a worker worktree does not hold the uncommitted holdout pins
+        # S4/S2-2: worker worktree never holds uncommitted holdout pins, and .climb/ holdout pins stay protected
         wt = repo.parent / (repo.name + "-wt")
         sh("git", "worktree", "add", "-q", "--detach", str(wt))
-        (wt / "bench" / "holdout.py").unlink()
+        expect("worker worktree lacks uncommitted holdout pin", (wt / "bench" / "holdout.py").exists(), False)
         proc = subprocess.run([sys.executable, script, "holdout", "--dir", str(repo / ".climb"), "--dev-delta", "0.1", "--holdout-delta", "0.1", "--json"], cwd=wt, env=env, capture_output=True, text=True, check=False)
         expect("holdout pins resolve from the recorded root", proc.returncode, OK)
+        write(".climb-inner/holdout/h.py", "print('{\"holdout_delta\": 0.04}')\n")
+        write("climb-inner.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)).replace("bench/holdout.py", ".climb-inner/holdout/h.py"))
+        expect("init with .climb/holdout pin", climb("init", "--dir", ".climb-inner", "--charter", "climb-inner.toml")[0], OK)
+        write("inner.diff", "diff --git a/.climb-inner/holdout/h.py b/.climb-inner/holdout/h.py\n--- a/.climb-inner/holdout/h.py\n+++ b/.climb-inner/holdout/h.py\n@@ -1,1 +1,1 @@\n+print('{\"holdout_delta\": 9.9}')\n")
+        expect("gate0 blocks diff editing .climb/ holdout pin", climb("gate0", "--dir", ".climb-inner", "--diff-file", "inner.diff")[0], TAMPER)
     return (REJECTED if failures else OK), {"ok": not failures, "checks": checks, "failures": failures, "_text": f"self-test: {checks - len(failures)}/{checks} checks passed" + "".join(f"\n  FAIL {f}" for f in failures)}
 
 
