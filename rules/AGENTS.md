@@ -7,5 +7,6 @@ Always on while the jstack plugin is enabled.
 - Never edit GitHub rulesets or branch protection from an agent session.
 - Never run `gh auth token` or `--show-token`.
 - For a wait of many minutes, use T3 `schedule_task`. For PR monitoring, use `watch_pull_request`. Do not use Antigravity's native `schedule`.
+- Never settle or archive your own active thread. Settle only a worker thread this workflow launched, after its PR merged and `t3_thread_read` is clean.
 - A push changes the head. Run `proof-pack.py verify` again before you stop or merge.
 - Review findings go in the PR body under `## Review ledger`.

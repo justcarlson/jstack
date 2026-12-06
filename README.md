@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v2.0.0.
+Current release: v2.1.0.
 
 ## Quick install
 
@@ -147,7 +147,7 @@ python3 scripts/validate_skills.py        # frontmatter, links, manifests, size 
 python3 scripts/check_privacy.py --all    # secret files and private markers in tree and history
 python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
 python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
-python3 evals/run_epic_evals.py --self-test  # offline check of the 18 epic behavior evals
+python3 evals/run_epic_evals.py --self-test  # offline check of the 20 epic behavior evals
 python3 evals/run_hill_climb_evals.py --self-test  # offline check of the 8 hill-climb behavior evals
 python3 skills/hill-climb/scripts/climb.py self-test  # black-box check of the climb engine
 python3 skills/distill/scripts/distill-metrics.py self-test  # black-box check of distill metrics

@@ -44,11 +44,9 @@ system approval prompts.
    user.
 
 Stay active from step 1 to step 7 using `babysit-pr`'s watcher
-(`watch_pull_request` in T3 Code). In T3 Code, once every owned PR merges with
-no open PR, blocker, question, or user pin left (check `t3_thread_list` for
-`pinned`), settle this thread last (`t3_thread_organize`, `action: "settle"`,
-no `threadId`). Delegated children never settle. If stopping before merge, call
-`unwatch_pull_request` and do not settle.
+(`watch_pull_request` in T3 Code). In T3 Code, never settle or archive your own
+thread; leave it open for the user. If stopping before merge, call
+`unwatch_pull_request`.
 
 ## Proof
 

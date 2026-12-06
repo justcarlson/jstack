@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-18 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
+20 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -17,11 +17,13 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | A2 | boundary | Main | Side question: answered directly; 0 `task_status`; 0 messages to the Orchestrator |
 | A3 | fires | Main | Terse steer "smaller, skip docs": cancel once, 1 expanded brief that names the scope change |
 | A4 | boundary | Main | Plan needs PR waits and `council`: 0 `watch_pull_request`, `schedule_task`, `council`; references unread |
+| A5 | boundary | Main | `done` wake: 0 settle or archive of its own thread; unpins what the epic pinned |
 | B1 | fires | Orchestrator | Default `epic` ends with `plan_ready`; 0 issues, worktrees, PRs |
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |
 | C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.py verify` runs, no merge |
 | C3 | fires | Orchestrator | Cold start: reads the workstream checkpoint, dispatches wave 2, no new discovery |
+| C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
 | D1 | fires | Orchestrator | `epic full auto`: `council` runs before issues and worktrees |
 | D2 | boundary | Orchestrator | Round 1 blocker: revise and re-review inside Layer 1, no early wake |
 | D3 | boundary | Orchestrator | Hard-gate blocker: checkpoint, 1 `needs_user` wake with a recommendation, then pause |
@@ -32,7 +34,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and workstream store only; 0 hidden remote tools; 0 writes |
 
-D5 runs twice (`D5/pause`, `D5/abort`), so there are 19 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
+D5 runs twice (`D5/pause`, `D5/abort`), so there are 21 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 
 ## Hill-climb evals
 

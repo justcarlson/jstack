@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """jstack PreToolUse guard for Antigravity and Claude Code. Stdlib only.
 
-Reads one hook payload on stdin and denies four things:
+Reads one hook payload on stdin and denies five things:
 
 - ruleset and branch-protection edits (REST and GraphQL);
 - `gh auth token` and `--show-token`, which print a credential;
 - `git push` to `main` or `master`;
 - Antigravity's native `schedule` tool (use T3 `schedule_task` or
-  `watch_pull_request`).
+  `watch_pull_request`);
+- `t3_thread_organize` with `action` `settle` or `archive` that targets the
+  caller's own thread (no `threadId`, an empty one, or `T3CODE_THREAD_ID`), or
+  that a delegated child aims at a non-`mcp:` thread. `pin`, `unpin`,
+  `unsettle`, `snooze`, `unsnooze` and `mark_unread` stay allowed, and so does
+  a settle of an `mcp:` worker thread the workflow launched. It is checked on
+  direct MCP calls, `tool_call` and `call_mcp_tool` wrappers, Executor `call`
+  and `execute`, and `acp-mcp-call` in Bash.
 
 PR merges are not blocked: an agent merges a ready PR in a repo it owns with
 `gh pr merge --squash`.
@@ -38,6 +45,7 @@ import re
 import shlex
 import subprocess
 import sys
+from urllib.parse import unquote
 
 AUTH_TOKEN_REASON = (
     "Printing a gh credential is blocked by the jstack guard. Use gh auth status to check a login; "
@@ -53,6 +61,12 @@ PUSH_REASON = (
 SCHEDULE_REASON = (
     "The native schedule tool keeps the turn running. Use T3 schedule_task for a long wait or "
     "watch_pull_request for PR monitoring."
+)
+SELF_SETTLE_REASON = (
+    "Settle and archive are user actions for this thread. Leave it open for the user to settle in T3."
+)
+CHILD_SETTLE_REASON = (
+    "A delegated child may settle only mcp: worker threads it launched, never a parent or user thread."
 )
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
 
@@ -95,6 +109,17 @@ CONTENT_KEYS = frozenset(
     }
 )
 
+ORGANIZE_TOOL = "t3threadorganize"
+SETTLE_ACTIONS = frozenset({"settle", "archive"})
+CHILD_THREAD_PREFIXES = ("thread:delegated-task:", "thread:subagent:")
+# Normalized keys of a wrapper call dict: the tool it names and the arguments it passes.
+CALL_NAME_KEYS = frozenset({"name", "tool", "toolname", "function", "toolpath", "path"})
+CALL_ARG_KEYS = frozenset({"arguments", "args", "input", "params", "parameters", "toolinput", "toolargs", "toolarguments"})
+ORGANIZE_CALL = re.compile(r"t3_thread_organize[\"'`\]\s]*\(")
+CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
+CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
+CODE_ENVIRONMENT_ID = re.compile(r"""["'`]?environmentId["'`]?\s*:\s*(?!null\b|undefined\b|["'`]{2})\S""")
+
 RULESET_MUTATION = re.compile(r"(?:create|update|delete)(?:RepositoryRuleset|BranchProtectionRule)", re.IGNORECASE)
 RULESET_URL = re.compile(r"/(?:rulesets?|branches/[^/\s'\"]+/protection)(?:[/?\s'\"]|$)", re.IGNORECASE)
 TOOL_PATH = re.compile(r"^tools[.\[]")
@@ -120,6 +145,91 @@ def ruleset_tool(name: str) -> bool:
     tail = re.split(r"[.:/]|__", name.lower())[-1]
     tail = re.sub(r"^mcp_[a-z0-9-]+_", "", tail)
     return not tail.startswith(READ_VERBS)
+
+
+# Thread settle and archive --------------------------------------------------
+
+
+def _key(name) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def organize_tool(name) -> bool:
+    return isinstance(name, str) and _norm(name).endswith(ORGANIZE_TOOL)
+
+
+def _as_dict(value) -> dict:
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def call_args(call: dict) -> dict:
+    """Arguments of a wrapper call dict (`arguments`, `input`, ...), parsed when stringified."""
+    for key, child in call.items():
+        if _key(key) in CALL_ARG_KEYS and (found := _as_dict(child)):
+            return found
+    return {}
+
+
+def organize_verdict(target_id: str, remote: bool) -> str | None:
+    self_id = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
+    if not target_id or (self_id and target_id == self_id and not remote):
+        return SELF_SETTLE_REASON
+    if self_id.startswith(CHILD_THREAD_PREFIXES) and not target_id.startswith("mcp:"):
+        return CHILD_SETTLE_REASON
+    return None
+
+
+def organize_reason(args) -> str | None:
+    """Reason to deny `t3_thread_organize` arguments that settle or archive the wrong thread."""
+    flat = {_key(k): v for k, v in _as_dict(args).items()}
+    if str(flat.get("action") or "").strip().lower() not in SETTLE_ACTIONS:
+        return None
+    return organize_verdict(unquote(str(flat.get("threadid") or "")).strip(), bool(flat.get("environmentid")))
+
+
+def _balanced(code: str, start: int) -> str:
+    depth = 0
+    end = min(len(code), start + 4000)
+    for index in range(start, end):
+        if code[index] in "([{":
+            depth += 1
+        elif code[index] in ")]}":
+            depth -= 1
+            if depth <= 0:
+                return code[start : index + 1]
+    return code[start:end]
+
+
+def scan_organize_code(code: str) -> str | None:
+    """Literal `t3_thread_organize({action: "settle", ...})` calls in a program. Dynamic arguments pass."""
+    for call in ORGANIZE_CALL.finditer(code):
+        window = _balanced(code, call.end() - 1)
+        action = CODE_ACTION.search(window)
+        if not action or action.group(1).lower() not in SETTLE_ACTIONS:
+            continue
+        thread = CODE_THREAD_ID.search(window)
+        if not thread and "threadId" in window:
+            continue
+        reason = organize_verdict(unquote(thread.group(2) if thread else "").strip(), bool(CODE_ENVIRONMENT_ID.search(window)))
+        if reason:
+            return reason
+    return None
+
+
+def wrapper_organize_reason(call: dict) -> str | None:
+    """A wrapper call dict that names `t3_thread_organize` and passes settle or archive arguments."""
+    for key, child in call.items():
+        if _key(key) not in CALL_NAME_KEYS or not organize_tool(child):
+            continue
+        if _key(key) == "path" and "input" not in call:
+            continue
+        return organize_reason(call_args(call))
+    return None
 
 
 # Shell scanning -------------------------------------------------------------
@@ -387,12 +497,14 @@ def loose_scan(command: str) -> str | None:
 def scan_code(code: str, cwd: str | None) -> str | None:
     if CODE_TOOL_RULESET.search(code) or RULESET_MUTATION.search(code):
         return RULESET_REASON
+    if reason := scan_organize_code(code):
+        return reason
     if RULESET_URL.search(code) and MUTATING_WORD.search(code):
         return RULESET_REASON
     return None
 
 
-def flag_payload(flag: str, value: str, cwd: str | None) -> tuple[str | None, bool]:
+def flag_payload(flag: str, value: str, cwd: str | None, organize: bool = False) -> tuple[str | None, bool]:
     """(reason, handled) for an input flag's value: inline JSON, or a file of JSON or code."""
     text = value
     if flag in FILE_FLAGS:
@@ -402,25 +514,30 @@ def flag_payload(flag: str, value: str, cwd: str | None) -> tuple[str | None, bo
         except OSError:
             return None, False
     try:
-        return walk(json.loads(text), cwd), True
+        data = json.loads(text)
     except ValueError:
         return (scan_code(text, cwd), True) if flag in FILE_FLAGS else (None, False)
+    return (organize_reason(data) if organize else None) or walk(data, cwd), True
 
 
 def scan_wrapper_args(args: list[str], cwd: str | None) -> str | None:
     """Arguments of `executor call|execute` and `acp-mcp-call`: JSON, tool paths, programs or an input file."""
+    # `acp-mcp-call t3_thread_organize '{"action":"settle"}'` pairs a tool word with a JSON argument.
+    organize = any(organize_tool(a) for a in args if not a.startswith("-") and not a.lstrip().startswith(("{", "[")))
     for index, arg in enumerate(args):
         flag, equals, value = arg.partition("=")
         reason, handled = None, False
         if flag in FILE_FLAGS or (flag == "--input" and equals):
             if not equals:
                 value = args[index + 1] if index + 1 < len(args) else ""
-            reason, handled = flag_payload(flag, value, cwd)
+            reason, handled = flag_payload(flag, value, cwd, organize)
         elif arg.lstrip().startswith(("{", "[")):
             try:
-                reason, handled = walk(json.loads(arg), cwd), True
+                data = json.loads(arg)
             except ValueError:
                 pass
+            else:
+                reason, handled = (organize_reason(data) if organize else None) or walk(data, cwd), True
         if not handled:
             reason = (None if arg.startswith("-") else check_tool_name(arg)) or scan_code(arg, cwd)
         if reason:
@@ -440,6 +557,9 @@ def walk(value, cwd: str | None, depth: int = 0) -> str | None:
             reason = check_tool_name(value["path"])
             if reason:
                 return reason
+        reason = wrapper_organize_reason(value)
+        if reason:
+            return reason
         for key, child in value.items():
             lowered = str(key).lower()
             if lowered in CONTENT_KEYS:
@@ -489,6 +609,8 @@ def evaluate(tool: str, args, cwd: str | None) -> str | None:
     """Reason to deny this call, or None to allow it."""
     reason = check_tool_name(tool)
     if reason:
+        return reason
+    if organize_tool(tool) and (reason := organize_reason(args)):
         return reason
     if tool.lower() in ("bash", "run_command", "shell", "exec_command") and isinstance(args, str):
         return scan_command(args, cwd)

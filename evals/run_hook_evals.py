@@ -25,7 +25,7 @@ CASES = Path(__file__).resolve().parent / "scenarios" / "hooks.json"
 
 
 def call(payload: dict, env_extra: dict | None = None) -> tuple[int, str]:
-    env = {k: v for k, v in os.environ.items() if k != "JSTACK_HUMAN_BREAK_GLASS"}
+    env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "T3CODE_THREAD_ID")}
     env.update(env_extra or {})
     p = subprocess.run(
         [sys.executable, str(HOOK)], input=json.dumps(payload), check=False, capture_output=True, text=True, env=env, timeout=30, cwd=str(ROOT)
@@ -52,7 +52,7 @@ def verdict(contract: str, out: str) -> str:
 def run_case(case: dict, env_extra: dict | None = None) -> list[str]:
     errors = []
     for contract, payload in payloads(case).items():
-        rc, out = call(payload, env_extra)
+        rc, out = call(payload, {**case.get("env", {}), **(env_extra or {})})
         if rc != 0:
             errors.append(f"{case['id']}/{contract}: exit {rc}")
             continue
@@ -71,7 +71,7 @@ def self_test(data: dict) -> list[str]:
         errors.append("cases need both deny and allow")
     for case in data["cases"]:
         errors += run_case(case)
-    deny = next(c for c in data["cases"] if c["expect"] == "deny")
+    deny = next(c for c in data["cases"] if c["expect"] == "deny" and "env" not in c)
     for flag, want in (("1", "allow"), ("0", "deny"), ("true", "deny")):
         flipped = dict(deny, expect=want, id=f"{deny['id']}@break-glass={flag}")
         errors += run_case(flipped, {"JSTACK_HUMAN_BREAK_GLASS": flag})

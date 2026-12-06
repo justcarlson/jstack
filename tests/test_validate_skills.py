@@ -78,7 +78,7 @@ def test_cli_ok(repo: Path):
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "23 skills valid" in proc.stdout
-    assert "version 2.0.0" in proc.stdout
+    assert "version 2.1.0" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -175,7 +175,7 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 def test_root_plugin_json_is_the_reference(repo: Path):
     set_version(repo, "plugin.json", "3.0.0")
     found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
-    assert found and ".codex-plugin/plugin.json=2.0.0" in found[0]
+    assert found and ".codex-plugin/plugin.json=2.1.0" in found[0]
 
 
 def test_hook_configs_must_reference_existing_scripts(repo: Path):
