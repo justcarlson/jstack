@@ -456,7 +456,8 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         line = command[command.rfind("\n", 0, match.start()) + 1 :].split("\n", 1)[0]
         if STDIN_WRAPPER.search(line):
             stdin_docs.append(match.group(0).split("\n", 1)[1].rsplit("\n", 1)[0])
-        return ""
+        # Keep the rest of the header line: `cat <<EOF | acp-mcp-call tool -` pipes into a wrapper.
+        return re.sub(r"^<<-?\s*(['\"]?)(\w+)\1", "", head)
 
     text = HEREDOC.sub(heredoc, command)
     text = text.replace("`", " ; ").replace("$(", " ; ( ")
@@ -539,9 +540,15 @@ def scan_wrapper_args(args: list[str], cwd: str | None, stdin_docs: list[str] = 
     """Arguments of `executor call|execute` and `acp-mcp-call`: JSON, tool paths, programs or an input file."""
     # `acp-mcp-call t3_thread_organize '{"action":"settle"}'` pairs a tool word with a JSON argument.
     organize = any(organize_tool(a) for a in args if not a.startswith("-") and not a.lstrip().startswith(("{", "[")))
-    if organize and "-" in args:
+    if "-" in args or any(a.startswith("-") and a.endswith("=-") for a in args):
         for doc in stdin_docs:
-            if reason := organize_reason(doc):
+            try:
+                data = json.loads(doc)
+            except ValueError:
+                if reason := scan_code(doc, cwd):
+                    return reason
+                continue
+            if reason := (organize_reason(data) if organize else None) or walk(data, cwd):
                 return reason
     for index, arg in enumerate(args):
         flag, equals, value = arg.partition("=")
