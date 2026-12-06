@@ -121,8 +121,32 @@ def language_family(path: Path) -> str:
     return "clike"
 
 
-def strip_c_like(text: str) -> str:
-    """Replace C-style comments and string contents with spaces, preserving newlines."""
+REGEX_PREV_CHARS = frozenset("(,=:![&|?{};~+-*%^<>")
+REGEX_PREV_WORDS = frozenset(
+    {"return", "case", "throw", "in", "of", "typeof", "void", "delete", "yield", "await", "new", "else", "do"}
+)
+
+
+def _can_start_regex(out: list[str]) -> bool:
+    """True when a '/' at the current position can start a JS/TS regex literal."""
+    j = len(out) - 1
+    while j >= 0 and out[j] in " \t\r\n":
+        j -= 1
+    if j < 0:
+        return True
+    ch = out[j]
+    if ch in REGEX_PREV_CHARS:
+        return True
+    if ch.isalnum() or ch in "_$":
+        end = j + 1
+        while j >= 0 and (out[j].isalnum() or out[j] in "_$"):
+            j -= 1
+        return "".join(out[j + 1 : end]) in REGEX_PREV_WORDS
+    return False
+
+
+def strip_c_like(text: str, allow_regex: bool = False) -> str:
+    """Replace C-style comments, strings, and JS/TS regex bodies with spaces, preserving newlines."""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -141,6 +165,31 @@ def strip_c_like(text: str) -> str:
                     break
                 if text[i] == "\n":
                     out.append("\n")
+                i += 1
+            continue
+        if allow_regex and ch == "/" and nxt not in ("/", "*", "\n", "") and _can_start_regex(out):
+            out.append("/")
+            i += 1
+            in_class = False
+            while i < n:
+                c = text[i]
+                if c == "\n":
+                    out.append("\n")
+                    i += 1
+                    break
+                if c == "\\" and i + 1 < n and text[i + 1] != "\n":
+                    out.append("  ")
+                    i += 2
+                    continue
+                if c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    out.append("/")
+                    i += 1
+                    break
+                out.append(" ")
                 i += 1
             continue
         if ch in ('"', "'", "`"):
@@ -250,7 +299,7 @@ def analyze_file(repo: Path, rel: str) -> FileMetrics:
     if lang in ("py", "sh") or full.suffix.lower() in HASH_COMMENT_EXTS:
         cleaned = strip_hash_lang(raw, is_python=(lang == "py"))
     else:
-        cleaned = strip_c_like(raw)
+        cleaned = strip_c_like(raw, allow_regex=(lang == "ts"))
 
     loc = sum(1 for line in cleaned.splitlines() if line.strip())
     branches = len(BRANCH_PATTERNS[lang].findall(cleaned))
@@ -623,15 +672,21 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         assert py_m.slop_signals == 3, py_m
         checks += 1
 
-        # 5. Apostrophe inside JS regex literal does not swallow subsequent lines.
+        # 5. Apostrophe and backtick inside JS/TS regex literals do not swallow lines.
         rx_file = repo / "src" / "regex.ts"
         rx_file.write_text(
-            "const re = /can't/;\n"
-            "export function f(s: string) { if (re.test(s)) return 1; return 0; }\n",
+            "const re1 = /can't/;\n"
+            "const re2 = /[`]/;\n"
+            "const re3 = /(```|~~~)/;\n"
+            "export function f(s: string) {\n"
+            "  if (re1.test(s) && re2.test(s)) return 1;\n"
+            "  if (re3.test(s)) return 2;\n"
+            "  return 0;\n"
+            "}\n",
             encoding="utf-8",
         )
         rx_m = analyze_file(repo, "src/regex.ts")
-        assert rx_m.branches == 1, rx_m
+        assert rx_m.loc == 8 and rx_m.branches == 3, rx_m
         checks += 1
 
     print(f"ok: distill-metrics self-test passed ({checks} checks)")
