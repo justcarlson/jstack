@@ -26,15 +26,22 @@ export const TasteEvents = UiSchema.TaggedEnum({
 })
 
 export class LoadTaste extends Command.Service<LoadTaste>()("jstack/ui/LoadTaste", {
-  args: {},
+  args: { currentEpicId: Schema.NullOr(Schema.String) },
   success: TasteMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* ExecutorAppClient
-      return () =>
+      return ({ currentEpicId }) =>
         Effect.gen(function* () {
-          const epic = yield* client.epic
+          // A round waits on the epic at its taste step; else keep the epic on screen; else the newest active one.
+          const epics = yield* client.epics
+          const target =
+            epics.find((e) => e.stage === "taste_pick") ??
+            epics.find((e) => e.epicId === currentEpicId) ??
+            epics.find((e) => e.status !== "done") ??
+            epics[0]
+          const epic = target === undefined ? null : yield* client.epicStatus(target.epicId)
           const round = epic === null ? null : yield* client.tasteRound(epic.epicId)
           return { epic, round }
         }).pipe(
@@ -76,6 +83,8 @@ const TasteDef = Component.define({
     preview: PreviewScreen,
     steer: Schema.String,
     shipping: Schema.Boolean,
+    /** Why the last pick failed. A refresh never clears it: only a new pick, edit or send does. */
+    shipError: Schema.NullOr(Schema.String),
   }),
   message: TasteMessage,
   events: TasteEvents,
@@ -105,7 +114,8 @@ export const TasteLogic = TasteDef.logic({
       preview: "inbox",
       steer: "",
       shipping: false,
-    }).run(LoadTaste.make()),
+      shipError: null,
+    }).run(LoadTaste.make({ currentEpicId: null })),
   update: {
     LoadedTaste: ($, { epic, round }) => {
       const here = $.model.round
@@ -121,26 +131,28 @@ export const TasteLogic = TasteDef.logic({
       })
     },
     FailedLoad: ($, { reason }) => $.evolve({ loaded: true, error: reason }),
-    RequestedRefresh: ($) => ($.model.shipping ? $.model : $.run(LoadTaste.make())),
+    RequestedRefresh: ($) => ($.model.shipping ? $.model : $.run(LoadTaste.make({ currentEpicId: $.model.round?.epicId ?? null }))),
     FlippedPreview: ($) => $.evolve({ preview: (screen) => (screen === "inbox" ? "waves" : "inbox") }),
     SelectedCard: ($, { key }) =>
       !$.model.shipping && isOpen($.model.round) && $.model.round?.cards.some((c) => c.key === key) === true
-        ? $.evolve({ selected: key })
+        ? $.evolve({ selected: key, shipError: null })
         : $.model,
     MovedSelection: ($, { delta }) => {
       const cards = $.model.round?.cards ?? []
       if ($.model.shipping || !isOpen($.model.round) || cards.length === 0) return $.model
       const at = cards.findIndex((c) => c.key === $.model.selected)
       const next = (((at < 0 ? (delta > 0 ? -1 : 0) : at) + delta) % cards.length + cards.length) % cards.length
-      return $.evolve({ selected: cards[next]?.key ?? null })
+      return $.evolve({ selected: cards[next]?.key ?? null, shipError: null })
     },
-    ChangedSteer: ($, { note }) => ($.model.shipping ? $.model : $.evolve({ steer: note })),
+    // A blur fires `change` with the text `input` already took: that is not an edit.
+    ChangedSteer: ($, { note }) =>
+      $.model.shipping || note === $.model.steer ? $.model : $.evolve({ steer: note, shipError: null }),
     // The gallery locks while the write runs, so a second press cannot pick twice.
     RequestedShip: ($) => {
       const { round, epic, selected, shipping, steer } = $.model
       if (shipping || round === null || epic === null || selected === null || round.status !== "open") return $.model
-      return $.evolve({ shipping: true, error: null }).run(
-        PickTaste.make({ epicId: epic.epicId, roundId: round.roundId, variantKey: selected, steer: steer.trim() }),
+      return $.evolve({ shipping: true, error: null, shipError: null }).run(
+        PickTaste.make({ epicId: round.epicId, roundId: round.roundId, variantKey: selected, steer: steer.trim() }),
       )
     },
     ShippedTaste: ($, { round }) =>
@@ -151,7 +163,7 @@ export const TasteLogic = TasteDef.logic({
         // The server moves the epic to its first wave when it takes the pick.
         epic: (epic) => (epic === null ? epic : { ...epic, stage: "wave_running" }),
       }).emit(TasteEvents.PickedTaste()),
-    FailedShip: ($, { reason }) => $.evolve({ shipping: false, error: reason }),
+    FailedShip: ($, { reason }) => $.evolve({ shipping: false, shipError: reason }),
   },
   subscriptions: () => [
     Subscription.make("taste-refresh", "8s", () =>

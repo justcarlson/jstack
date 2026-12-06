@@ -60,7 +60,8 @@ import {
   WatchPrInput,
   WatchResult,
 } from "./schema"
-import { InvalidInputError } from "./errors"
+import { HumanGateRequiredError, InvalidInputError } from "./errors"
+import { verifyHumanOperator } from "./human-gate"
 import { Schema } from "effect"
 import { liveLayer, runJson, type JstackServices } from "./shell"
 import { type ExecutorCtx, EpicStore } from "./store"
@@ -142,7 +143,7 @@ export const createJstackApp = (options: JstackOptions) => {
     {
       input: OptionalEpicInput,
       output: Envelope,
-      description: "Show an epic with its stage, tasks and open decisions. Omit epic_id for the newest active epic.",
+      description: "Show an epic with its stage, tasks, open decisions and recent steer notes. Omit epic_id for the newest active epic.",
     },
     (ctx: Reads, input) =>
       reads(
@@ -311,26 +312,38 @@ export const createJstackApp = (options: JstackOptions) => {
       ),
   )
 
-  const resolveGate = mutation(
-    {
-      input: ResolveGateInput,
-      output: Envelope,
-      description: "A human clears or denies a gate.",
-      approval: always(),
-    },
-    (ctx: Writes, input) =>
-      writes(
-        ctx,
-        GateResult,
-        Effect.gen(function* () {
-          const store = yield* EpicStore
-          if (input.outcome !== "cleared" && input.outcome !== "denied") {
-            return yield* new InvalidInputError({ message: "outcome must be cleared or denied" })
-          }
-          return yield* store.resolveGate(input.decision_id, input.outcome, input.note)
-        }),
-      ),
-  )
+  /**
+   * A gate is cleared by a signed-in human only. The caller's personal operator tokens are hashed
+   * and compared with the app account `gateVerifier`; anyone else is denied, and a call that still
+   * reaches the handler (such as an approval a host left pending before this check existed) is refused there.
+   */
+  const makeResolveGate = (verifiedHuman: boolean) =>
+    mutation(
+      {
+        input: ResolveGateInput,
+        output: Envelope,
+        description: "A human clears or denies a gate.",
+        approval: () => (verifiedHuman ? "approved" : "denied"),
+      },
+      (ctx: Writes, input) =>
+        writes(
+          ctx,
+          GateResult,
+          Effect.gen(function* () {
+            if (!verifiedHuman) {
+              return yield* new HumanGateRequiredError({
+                decisionId: input.decision_id,
+                message: "Only a signed-in human operator can clear or deny a gate.",
+              })
+            }
+            const store = yield* EpicStore
+            if (input.outcome !== "cleared" && input.outcome !== "denied") {
+              return yield* new InvalidInputError({ message: "outcome must be cleared or denied" })
+            }
+            return yield* store.resolveGate(input.decision_id, input.outcome, input.note)
+          }),
+        ),
+    )
 
   const mergeGuarded = mutation(
     {
@@ -509,40 +522,47 @@ export const createJstackApp = (options: JstackOptions) => {
       ),
   )
 
-  return defineApp(requirements, {
-    tools: router({
-      start_epic: startEpic,
-      steer,
-      epic_status: epicStatus,
-      inbox,
-      report,
-      lint_pr: lintPr,
-      run_council: runCouncil,
-      record_council: recordCouncil,
-      watch_pr: watchPr,
-      advance_pr: advancePr,
-      submit_proof: submitProof,
-      complete_task: completeTask,
-      resolve_gate: resolveGate,
-      merge_guarded: mergeGuarded,
-      advance_epic: advanceEpic,
-      launch_taste_showcase: launchTasteShowcase,
-      pick_taste: pickTaste,
-      get_taste_round: getTasteRound,
-      list_epics: listEpics,
-      list_waves: listWaves,
-      claim_task: claimTask,
-      heartbeat_lease: heartbeatLease,
-      release_lease: releaseLease,
-      list_leases: listLeases,
-      record_hindsight_digest: recordHindsightDigest,
-    }),
-    workflows: {
-      epic_lifecycle: epicLifecycleWorkflow(advanceEpic),
-      taste_fanout: tasteFanoutWorkflow(launchTasteShowcase),
-    },
-    schedules: {
-      hindsight_digest: appCron({ expression: "15 4 * * *", timezone: "UTC" }, recordHindsightDigest, { window_days: 7 }),
-    },
+  return defineApp(requirements, async (ctx) => {
+    // App-scope work (a schedule, a webhook) has no caller, so `user` can be absent.
+    const verifiedHuman = await verifyHumanOperator(
+      (ctx.user?.accounts.humanOperator ?? []).map((a) => a.fields.token),
+      ctx.app.accounts.gateVerifier.fields.token,
+    )
+    return {
+      tools: router({
+        start_epic: startEpic,
+        steer,
+        status: epicStatus,
+        inbox,
+        hindsight_report: report,
+        lint_pr: lintPr,
+        run_council: runCouncil,
+        record_council: recordCouncil,
+        watch_pr: watchPr,
+        advance_pr: advancePr,
+        submit_proof: submitProof,
+        complete_task: completeTask,
+        resolve_gate: makeResolveGate(verifiedHuman),
+        merge_guarded: mergeGuarded,
+        advance_epic: advanceEpic,
+        launch_taste_showcase: launchTasteShowcase,
+        pick_taste: pickTaste,
+        get_taste_round: getTasteRound,
+        list_epics: listEpics,
+        list_waves: listWaves,
+        claim_task: claimTask,
+        heartbeat_lease: heartbeatLease,
+        release_lease: releaseLease,
+        list_leases: listLeases,
+        record_hindsight_digest: recordHindsightDigest,
+      }),
+      workflows: {
+        epic_lifecycle: epicLifecycleWorkflow(advanceEpic),
+        taste_fanout: tasteFanoutWorkflow(launchTasteShowcase),
+      },
+      schedules: {
+        hindsight_digest: appCron({ expression: "15 4 * * *", timezone: "UTC" }, recordHindsightDigest, { window_days: 7 }),
+      },
+    }
   })
 }

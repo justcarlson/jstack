@@ -15,9 +15,7 @@ const server = (answer: (tool: string) => unknown, opts: { sse?: boolean; expire
   const seen: Array<{ auth: string | null; session: string | null; method: string; path: string | undefined }> = []
   let expire = opts.expire === true
   const fetchImpl: FetchLike = async (_url, init) => {
-    const h = new Headers(init.headers)
-    const body = decodeBody(init.body)
-    const path = body.params?.arguments?.calls.path
+    const [h, body] = [new Headers(init.headers), decodeBody(init.body)], path = body.params?.arguments?.calls.path
     seen.push({ auth: h.get("authorization"), session: h.get("mcp-session-id"), method: body.method, path })
     if (body.method === "initialize") return json({ jsonrpc: "2.0", id: body.id, result: {} }, { "mcp-session-id": `s${seen.length}` })
     if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
@@ -54,24 +52,29 @@ describe("the live MCP client", () => {
       const stale = server(ok({ ok: false, error: { tag: "NotFoundError", message: "stale rev" } }))
       expect(yield* use(stale.fetchImpl, (c) => c.steer({ epicId: "e1", rev: 1, note: "n" })).pipe(Effect.flip)).toMatchObject({ _tag: "ClientError", message: "stale rev" })
       expect(yield* use(stale.fetchImpl, (c) => c.tasteRound("e1"))).toBeNull()
-      const gone = server((tool) => result(tool, false, { message: "no such tool" }))
-      expect(yield* use(gone.fetchImpl, (c) => c.inbox).pipe(Effect.flip)).toMatchObject({ message: "no such tool" }); const flip =(sc: unknown) => use(server(() => ({ structuredContent: sc })).fetchImpl, (c) => c.inbox).pipe(Effect.flip)
+      const flip = (sc: unknown) => use(server(() => ({ structuredContent: sc })).fetchImpl, (c) => c.inbox).pipe(Effect.flip)
+      expect(yield* use(server((tool) => result(tool, false, { message: "no such tool" })).fetchImpl, (c) => c.inbox).pipe(Effect.flip)).toMatchObject({ message: "no such tool" })
       expect(yield* Effect.all([flip({ status: "completed", execution: { ok: false, error: { message: "boom" } } }), flip({ status: "approval-required" })])).toMatchObject([{ message: "boom" }, { message: "Executor needs approval for this call." }])
       expect(yield* use(server((t) => ({ structuredContent: result(t, true, gate).structuredContent.execution.value })).fetchImpl, (c) => c.inbox)).toHaveLength(1) // bare, no `execution`
     }))
 
   it.effect("reads the epic through `status` and the digest through `hindsight_report`", () => Effect.gen(function* () {
-    const t = { id: "t", title: "T", status: "merged" }
     const values: Record<string, unknown> = {
-      list_epics: { epics: [{ epicId: "e1", status: "active" }] },
-      status: { epicId: "e1", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 3, tasks: [t], pendingDecisions: 2 },
+      list_epics: { epics: [{ epicId: "e1", title: "E", status: "active", stage: "wave_running" }] }, inbox: gate.value,
+      status: { epicId: "e1", title: "E", status: "active", stage: "wave_running", mode: "full_auto", rev: 3, tasks: [{ id: "t", title: "T", status: "merged" }], pendingDecisions: 2 },
       hindsight_report: { topCategories: [{ category: "c", count: 2 }], latestDigest: { digestId: "d", createdAt: "now", summary: "s" } },
     }
     const s = server((tool) => result(tool, true, { ok: true, value: values[tool] }))
     expect(yield* use(s.fetchImpl, (c) => c.epic)).toMatchObject({ epicId: "e1", rev: 3, tasksDone: 1, tasksTotal: 1, pendingDecisions: 2 })
     expect(yield* use(s.fetchImpl, (c) => c.hindsight)).toEqual([{ digestId: "d", createdAt: "now", title: "Nightly digest", summary: "s", categories: [{ category: "c", count: 2 }] }])
-    expect(s.seen.map((r) => r.path)).toEqual([undefined, undefined, "tools.jstack.list_epics", "tools.jstack.status", undefined, undefined, "tools.jstack.hindsight_report"])
+    expect(s.seen.map((r) => r.path)).toEqual([undefined, undefined, "tools.jstack.list_epics", "tools.jstack.inbox", "tools.jstack.status", undefined, undefined, "tools.jstack.hindsight_report"])
   }))
+
+  it.effect("a refused gate write points to the web UI, and other failures keep their own words", () => Effect.gen(function* () {
+      const resolve = (fetchImpl: FetchLike) => use(fetchImpl, (c) => c.resolveGate({ id: "g1", outcome: "cleared", note: "" })).pipe(Effect.flip)
+      for (const s of [server(() => ({ structuredContent: { status: "approval-required" } })), server(ok({ ok: false, error: { tag: "HumanGateRequiredError", message: "blocked: not a human" } })), server(ok({ ok: false, error: { tag: "HumanGateRequiredError", message: "Only a signed-in human operator can clear or deny a gate." } })), server(() => ({ structuredContent: { status: "completed", execution: { ok: false, error: { _tag: "HostToolBlocked" } } } }))]) expect(yield* resolve(s.fetchImpl)).toMatchObject({ message: expect.stringContaining("Soft Linen web UI") })
+      expect(yield* resolve(server(ok({ ok: false, error: { tag: "NotFoundError", message: "no such gate" } })).fetchImpl)).toMatchObject({ message: "no such gate" })
+    }))
 
   it.effect("--check sums up epic, inbox and digest, and reports a refusal as ok: false", () => Effect.gen(function* () {
       const run = (s: ReturnType<typeof server>) => checkLive.pipe(Effect.provide(clientLayer(live, s.fetchImpl)))
@@ -91,9 +94,9 @@ describe("client config", () => {
     }))
 
   it.effect("takes flag, then env, then file, and trims the token", () => Effect.gen(function* () {
-      const files = { "/cfg/host": "https://file\n", "/cfg/token": " from-file \n" }
-      expect(yield* resolveClientConfig(src({}, files))).toEqual({ kind: "live", host: "https://file", token: "from-file" })
-      expect(yield* resolveClientConfig(src({ env: { EXECUTOR_API_KEY: "key" }, argv: ["--host=https://flag"] }, files))).toEqual({ kind: "live", host: "https://flag", token: "key" })
-      expect(yield* resolveClientConfig(src({ env: { EXECUTOR_TOKEN: "t" } }, { "/cfg/config.json": '{"host":"https://json"}' }))).toEqual({ kind: "live", host: "https://json", token: "t" })
+      const files = { "/cfg/host": "https://file\n", "/cfg/token": " from-file \n" }, cfg = (host: string, token: string) => ({ kind: "live", host, token })
+      expect(yield* resolveClientConfig(src({}, files))).toEqual(cfg("https://file", "from-file"))
+      expect(yield* resolveClientConfig(src({ env: { EXECUTOR_API_KEY: "key" }, argv: ["--host=https://flag"] }, files))).toEqual(cfg("https://flag", "key"))
+      expect(yield* resolveClientConfig(src({ env: { EXECUTOR_TOKEN: "t" } }, { "/cfg/config.json": '{"host":"https://json"}' }))).toEqual(cfg("https://json", "t"))
     }))
 })

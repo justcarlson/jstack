@@ -17,13 +17,8 @@ const world = (replies: Array<string | ModelCallError>) => {
 }
 
 const pending = Effect.gen(function* () {
-  const store = yield* EpicStore
   const lifecycle = yield* EpicLifecycle
-  const { epicId } = yield* store.createEpic({
-    title: "e",
-    goal: "g",
-    tasks: [{ title: "screen", fileScope: ["app/ui"], surface: "ui" }],
-  })
+  const { epicId } = yield* (yield* EpicStore).createEpic({ title: "e", goal: "g", tasks: [{ title: "screen", fileScope: ["app/ui"], surface: "ui" }] })
   yield* lifecycle.advance(epicId, { kind: "approve_plan" })
   return { epicId, lifecycle, fanout: yield* TasteFanout }
 })
@@ -50,11 +45,7 @@ describe("TasteFanout", () => {
       const after = yield* lifecycle.view(epicId)
       expect([after.stage, after.wakeReason]).toEqual(["wave_running", null])
       expect(yield* Effect.flip(fanout.pick({ epicId, roundId: round.roundId, variantKey: "v01", steer: "" }))).toMatchObject({ _tag: "InvalidInputError" })
-    }).pipe(
-      Effect.provide(
-        world([GOOD, new ModelCallError({ status: 500, retryable: false, message: "down" }), WIDE, GOOD]),
-      ),
-    ))
+    }).pipe(Effect.provide(world([GOOD, new ModelCallError({ status: 500, retryable: false, message: "down" }), WIDE, GOOD]))))
 
   it.effect("shuffles the blind keys, so no key says which model made it", () => Effect.gen(function* () {
       const { epicId, fanout } = yield* pending
@@ -72,8 +63,7 @@ describe("TasteFanout", () => {
       const second = yield* fanout.launch(brief)
       expect([(yield* fanout.round(epicId, first.roundId)).status, second.round]).toEqual(["superseded", 2])
       yield* lifecycle.advance(epicId, { kind: "abort" })
-      const pick = fanout.pick({ epicId, roundId: second.roundId, variantKey: "v01", steer: "" })
-      expect(yield* Effect.flip(pick)).toMatchObject({ _tag: "EpicStoppedError" })
+      expect(yield* Effect.flip(fanout.pick({ epicId, roundId: second.roundId, variantKey: "v01", steer: "" }))).toMatchObject({ _tag: "EpicStoppedError" })
     }).pipe(Effect.provide(world([GOOD, GOOD, GOOD, GOOD]))))
 
   it.effect("fails with TasteVerificationError when no variant passes at both viewports", () => Effect.gen(function* () {
@@ -82,9 +72,8 @@ describe("TasteFanout", () => {
     }).pipe(Effect.provide(world([WIDE, "<p>no viewport</p>"]))))
 
   it.effect("refuses an epic without a ui task and one that is not waiting for a showcase", () => Effect.gen(function* () {
-      const store = yield* EpicStore
       const fanout = yield* TasteFanout
-      const { epicId } = yield* store.createEpic({ title: "e", goal: "g", tasks: [{ title: "t", fileScope: [] }] })
+      const { epicId } = yield* (yield* EpicStore).createEpic({ title: "e", goal: "g", tasks: [{ title: "t", fileScope: [] }] })
       expect(yield* Effect.flip(fanout.launch({ epicId, brief: "b", models: MODELS, count: 2 }))).toMatchObject({ _tag: "InvalidInputError" })
     }).pipe(Effect.provide(world([]))))
 })

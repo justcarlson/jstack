@@ -5,7 +5,6 @@ import { TestHost } from "effect/ui/testing"
 import { DemoExecutorAppClient } from "../../app/ui/ExecutorAppClient"
 import { InboxScreen, TuiApp } from "../../tui/screens"
 
-// FFI-free: TestHost with the fake terminal events never loads OpenTUI's native library.
 const host = Layer.mergeAll(TestHost.layer(), TestOpenTuiEvents.layer, DemoExecutorAppClient(0))
 
 const press = (key: string) => TestOpenTuiEvents.pressKey(key).pipe(Effect.andThen(TestHost.settle))
@@ -15,10 +14,8 @@ describe("jstack tui over the shared logic", () => {
       const root = yield* TestHost.mount(InboxScreen, {})
       yield* TestHost.settle
       expect(root.model()?.rows[0]?.phase).toBe("pending")
-
       yield* press("a")
       expect(root.model()?.rows[0]?.phase).toBe("confirming")
-
       yield* press("y")
       expect(root.model()?.rows[0]?.phase).toBe("approved")
     }).pipe(Effect.provide(host), Effect.scoped))
@@ -34,7 +31,6 @@ describe("jstack tui over the shared logic", () => {
       expect(root.model()?.theme).toBe("dark")
       yield* press("4")
       expect(root.model()?.tab).toBe("rig")
-      // On the Rig tab the page owns `t` and the shell still hears it through the event.
       yield* press("t")
       expect(root.model()?.theme).toBe("auto")
       yield* press("l")

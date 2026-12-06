@@ -101,6 +101,7 @@ export const TasteScreen = OpenTui.component(TasteLogic)
         h.text(h.b(round === null ? "No taste round yet." : round.status === "picked" ? "Round shipped." : "Pick a direction.")),
         round !== null && h.text.style(dim).children(round.brief),
         model.error !== null && h.text.style({ fg: "red" }).children(model.error),
+        model.shipError !== null && h.text.style({ fg: "red" }).children(model.shipError),
         round !== null &&
           round.cards.map((card, i) =>
             h.box
@@ -245,6 +246,7 @@ export const TuiApp = OpenTui.component(ShellLogic, { message: TuiMessage })
             key: "inbox",
             onEmit: {
               ChangedGates: () => ShellMessage.ChangedGates(),
+              SteeredEpic: () => ShellMessage.SteeredEpic(),
               RequestedTab: ({ tab }) => ShellMessage.SelectedTab({ tab }),
             },
           }),

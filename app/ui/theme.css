@@ -169,6 +169,8 @@ button.pill:hover { background: var(--deep); }
 }
 .field::placeholder { color: var(--mute); }
 .note { margin-top: 10px; color: var(--mute); font-size: 15px; }
+select.field { margin-bottom: 10px; }
+.notes { margin-top: 14px; padding-left: 18px; color: var(--mute); font-size: 15px; display: grid; gap: 6px; }
 .err { margin-top: 10px; color: var(--clay); font-size: 15px; }
 
 /* gate */

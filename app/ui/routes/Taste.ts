@@ -89,6 +89,7 @@ export const Taste = Html.component(TasteLogic)
                 model.selected === null ? "Select one option to enable shipping." : `${cardNumber(round.cards.findIndex((c) => c.key === model.selected))} is ready to ship.`,
               ),
             ),
+          model.shipError !== null && h.p.class("err").attr("role", "alert").children(model.shipError),
           isOpen(round) &&
             h.label.class("card").children(
               h.span.class("eyebrow").children("Steer (optional)"),
@@ -97,7 +98,8 @@ export const Taste = Html.component(TasteLogic)
                 .attr("type", "text")
                 .attr("aria-label", "Steer note for the pick")
                 .value(model.steer)
-                .on("input", ({ value }) => TasteMessage.ChangedSteer({ note: value })),
+                .on("input", ({ value }) => TasteMessage.ChangedSteer({ note: value }))
+                .on("change", ({ value }) => TasteMessage.ChangedSteer({ note: value })),
             ),
           picked &&
             h.article.class("card").attr("role", "status").children(

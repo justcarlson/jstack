@@ -11,12 +11,12 @@ Every tool answers `{ ok, value }` or `{ ok: false, error: { tag, message } }`. 
 
 Epics:
 - `start_epic`: create an epic with one wave. Give each task a `surface` (`ui` or `backend`) and the epic a `mode` (`default` or `full_auto`). Overlapping `file_scope` is refused.
-- `epic_status`: one epic, its stage, tasks and open decisions. Omit `epic_id` for the newest active epic.
+- `status`: one epic, its stage, tasks, open decisions and `notes` (the newest steer notes, newest first). Omit `epic_id` for the newest active epic.
 - `list_epics`, `list_waves`: read the whole board.
 - `steer`: record a decision. Send the `rev` you last read; a stale `rev` is refused.
 - `advance_epic`: apply one lifecycle event: `plan_published`, `council_round`, `approve_plan`, `log_decision`, `attempt_failed`, `record_premise`, `hard_gate`, `blocked`, `wave_done`, `pause`, `resume`, `abort`. Returns the stage and any wake.
 - `inbox`: decisions that wait for a human.
-- `report`: counts, live leases, top finding categories and the latest digest.
+- `hindsight_report`: counts, live leases, top finding categories and the latest digest.
 - `record_hindsight_digest`: one digest per UTC day. It also runs nightly.
 
 Wakes: `plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`. Only these hand the epic to a person.
@@ -42,7 +42,7 @@ Proof and merge:
 - `submit_proof`: save the exit code of `proof-pack.py verify` for one head SHA.
 - `watch_pr`: watch a PR and open its merge gate.
 - `advance_pr`: apply one GitHub webhook event. A new head voids earlier proof. Each reviewer keeps their own state.
-- `resolve_gate`: a human clears or denies a gate. Asks approval.
+- `resolve_gate`: a human clears or denies a gate. It needs a verified human operator (a signed-in person with a personal operator token). Any other caller, an agent included, is denied.
 - `merge_guarded`: squash-merge. Needs proof for the live head and a cleared gate. Asks approval.
 
 ## Order
