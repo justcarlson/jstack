@@ -7,9 +7,9 @@ Checks:
 - no symlinks under skills/;
 - relative Markdown links resolve and stay inside their own skills/<name>/,
   or point into a sibling that scripts/install.py declares as a dependency;
-- all 7 manifests share one version (plugin.json, .claude-plugin/plugin.json,
+- all 6 manifests share one version (plugin.json, .claude-plugin/plugin.json,
   .claude-plugin/marketplace.json, .codex-plugin/plugin.json, package.json,
-  app/package.json, tui/package.json);
+  app/package.json);
 - both hook configs parse and point at scripts that exist;
 - .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
@@ -275,7 +275,6 @@ VERSION_FILES = (
     ".codex-plugin/plugin.json",
     "package.json",
     "app/package.json",
-    "tui/package.json",
 )
 
 
@@ -308,7 +307,7 @@ def check_versions(root: Path) -> list[str]:
     if not reference:
         return ["plugin.json: version must be non-empty"]
     errors = []
-    empty = [k for k, v in versions.items() if not v and k not in ("app/package.json", "tui/package.json")]
+    empty = [k for k, v in versions.items() if not v and k != "app/package.json"]
     if empty:
         errors.append("manifest versions must be non-empty: " + ", ".join(empty))
     off = {k: v for k, v in versions.items() if v != reference}

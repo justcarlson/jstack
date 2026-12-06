@@ -4,24 +4,19 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "cd .. && oxlint --deny-warnings -c app-dev/.oxlintrc.jsonc app tui app-dev/tests app-dev/vite.config.ts",
-    "test": "vitest run",
-    "build:ui": "vite build --config vite.config.ts",
-    "build:ui:executor": "vite build --config vite.config.ts --mode executor"
+    "lint": "cd .. && oxlint --deny-warnings -c app-dev/.oxlintrc.jsonc app app-dev/tests",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@effect/ui-opentui": "4.2.0",
     "apps": "0.0.1-beta.148",
     "effect": "4.2.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.75.0",
     "@effect/vitest": "4.2.0",
-    "@opentui/core": "0.9.9",
     "@types/node": "26.0.0",
     "oxlint": "1.96.0",
     "typescript": "7.0.2",
-    "vite": "8.4.1",
     "vitest": "5.1.2"
   },
   "overrides": {

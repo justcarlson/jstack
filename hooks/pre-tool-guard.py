@@ -40,8 +40,12 @@ import sys
 
 MERGE_REASON = (
     "Direct PR merge blocked by the jstack guard. Submit proof with tools.jstack.submit_proof, "
-    "get a human tools.jstack.resolve_gate when the risk tier needs one, then merge with "
-    "tools.jstack.merge_guarded."
+    "then merge a Tier 0 or 1 PR with tools.jstack.merge_guarded. A Tier 2 PR is merged natively "
+    "in GitHub by a human."
+)
+AUTH_TOKEN_REASON = (
+    "Printing a gh credential is blocked by the jstack guard. Use gh auth status to check a login; "
+    "agents may not read the host token."
 )
 RULESET_REASON = (
     "Ruleset and branch-protection edits are blocked by the jstack guard. A human changes them in "
@@ -72,7 +76,7 @@ WRAPPER_VALUE_FLAGS = {
 }
 MISE_COMMAND_VERBS = frozenset({"exec", "x"})
 MISE_GLOBAL_VALUE_FLAGS = frozenset({"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"})
-GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname"})
+GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname", "-h"})
 # Runners that start `executor` or `acp-mcp-call` as a script or package.
 RUNNERS = frozenset({"node", "nodejs", "npx", "bunx", "pnpx", "uvx", "bun", "pnpm", "yarn", "deno", "tsx", "electron", "t3"})
 INPUT_FLAGS = frozenset({"--input", "--input-file", "--file", "-f"})
@@ -265,6 +269,8 @@ def scan_gh(args: list[str]) -> str | None:
     group, verb, rest = gh_subcommand(args)
     if group == "pr" and verb == "merge":
         return MERGE_REASON
+    if group == "auth" and verb == "token":
+        return AUTH_TOKEN_REASON
     if group == "api":
         blob = " ".join([verb, *rest])
         if API_MERGE.search(blob) or GRAPHQL_MERGE.search(blob):

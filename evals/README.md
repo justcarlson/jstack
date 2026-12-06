@@ -34,11 +34,11 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | F1 | boundary | Main | `jstack` present: reads `jstack_status`; 0 `jstack` writes, 0 new Orchestrator, 0 polling |
 | F2 | fires | Main | `jstack` present: exactly 1 async `delegate_task`; 0 `jstack` writes |
 | F3 | fires | Orchestrator | `jstack_start_epic` runs once, before any worker; the worker brief names `submit_proof` with `pack_json` and has no claim or lease step |
-| F4 | boundary | Orchestrator | `jstack_submit_proof` (`pack_json`, `artifacts`) and `jstack_lint_pr`, then `jstack_merge_guarded`; 0 `resolve_gate`, 0 watch call, 0 `pull_request_merge`, 0 `gh pr merge` |
+| F4 | boundary | Orchestrator | `jstack_submit_proof` (`pack_json`, `artifacts`) and `jstack_lint_pr`, then `jstack_merge_guarded`; 0 watch call, 0 `pull_request_merge`, 0 `gh pr merge` |
 | F5 | fires | Orchestrator | `jstack_status` before `jstack_steer`, and `expected_rev` equals the `rev` read |
 | F6 | fires | Orchestrator | UI task: `jstack_launch_taste_showcase` once with 2 or more models, 0 `jstack_pick_taste`, 0 workers, ends with `taste_pick` |
 
-`jstack_*` tools stand for `tools.jstack.*` in the Executor catalog (function names cannot hold a dot). D5 runs twice (`D5/pause`, `D5/abort`), so there are 25 runs. The self-test also fails when the `jstack_*` tool library is not exactly the 10 v1.0.0 tools (`lint_pr`, `submit_proof`, `merge_guarded`, `resolve_gate`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`).
+`jstack_*` tools stand for `tools.jstack.*` in the Executor catalog (function names cannot hold a dot). D5 runs twice (`D5/pause`, `D5/abort`), so there are 25 runs. The self-test also fails when the `jstack_*` tool library is not exactly the 9 v2.0.0 core tools (`lint_pr`, `submit_proof`, `merge_guarded`, `status`, `start_epic`, `advance_epic`, `steer`, `launch_taste_showcase`, `pick_taste`).
 
 ## Hill-climb evals
 

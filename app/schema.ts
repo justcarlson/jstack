@@ -31,7 +31,7 @@ export const StatusInput = object({
   epic_id: string({ description: "Epic id. Omit it to use the newest active epic." }).optional(),
   view: string({
     description:
-      "epic (default), all, epics, waves, inbox, taste or pr. A view fills its own part of the answer; all fills every part it can.",
+      "epic (default), all, epics, waves, taste or pr. A view fills its own part of the answer; all fills every part it can.",
   }).optional(),
   round_id: string({ description: "Taste round id. Omit it for the epic's newest round." }).optional(),
   repo: string({ description: "owner/name, for the pr view." }).optional(),
@@ -55,20 +55,10 @@ export const SubmitProofInput = object({
   artifacts: array(ProofArtifact).default([]),
 })
 
-export const ResolveGateInput = object({
-  decision_id: string(),
-  outcome: string({ description: "cleared or denied." }),
-  note: string().default(""),
-  allow_without_proof: boolean({
-    description: "Clear a head that has no proof pack (Dependabot, a hotfix). The override is audited and bound to this head.",
-  }).default(false),
-})
-
 export const MergeGuardedInput = object({
   repo: string(),
   pr_number: number(),
   task_id: string({ description: "The epic task this PR delivers, when there is one." }).optional(),
-  decision_id: string({ description: "A gate you already hold for this head." }).optional(),
 })
 
 export const AdvanceEpicInput = object({
@@ -212,26 +202,6 @@ export const TasteRoundView = Schema.Struct({
   variants: Schema.Array(TasteVariantView),
 })
 
-/**
- * One thing a human must decide. A merge gate carries its PR, head, risk tier, protected paths and
- * the proof state for that exact head, so the Approve view needs no second call.
- */
-export const InboxItem = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.String,
-  epicId: Schema.NullOr(Schema.String),
-  taskId: Schema.NullOr(Schema.String),
-  note: Schema.String,
-  repo: Schema.NullOr(Schema.String),
-  prNumber: Schema.NullOr(Schema.Number),
-  headSha: Schema.NullOr(Schema.String),
-  riskTier: Schema.Number,
-  protectedPaths: Schema.Array(Schema.String),
-  /** verified, missing or n/a (not a merge gate). */
-  proofStatus: Schema.String,
-})
-export type InboxItem = typeof InboxItem.Type
-
 export const PrWatchView = Schema.Struct({
   repo: Schema.String,
   prNumber: Schema.Number,
@@ -246,10 +216,8 @@ export const PrWatchView = Schema.Struct({
   taskId: Schema.NullOr(Schema.String),
   riskTier: Schema.Number,
   protectedPaths: Schema.Array(Schema.String),
-  gateId: Schema.NullOr(Schema.String),
-  gateStatus: Schema.NullOr(Schema.String),
-  autoMergePending: Schema.Boolean,
   proofStatus: Schema.String,
+  prUrl: Schema.String,
   /** The head you asked about is no longer the newest one this app knows. */
   stale: Schema.Boolean,
 })
@@ -274,7 +242,6 @@ export const StatusResult = Schema.Struct({
   notes: Schema.Array(SteerNote),
   epics: Schema.Array(EpicSummary),
   waves: Schema.Array(WaveView),
-  inbox: Schema.Array(InboxItem),
   tasteRound: Schema.NullOr(TasteRoundView),
   prWatch: Schema.NullOr(PrWatchView),
 })
@@ -287,12 +254,12 @@ export const ProofResult = Schema.Struct({
   headSha: Schema.String,
   failures: Schema.Array(Schema.String),
   summary: Schema.String,
-  /** The merge gate state after the proof landed: the tier, the gate and what the PR still needs. */
+  /** The merge state after the proof landed: the tier and what the PR still needs. */
   state: Schema.String,
   nextAction: Schema.String,
   riskTier: Schema.Number,
-  decisionId: Schema.NullOr(Schema.String),
   checkPosted: Schema.Boolean,
+  prUrl: Schema.String,
 })
 
 export const MergeThread = Schema.Struct({
@@ -303,13 +270,13 @@ export const MergeThread = Schema.Struct({
 })
 
 export const MergeOutcome = Schema.Struct({
-  status: Schema.Literals(["merged", "pending_gate", "waiting", "blocked", "updating_branch"]),
+  status: Schema.Literals(["merged", "requires_human_merge", "waiting", "blocked", "updating_branch"]),
   merged: Schema.Boolean,
   repo: Schema.String,
   prNumber: Schema.Number,
   headSha: Schema.String,
   tier: Schema.Number,
-  decisionId: Schema.NullOr(Schema.String),
+  prUrl: Schema.String,
   sha: Schema.NullOr(Schema.String),
   mergedAt: Schema.NullOr(Schema.String),
   reasons: Schema.Array(Schema.String),
@@ -317,12 +284,6 @@ export const MergeOutcome = Schema.Struct({
   threads: Schema.Array(MergeThread),
 })
 export type MergeOutcome = typeof MergeOutcome.Type
-
-export const GateResult = Schema.Struct({
-  decisionId: Schema.String,
-  status: Schema.String,
-  merge: Schema.optional(MergeOutcome),
-})
 
 export const LintResult = Schema.Struct({
   ok: Schema.Boolean,
@@ -436,5 +397,4 @@ export const WebhookResult = Schema.Struct({
   repo: Schema.String,
   prNumber: Schema.NullOr(Schema.Number),
   headSha: Schema.NullOr(Schema.String),
-  merge: Schema.optional(MergeOutcome),
 })

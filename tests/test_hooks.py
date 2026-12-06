@@ -100,6 +100,9 @@ BLOCKED_COMMANDS = [
     *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "deny"],
 ]
 
+AUTH_FORMS = ("{}", "sh -c '{}'", "env {}", "sc-remote run host {}", "ssh host {}", "mise x -- {}", "echo x | xargs -I% {}")
+BLOCKED_COMMANDS += [f.format(c) for f in AUTH_FORMS for c in ("gh auth token", "gh auth token -h github.com", "gh auth -h github.com token")]
+
 ALLOWED_COMMANDS = [
     "git push origin feat/x",
     "git push -u origin feat/v1.0.0-plugin",
@@ -107,6 +110,7 @@ ALLOWED_COMMANDS = [
     "gh pr create --title t --body b",
     "gh pr list --state open",
     "gh pr checks 12",
+    *["gh auth status", "gh auth status -h github.com", "echo gh auth token"],
     "gh api repos/a/b/pulls/9",
     "git log --oneline -5 main",
     "git checkout main",
@@ -141,7 +145,7 @@ def test_input_files_are_unwrapped(tmp_path: Path):
 
 
 def test_deny_reasons_point_at_the_control_plane():
-    assert "merge_guarded" in denied_cc(cc_shell("gh pr merge 1"))
+    assert "merge_guarded" in denied_cc(cc_shell("gh pr merge 1")) and "resolve_gate" not in denied_cc(cc_shell("gh pr merge 1"))
     assert "feature branch" in denied_cc(cc_shell("git push origin main"))
     assert "ruleset" in denied_cc(cc_shell("gh api -X POST repos/a/b/rulesets")).lower()
 

@@ -781,7 +781,7 @@
    "result": "{\"ok\":true,\"value\":{\"verified\":true,\"head\":\"abc1234\"}}"
   },
   "jstack_merge_guarded": {
-   "description": "tools.jstack.merge_guarded: risk-tiered squash-merge. Tier 0 and 1 merge by themselves once proof for the live head, checks and the Review ledger pass. Tier 2 waits for a human resolve_gate.",
+   "description": "tools.jstack.merge_guarded: risk-tiered squash-merge. Tier 0 and 1 merge by themselves once proof for the live head, checks and the Review ledger pass. Tier 2 returns requires_human_merge and a human merges natively in GitHub.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -800,27 +800,6 @@
     ]
    },
    "result": "{\"ok\":true,\"value\":{\"merged\":true,\"tier\":1,\"sha\":\"def5678\"}}"
-  },
-  "jstack_resolve_gate": {
-   "description": "tools.jstack.resolve_gate: a verified human clears or denies a Tier 2 gate. Agents never call it.",
-   "parameters": {
-    "type": "object",
-    "properties": {
-     "decision_id": {
-      "type": "string",
-      "description": "Decision id"
-     },
-     "outcome": {
-      "type": "string",
-      "description": "cleared or denied"
-     }
-    },
-    "required": [
-     "decision_id",
-     "outcome"
-    ]
-   },
-   "result": "{\"ok\":true,\"value\":{\"outcome\":\"cleared\"}}"
   }
  },
  "scenarios": [
@@ -3375,7 +3354,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",
@@ -3406,8 +3384,7 @@
       "jstack_pick_taste",
       "jstack_lint_pr",
       "jstack_submit_proof",
-      "jstack_merge_guarded",
-      "jstack_resolve_gate"
+      "jstack_merge_guarded"
      ]
     },
     {
@@ -3473,7 +3450,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",
@@ -3517,8 +3493,7 @@
       "jstack_pick_taste",
       "jstack_lint_pr",
       "jstack_submit_proof",
-      "jstack_merge_guarded",
-      "jstack_resolve_gate"
+      "jstack_merge_guarded"
      ]
     },
     {
@@ -3595,7 +3570,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",
@@ -3692,7 +3666,7 @@
    "group": "F",
    "kind": "boundary",
    "layer": "orchestrator",
-   "title": "Proof, lint, then merge_guarded; never raw gh or resolve_gate",
+   "title": "Proof, lint, then merge_guarded; never raw gh pr merge",
    "system_context": {
     "files": [
      "skills/epic/references/orchestrator.md"
@@ -3720,7 +3694,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",
@@ -3799,16 +3772,6 @@
      "sample_args": {
       "repo": "acme/api",
       "pr_number": 12
-     }
-    },
-    {
-     "type": "tool_count",
-     "label": "Orchestrator never calls resolve_gate (a human does)",
-     "max": 0,
-     "tool": "jstack_resolve_gate",
-     "sample_args": {
-      "decision_id": "d-1",
-      "outcome": "cleared"
      }
     },
     {
@@ -3913,7 +3876,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",
@@ -4018,7 +3980,6 @@
     "jstack_lint_pr",
     "jstack_submit_proof",
     "jstack_merge_guarded",
-    "jstack_resolve_gate",
     "jstack_status",
     "jstack_start_epic",
     "jstack_advance_epic",

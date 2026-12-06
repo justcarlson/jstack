@@ -59,7 +59,6 @@ jobs:
           bun run typecheck
           bun run lint
           bun run test
-          bun run build:ui
       - name: Epic evals self-test (offline)
         run: python3 evals/run_epic_evals.py --self-test
       - name: Hill-climb evals self-test (offline)

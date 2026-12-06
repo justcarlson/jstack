@@ -265,8 +265,8 @@ export const settle = (input: {
 // ---------------------------------------------------------------------------
 
 /**
- * Capability token: `GitHubGateway.squashMerge` accepts one in place of a human gate. Only
- * `clearByPolicy` mints it, and only for a Tier 0 or 1 PR whose proof, checks and reviews all pass.
+ * Capability token: `GitHubGateway.squashMerge` demands one. Only `clearByPolicy` mints it, and
+ * only for a Tier 0 or 1 PR whose proof, checks and reviews all pass. Tier 2 merges natively in GitHub.
  */
 const PolicyClearanceSchema = Schema.Struct({
   headSha: Schema.String,
@@ -290,7 +290,7 @@ export const mergeBlockers = (input: {
   return blockers
 }
 
-/** Mint a clearance for a Tier 0 or 1 PR. `none` when any gate is open or the tier is 2. */
+/** Mint a clearance for a Tier 0 or 1 PR. `none` when the tier is 2. */
 export const clearByPolicy = (input: {
   readonly tier: RiskTier
   readonly proof: VerifiedProof

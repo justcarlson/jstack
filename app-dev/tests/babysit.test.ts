@@ -69,14 +69,15 @@ describe("PrBabysitter", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("fails closed to Tier 2 on a protected path or an unknown repo, and opens one gate for the head", () => {
-    const { layer, sql } = world("h1", { pullFiles: [{ filename: ".github/workflows/ci.yml", previousFilename: null }] })
+  it.effect("fails closed to Tier 2 on a protected path or an unknown repo, stores the tier and posts action_required", () => {
+    const { fake, layer, sql } = world("h1", { pullFiles: [{ filename: ".github/workflows/ci.yml", previousFilename: null }] })
     return Effect.gen(function* () {
       const babysitter = yield* PrBabysitter
       const protectedPr = yield* babysitter.watch({ repo: REPO, prNumber: 7 })
       expect([protectedPr.classification.tier, protectedPr.classification.paths]).toEqual([2, [".github/workflows/ci.yml"]])
       yield* babysitter.watch({ repo: REPO, prNumber: 7 })
-      expect(sql.exec("SELECT head_sha, risk_tier FROM decisions WHERE kind = 'merge' AND status = 'pending'").toArray()).toEqual([{ head_sha: "h1", risk_tier: 2 }])
+      expect(sql.exec("SELECT head_sha, risk_tier, protected_paths_json FROM pr_watches").toArray()).toEqual([{ head_sha: "h1", risk_tier: 2, protected_paths_json: JSON.stringify([".github/workflows/ci.yml"]) }])
+      expect(fake.checks.map((c) => c.state)).toEqual(["action_required", "action_required"])
       expect((yield* babysitter.watch({ repo: "someone/else", prNumber: 8 })).classification.tier).toBe(2)
     }).pipe(Effect.provide(layer))
   })

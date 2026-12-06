@@ -9,7 +9,7 @@ import { ProofVerifier } from "./proof"
 import { type PolicyConfig, makePolicy } from "./policy"
 import { type ExecutorCtx, EpicStore } from "./store"
 import { TasteFanout, TasteVerifier } from "./taste-fanout"
-import { EpicViews } from "./views"
+import { EpicViews } from "./status"
 
 /** The plain-JSON answer every tool returns. No Effect type crosses this boundary. */
 export interface Envelope {

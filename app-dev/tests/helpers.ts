@@ -10,7 +10,7 @@ import { ProofVerifier } from "../../app/proof"
 import { EpicStore, type SqlExec, type SqlLike } from "../../app/store"
 
 export const migrationText = (name: string): string => readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8")
-const migrations =["0001_jstack_core.sql", "0002_jstack_control_plane.sql", "0003_hill_climb.sql", "0004_jstack_v1.sql"].map((name) =>
+const migrations =["0001_jstack_core.sql", "0002_jstack_control_plane.sql", "0003_hill_climb.sql", "0004_jstack_v1.sql", "0005_headless_tier.sql"].map((name) =>
   readFileSync(new URL(`../../app/migrations/${name}`, import.meta.url), "utf8"),
 )
 

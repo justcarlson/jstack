@@ -73,8 +73,8 @@ message. Never post or say "still waiting".
 
 With `tools.jstack`, PR watching is automatic: webhooks and `submit_proof`
 track each head; a push voids proof. Run `lint_pr`, then `submit_proof` for
-the live head. Merge only with `merge_guarded`. For Tier 2, ask the human to
-run `resolve_gate`; never call it.
+the live head. Merge only with `merge_guarded`. On `requires_human_merge`
+(Tier 2), tell the human to merge in GitHub.
 
 ## GitHub rate limits
 
