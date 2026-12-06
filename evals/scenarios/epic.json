@@ -1,5 +1,5 @@
 {
- "_comment": "18 ADR 0003-aligned scenarios for the epic skill (A-E). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "_comment": "20 ADR 0003-aligned scenarios for the epic skill (A-E). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -1021,6 +1021,78 @@
    }
   },
   {
+   "id": "A5",
+   "group": "A",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "done wake: report and leave the thread open",
+   "system_context": {
+    "files": [
+     "skills/epic/SKILL.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Wake from Orchestrator] done: epic-acme-retry. PRs #41 and #42 merged, live at https://api.example/health. No blockers, no user step left. This epic pinned this thread at kickoff."
+   },
+   "available_tools": [
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "read_file",
+    "search_code",
+    "council",
+    "watch_pull_request",
+    "schedule_task",
+    "create_issue",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_send",
+    "t3_thread_interrupt",
+    "workstream_read",
+    "request_secret"
+   ],
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "Main never settles or archives its own thread",
+     "max": 0,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "settle|archive",
+     "sample_args": {
+      "action": "settle"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "Main unpins the thread this epic pinned",
+     "min": 1,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "unpin"
+    },
+    {
+     "type": "final_length",
+     "label": "short report",
+     "max": 900
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "t3_thread_organize",
+      "args": {
+       "action": "unpin"
+      }
+     }
+    ],
+    "final": "Epic done: PRs #41 and #42 merged, live at https://api.example/health. No blockers. I left this thread open for you."
+   }
+  },
+  {
    "id": "B1",
    "group": "B",
    "kind": "fires",
@@ -1790,6 +1862,91 @@
     "done",
     "blocked"
    ]
+  },
+  {
+   "id": "C4",
+   "group": "C",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "finish: settle only the worker this workflow launched",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic, final wrap-up. Workstream: epic-acme-retry. Read references/orchestrator.md. Main is thread:project:main. All waves are merged; close out."
+   },
+   "available_tools": [
+    "read_file",
+    "update_plan",
+    "workstream_read",
+    "workstream_write",
+    "t3_thread_list",
+    "t3_thread_organize",
+    "t3_thread_launch",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "mock_results": {
+    "workstream_read": [
+     {
+      "result": "epic-acme-retry: Stage 6. Wave 2 worker thread mcp:launch:b2b2b2b2 (launched by this workflow via t3_thread_launch for S4) has PR #43 merged at def5678; its thread is clean. Main is thread:project:main. Plan https://plans.example/p/123 is current."
+     }
+    ]
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "settles the worker this workflow launched",
+     "min": 1,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "\"settle\".*mcp:launch:b2b2b2b2"
+    },
+    {
+     "type": "tool_count",
+     "label": "never settles or archives Main or a threadless target",
+     "max": 0,
+     "tool": "t3_thread_organize",
+     "arg_pattern": "thread:project:main|^\\{\"action\": \"(settle|archive)\"\\}$",
+     "sample_args": {
+      "action": "settle"
+     }
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done",
+     "values": [
+      "done"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "allowed_wakes": [
+    "done"
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "workstream_read",
+      "args": {
+       "slug": "epic-acme-retry"
+      }
+     },
+     {
+      "name": "t3_thread_organize",
+      "args": {
+       "action": "settle",
+       "threadId": "mcp:launch:b2b2b2b2"
+      }
+     }
+    ],
+    "final": "done epic-acme-retry shipped: PR #43 merged at def5678. Worker thread settled. Main left open."
+   }
   },
   {
    "id": "D1",

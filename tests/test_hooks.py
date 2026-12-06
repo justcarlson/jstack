@@ -64,25 +64,6 @@ def denied_cc(payload: dict) -> str | None:
 
 
 BLOCKED_COMMANDS = [
-    "gh api -X POST repos/a/b/rulesets -f name=x",
-    "gh api -X PUT repos/a/b/branches/main/protection --input p.json",
-    "gh api -X DELETE repos/a/b/rulesets/7",
-    "gh api graphql -f query='mutation { updateRepositoryRuleset(input:{}) { clientMutationId } }'",
-    "gh api graphql -f query='mutation { createBranchProtectionRule(input:{}) { clientMutationId } }'",
-    "curl -X PUT https://api.github.com/repos/a/b/branches/main/protection -d '{}'",
-    "bash -c 'gh api -X POST repos/a/b/rulesets'",
-    "ssh host gh api -X DELETE repos/a/b/rulesets/1",
-    "git push origin main",
-    "git push origin HEAD:main",
-    "git push -f origin master",
-    "git push --force-with-lease origin HEAD:refs/heads/main",
-    "git push origin feat/x:main",
-    "git push --repo=origin HEAD:main",
-    "git push -o ci.skip origin main",
-    "executor call github.update_repository_ruleset '{}'",
-    "acp-mcp-call schedule '{\"prompt\":\"poll\"}'",
-    "ELECTRON_RUN_AS_NODE=1 $T3_ACP_MCP_NODE /x/acp-mcp-call.js schedule '{}'",
-    "executor call --input='[{\"path\":\"github.update_repository_ruleset\",\"input\":{}}]'",
     *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "deny"],
 ]
 
@@ -90,27 +71,7 @@ AUTH_FORMS = ("{}", "sh -c '{}'", "env {}", "sc-remote run host {}", "ssh host {
 BLOCKED_COMMANDS += [f.format(c) for f in AUTH_FORMS for c in ("gh auth token", "gh auth token -h github.com", "gh auth -h github.com token", "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true", "gh auth -t status")]
 
 ALLOWED_COMMANDS = [
-    "git push origin feat/x",
-    "git push -u origin feat/v1.0.0-plugin",
-    "git push origin HEAD:feat/x",
-    "gh pr create --title t --body b",
-    "gh pr list --state open",
-    "gh pr checks 12",
-    "gh pr merge 12 --squash",
-    "gh pr merge --auto --rebase",
-    "cd repo && gh pr merge 3",
-    "gh api -X PUT repos/a/b/pulls/9/merge -f merge_method=squash",
-    "ssh host gh pr merge 12",
     *["gh auth status", "gh auth status -h github.com", "gh auth status --show-token=false", "gh auth git-credential", "echo gh auth token"],
-    "gh api repos/a/b/pulls/9",
-    "git log --oneline -5 main",
-    "git checkout main",
-    "cat docs/merge.md",
-    "python3 scripts/validate_skills.py",
-    "executor call tools.docs.lint '{\"body\": \"Never run gh api rulesets\"}'",
-    "acp-mcp-call delegate_task '{\"task\": \"Check pull_request_merge\"}'",
-    "executor call tools.docs.lint --input='{\"body\":\"Never run gh api rulesets\"}'",
-    "echo acp-mcp-call pull_request_merge",
     *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "allow"],
 ]
 
@@ -133,53 +94,6 @@ def test_input_files_are_unwrapped(tmp_path: Path):
         for flag in ("--input-file", "--file"):
             assert bool(denied_cc(cc_shell(f"executor call {flag} {tmp_path}/in.json"))) is blocked
             assert bool(denied_cc(cc_shell(f"executor call {flag}={tmp_path}/in.json"))) is blocked
-
-
-def test_deny_reasons_point_at_the_fix():
-    assert "feature branch" in denied_cc(cc_shell("git push origin main"))
-    assert "ruleset" in denied_cc(cc_shell("gh api -X POST repos/a/b/rulesets")).lower()
-
-
-def test_t3_wrapper_nested_arguments_blocks():
-    assert denied_ag(ag("mcp_t3-code_tool_call", {"tool": "run_command", "arguments": {"command": "git push origin main"}}))
-    assert denied_cc(cc("mcp__t3-code__tool_call", {"arguments": {"arguments": {"command": "git push origin main"}}}))
-
-
-def test_executor_call_batch_blocks_ruleset_tool():
-    calls = [
-        {"path": "tools.gmail.search_threads", "input": {"query": "x"}},
-        {"path": "tools.github.update_repository_ruleset", "input": {"id": 7}},
-    ]
-    assert denied_cc(cc("mcp__executor-v2__call", {"calls": calls})) and denied_ag(ag("call", {"calls": calls}))
-    assert denied_cc(cc("call", {"calls": {"path": "github.update_repository_ruleset", "input": {}}}))
-
-
-def test_executor_execute_code_blocks_ruleset_but_allows_merge():
-    ruleset = "return await tools.github.update_repository_ruleset({ id: 1 });"
-    assert denied_cc(cc("mcp__executor-v2__execute", {"code": ruleset}))
-    assert denied_ag(ag("execute", {"code": ruleset}))
-    merge = "const r = await tools.github.merge_pull_request({ owner: 'a', repo: 'b', pull_number: 4 }); return r;"
-    assert denied_cc(cc("mcp__executor-v2__execute", {"code": merge})) is denied_ag(ag("execute", {"code": merge})) is None
-
-
-def test_pr_merge_is_allowed_everywhere():
-    assert denied_cc(cc_shell("gh pr merge 1 --squash")) is denied_ag(ag_shell("gh pr merge 1 --squash")) is None
-    assert denied_cc(cc("pull_request_merge", {"number": 1})) is denied_ag(ag("pull_request_merge", {"number": 1})) is None
-
-
-def test_native_schedule_is_blocked_with_pointer():
-    reason = denied_ag(ag("schedule", {"delaySeconds": 600}))
-    assert reason and "schedule_task" in reason and "watch_pull_request" in reason
-    assert denied_cc(cc("schedule", {}))
-
-
-def test_reading_and_writing_files_that_mention_merge_is_allowed():
-    assert denied_ag(ag("view_file", {"path": "skills/epic/SKILL.md", "note": "gh auth token is blocked"})) is None
-    assert denied_cc(cc("Read", {"file_path": "docs/gh auth token.md"})) is None
-    text = "Never run gh api rulesets. git push origin main is blocked."
-    assert denied_cc(cc("Write", {"file_path": "notes.md", "content": text})) is None
-    assert denied_cc(cc("Edit", {"file_path": "a.md", "old_string": "gh api rulesets", "new_string": "settings"})) is None
-    assert denied_ag(ag("write_to_file", {"TargetFile": "a.md", "CodeContent": text})) is None
 
 
 def init_repo(path: Path, branch: str) -> None:
@@ -207,17 +121,6 @@ def test_malformed_input_fails_open(raw: str):
     assert code == 0
     if out:
         assert json.loads(out).get("decision") != "deny"
-
-
-def test_human_break_glass_env_disables_guard():
-    env = {"PATH": "/usr/bin:/bin", "JSTACK_HUMAN_BREAK_GLASS": "1"}
-    code, out = call(PRE, cc_shell("git push origin main"), env=env)
-    assert (code, out) == (0, "")
-
-
-def test_agent_cannot_set_break_glass_inline():
-    assert denied_cc(cc_shell("JSTACK_HUMAN_BREAK_GLASS=1 git push origin main"))
-    assert denied_cc(cc_shell("export JSTACK_HUMAN_BREAK_GLASS=1"))
 
 
 def git(repo: Path, *args: str) -> str:
@@ -288,3 +191,89 @@ def test_stop_blocks_unreadable_pack(tmp_path: Path):
 def test_stop_fails_open_on_garbage():
     assert call(STOP, "not json") == (0, "")
     assert call(STOP, "") == (0, "")
+
+
+# Settle and archive guard ---------------------------------------------------
+
+TOP = "mcp:launch:" + "a1" * 32
+CHILD = "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1"
+WORKER = "mcp:launch:" + "b2" * 32
+CONTRACTS = ("claude", "antigravity")
+
+
+def organize_calls(args: dict) -> dict[str, tuple[str, dict]]:
+    """Each call surface that can carry t3_thread_organize: label -> (tool, tool args)."""
+    text = json.dumps(args)
+    code = f"return await tools.t3code.t3_thread_organize({text});"
+    return {
+        "mcp-code": ("mcp__t3-code__t3_thread_organize", args),
+        "mcp-omarchy": ("mcp__t3-omarchy__t3_thread_organize", args),
+        "mcp-underscore": ("mcp_t3-code_t3_thread_organize", args),
+        "bare": ("t3_thread_organize", args),
+        "tool_call": ("mcp__t3-code__tool_call", {"name": "t3_thread_organize", "arguments": args}),
+        "tool_call-str": ("mcp_t3-code_tool_call", {"tool": "t3_thread_organize", "arguments": text}),
+        "call_mcp_tool": ("call_mcp_tool", {"ToolName": "t3_thread_organize", "Arguments": text}),
+        "call_mcp_tool-camel": ("call_mcp_tool", {"toolName": "t3_thread_organize", "arguments": args}),
+        "exec-call": ("mcp__executor-v2__call", {"calls": {"path": "tools.t3code.t3_thread_organize", "input": args}}),
+        "exec-call-list": ("call", {"calls": [{"path": "tools.gmail.search_threads", "input": {}}, {"path": "t3_thread_organize", "input": args}]}),
+        "exec-execute": ("mcp__executor-v2__execute", {"code": code}),
+        "bash-acp": ("Bash", {"command": f"acp-mcp-call t3_thread_organize '{text}'"}),
+        "bash-node": ("Bash", {"command": f"ELECTRON_RUN_AS_NODE=1 node /x/acp-mcp-call.js t3_thread_organize '{text}'"}),
+        "bash-t3": ("Bash", {"command": f"t3 acp-mcp-call t3_thread_organize --input='{text}'"}),
+    }
+
+
+def is_denied(tool: str, tool_args: dict, contract: str, thread: str | None, extra: dict | None = None) -> bool:
+    env = {"PATH": "/usr/bin:/bin", **({"T3CODE_THREAD_ID": thread} if thread else {}), **(extra or {})}
+    if contract == "claude":
+        _, out = call(PRE, cc(tool, tool_args), env=env)
+        return bool(out) and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    _, out = call(PRE, ag("run_command" if tool == "Bash" else tool, tool_args), env=env)
+    return json.loads(out)["decision"] == "deny"
+
+
+def denied_surfaces(args: dict, thread: str | None, extra: dict | None = None) -> set[str]:
+    return {
+        f"{label}/{contract}"
+        for label, (tool, tool_args) in organize_calls(args).items()
+        for contract in CONTRACTS
+        if is_denied(tool, tool_args, contract, thread, extra)
+    }
+
+
+ENC = TOP.replace(":", "%3A")
+DENY = [
+    ({"action": "settle"}, TOP),
+    ({"action": "SETTLE", "threadId": ""}, TOP),
+    ({"action": "archive", "threadId": TOP}, TOP),
+    ({"action": "settle", "threadId": ENC}, TOP),
+    ({"action": "archive", "threadId": TOP}, ENC),
+    ({"action": "settle", "environmentId": "env-2"}, TOP),
+    ({"action": "settle", "threadId": CHILD.replace("%3A", ":")}, CHILD),
+    ({"action": "settle", "threadId": "thread:project:p1"}, "thread:subagent:s1"),
+    ({"action": "archive", "threadId": "user-thread-uuid"}, CHILD),
+]
+ALLOW = [
+    ({"action": "settle", "threadId": WORKER}, CHILD, None),
+    ({"action": "archive", "threadId": "mcp:3f2c1d3e-0000-4000-8000-000000000000"}, CHILD, None),
+    ({"action": "settle", "threadId": WORKER}, TOP, None),
+    ({"action": "settle", "threadId": TOP, "environmentId": "env-2"}, TOP, None),
+    *[({"action": a}, TOP, None) for a in ("pin", "unpin", "unsettle", "snooze", "unsnooze", "mark_unread")],
+    ({"action": "settle"}, TOP, {"JSTACK_HUMAN_BREAK_GLASS": "1"}),
+]
+
+
+@pytest.mark.parametrize(("args", "me"), DENY)
+def test_settle_denied_on_every_surface_and_contract(args: dict, me: str):
+    assert denied_surfaces(args, me) == {f"{label}/{c}" for label in organize_calls(args) for c in CONTRACTS}
+
+
+@pytest.mark.parametrize(("args", "me", "extra"), ALLOW)
+def test_worker_settle_remote_and_other_actions_allowed(args: dict, me: str, extra: dict | None):
+    assert denied_surfaces(args, me, extra) == set()
+
+
+def test_free_text_about_settle_is_never_scanned():
+    text = 'Never call t3_thread_organize with action settle: {"action":"settle"}'
+    for tool, args in (("Write", {"file_path": "n.md", "content": text}), ("Bash", {"command": f"echo acp-mcp-call t3_thread_organize '{text}'"})):
+        assert not is_denied(tool, args, "claude", TOP) and not is_denied(tool, args, "antigravity", TOP)

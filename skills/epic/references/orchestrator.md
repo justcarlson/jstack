@@ -55,7 +55,7 @@ Stay read-only. Audit live state first.
 1. Stay a pure orchestrator. No feature edits in your own checkout.
 2. Spawn workers:
    - Same-repo work and read-only reviews: `delegate_task` with `isolation: "worktree"`.
-   - Other local repos, when you run from a hub thread: `t3_thread_launch` with the target `projectId` and `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true }`. Never link such a worker's PR. Settle each worker thread after its PR merges (`t3-launch-worktrees`).
+   - Other local repos, when you run from a hub thread: `t3_thread_launch` with the target `projectId` and `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true }`. Never link such a worker's PR. Settle only the worker threads this workflow launched, after their PRs merge (`t3-launch-worktrees`).
    - Use a fresh worker per wave and per fix round.
 3. Each PR follows `tstack`: `full-send`, then `sol-loop` (or `council` for architecture, security, multi-repo or blocked PRs), `pr`, `file-pr`, `babysit-pr`, a `## Review ledger`, `pr-image`. Triage findings yourself. Decline nits, out-of-scope items and non-target edge cases.
 4. Gate every worker output with `prove`: `proof-pack.py verify` and artifact inspection before any merge.
@@ -73,7 +73,7 @@ Stay read-only. Audit live state first.
 
 1. For open-ended goals, run the hill-climb loop and Attack the Premise ([full-auto.md](full-auto.md)). Stop when the exit predicate holds. After multi-wave builds that accrued abstractions or branch bloat, run a `distill` pass to cut branches and LOC and wire AI linting rules.
 2. Update the plan in place: shipped status, PR links, deploy URLs, live proof, decisions, manual steps.
-3. Settle `t3_thread_launch` workers whose PRs merged. You are a delegated child, so do not settle Main. Main settles itself.
+3. Settle only the `threadId`s this workflow's own `t3_thread_launch` calls returned, once their PRs merged and `t3-launch-worktrees` step 7 passes. You are a delegated child: never settle or archive Main or any thread you did not launch.
 4. Send `done` with PRs, SHAs and live proof. Blockers first.
 
 ## Traps
