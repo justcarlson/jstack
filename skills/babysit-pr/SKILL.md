@@ -34,10 +34,10 @@ branch conflicts.
 
 ### Optional: T3 Durable Workflow
 
-For a crash-safe, unattended babysit, start one by hand:
-`t3 workflow start pr-babysit --key <key> --input ...`. Check it with
-`t3 workflow show`. It replaces the watcher for that PR. NEVER run a global
-`pullRequests.opened` trigger while a watcher is active on the same PR.
+For a crash-safe, unattended babysit, put a workflow in `~/.t3/workflows/*.ts`
+and start it by hand: `t3 workflow start <name> --key <key> --input ...`. Check
+with `t3 workflow show <run>`. It replaces the watcher. NEVER run a global
+`pullRequests.opened` trigger while a watcher is active on the PR.
 
 ### Everywhere else: `pr-wait`
 
@@ -79,11 +79,12 @@ When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
 for the live head. A push voids proof: prove again. In a repo you own, merge
 with `gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub.
 
-In T3 Code, `pull_request_merge` also merges. Pass `expectedHeadSha`, the head
-you proved. For a stack, pass `stack: true` to merge the PR and every layer
-below it: prove each layer's head first. `auto: true` merges on green checks,
-including after a later push. It does not run `proof-pack.py verify`: prove
-again after every push, and do not set `auto` until you have.
+In T3 Code, `pull_request_merge` also merges. Pass `method: "squash"` and
+`expectedHeadSha`, the head you proved. For a stack, pass `stack: true` to
+merge the PR and every layer below it: prove each layer's head first.
+`auto: true` merges on green checks, including after a later push. It does not
+run `proof-pack.py verify`: prove again after every push, and do not set `auto`
+until you have.
 
 ## GitHub rate limits
 
