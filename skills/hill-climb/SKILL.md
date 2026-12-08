@@ -48,6 +48,10 @@ Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run 
 
 Never wake Main for a stall. `select-parents` reports the level.
 
+## Optional: crash-safe outer runner
+
+For a multi-day climb, wrap the loop in a T3 Durable Workflow (`T3.workflow` in `~/.t3/workflows/*.ts`). Run each rung worker as `agent({ quiet, returns })` and use `ask()` only for `goodhart_alert`, `budget_cap` or a `full-send` gate. Start it with `t3 workflow start <name> --key <key>`. The charter, ledger and holdout rules do not change.
+
 ## Graduate
 
 Hold the winner to the `full-send` gates. Run [prove](../prove/SKILL.md) on the head. Review with [sol-loop](../sol-loop/SKILL.md) or [council](../council/SKILL.md). For risky or untrusted work, lease a sandbox with [oc-sandbox](../oc-sandbox/SKILL.md). Hand the final PR to [full-send](../full-send/SKILL.md).

@@ -60,11 +60,12 @@ Stay read-only. Audit live state first.
 3. Each PR follows `tstack`: `full-send`, then `sol-loop` (or `council` for architecture, security, multi-repo or blocked PRs), `pr`, `file-pr`, `babysit-pr`, a `## Review ledger`, `pr-image`. Triage findings yourself. Decline nits, out-of-scope items and non-target edge cases.
 4. Gate every worker output with `prove`: `proof-pack.py verify` and artifact inspection before any merge.
 5. PR waits. When you run as a delegated child where native PR watches are unavailable or disallowed, wait on checks with `skills/babysit-pr/scripts/pr-wait` (use its absolute path).
-6. Stay unattended under `full-send`'s four-gate rule.
+6. Repeatable unattended pipelines can run as T3 Durable Workflows: `~/.t3/workflows/*.ts`, start with `t3 workflow start <name> --key <key>`, inspect with `t3 workflow show`, ask the user with `ask()`. Keep the `ask()` for the 4 `full-send` gates only.
+7. Stay unattended under `full-send`'s four-gate rule.
 
 ## Stage 5: Sequential merge and live proof
 
-1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass, with `gh pr merge --squash` in repos you own.
+1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass, with `gh pr merge --squash` in repos you own. For a stacked chain, `pull_request_merge` with `expectedHeadSha` and `stack: true` merges the layers at once, only after `proof-pack.py verify` passes on every layer's head. `auto: true` does not replace that gate.
 2. Wait for prod deploy health before rebasing and launching dependent waves.
 3. Protect uptime: additive-first migrations, backwards-compatible cutovers, rollback or dead-man guards. Prune stale snapshots and temp worktrees. Fast-forward local `main`.
 4. Prove every deliverable live: prod health, real tool or UI runs, telemetry rows, PR screenshots, drift checks, and `proof-pack.py verify` on the merged head. Mocks and unit tests never close an epic.
