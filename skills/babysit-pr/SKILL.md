@@ -5,9 +5,6 @@ description: Monitor a pull request through review and CI. Use when the user ask
 
 # Babysit PR
 
-Many repos have AI review bots. They're helpful, even if they are not always
-right.
-
 ## Waiting
 
 Never write your own watcher, polling loop, or `sleep` loop. Use one watcher
@@ -30,15 +27,22 @@ branch conflicts.
   the user's inbox. When you stop (ready, blocked, or asking the user a question),
   call `unwatch_pull_request` first. A merge or close ends the watch on its
   own.
-- **"Stopped watching, could not read it"** usually means GitHub's rate limit
-  is used up. Run `gh api rate_limit --jq .resources.graphql` before you
-  watch again. If `remaining` is near 0, wait for `reset` with one background
-  command, then watch again. Never watch again in a tight loop.
+- **"Stopped watching, could not read it"** usually means the GitHub rate
+  limit is used up. Run `gh api rate_limit --jq .resources.graphql`. If
+  `remaining` is near 0, wait for `reset` with one background command, then
+  watch again. Never retry in a tight loop.
+
+### Optional: T3 Durable Workflow
+
+For a crash-safe, unattended babysit, put a workflow in `~/.t3/workflows/*.ts`
+and start it by hand: `t3 workflow start <name> --key <key> --input ...`. Check
+with `t3 workflow show <run>`. It replaces the watcher. NEVER run a global
+`pullRequests.opened` trigger while a watcher is active on the PR.
 
 ### Everywhere else: `pr-wait`
 
 Wait with `scripts/pr-wait` from this skill's directory (use its absolute
-path).
+path). Delegated children use it too, where native watches are not allowed.
 
 ```bash
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
@@ -75,12 +79,18 @@ When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
 for the live head. A push voids proof: prove again. In a repo you own, merge
 with `gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub.
 
+In T3 Code, `pull_request_merge` also merges. Pass `method: "squash"` and
+`expectedHeadSha`, the head you proved. For a stack, pass `stack: true` to
+merge the PR and every layer below it: prove each layer's head first.
+`auto: true` merges on green checks, including after a later push. It does not
+run `proof-pack.py verify`: prove again after every push, and do not set `auto`
+until you have.
+
 ## GitHub rate limits
 
-`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When GraphQL is
-used up, the REST limit is separate and usually still has room. Use
-`gh api repos/<owner>/<repo>/pulls/<n>` to read a PR, and
-`gh api repos/<owner>/<repo>/commits/<sha>/check-runs` for checks.
+`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When it is used
+up, use REST (separate limit): `gh api repos/<owner>/<repo>/pulls/<n>` and
+`.../commits/<sha>/check-runs`.
 
 ## Reviews
 
@@ -94,13 +104,12 @@ is a **decline** — never fix or bundle it, even while editing the same file.
 Prefer fixes that delete or narrow code over adding new state, helpers, or
 options.
 
-Distinguish repository failures from infrastructure flakes. If the repo has
+If the repo has
 `.macroscope/check-run-agents/*.md`, read those rules before replying to
 Macroscope. CodeRabbit is advisory: never wait for it or hold a merge for it.
 
 When declining a finding, reply with a one-line written reason (via
-`leaving-pr-comments`) and resolve the thread. Attach screenshots or video when
-helpful and an uploader is configured.
+`leaving-pr-comments`) and resolve the thread.
 
 ## Base branch and merging
 
@@ -111,20 +120,18 @@ before you call the PR ready.
 If an overlapping PR makes this one obsolete, stop monitoring, report it to the
 user, and ask before closing the PR unless closure was explicitly authorized.
 
-If nothing has changed, stay quiet rather than posting filler comments. Stop
-when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the latest
-head. Merge only when the user explicitly requested it;
-otherwise report that the PR is ready. Right before a merge, run `git fetch` and
-check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
-that landed after the last green run touch this PR's files. Rebase, push, and
-wait for green again.
+Stop when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the
+latest head. Merge only when the user explicitly requested it; otherwise report
+that the PR is ready. Right before a merge, run `git fetch` and check the PR
+again. Never merge when it is BEHIND or DIRTY, or when base commits that landed
+after the last green run touch this PR's files. Rebase, push, and wait for green
+again.
 
 In T3 Code, never settle or archive your own thread. Leave it open for the user.
 
 ## Layer-2 worker
 
-When an `epic` Orchestrator runs you as a Layer-2 worker, watch only the PR it
-assigned, stay in its worktree and scope, start no subagents, and do not
-settle the parent, manage merge order or write epic workstreams. Where native
-watches are unavailable or disallowed, wait with `pr-wait`. Return the PR
-state, head SHA and open findings to the Orchestrator.
+When an `epic` Orchestrator runs you as a Layer-2 worker, stay in your
+worktree and scope, start no subagents, and do not settle the parent or manage
+merge order. Where native watches are not allowed, wait with `pr-wait`. Return
+the PR state, head SHA and open findings to the Orchestrator.
