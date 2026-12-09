@@ -131,14 +131,65 @@ def workspace_tainted(value: object) -> bool:
     return False
 
 
-def line_tainted(line: str) -> bool:
-    """Check one JSONL line raw, and again after JSON decoding (escapes)."""
-    if WORKSPACE_RE.search(line):
-        return True
-    try:
-        return workspace_tainted(json.loads(line))
-    except ValueError:
+STATIC_ATTACHMENT_TYPES = frozenset({"instructions", "mcp_instructions_delta", "sandbox_instructions"})
+SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+
+
+def _strip_user_reminders(obj: dict) -> object:
+    """Copy a user/api-request-blob record with harness <system-reminder> tags removed from text blocks only.
+
+    Never strips tool_use, tool_result, or assistant content.
+    """
+    msg = obj.get("message")
+    if not isinstance(msg, dict) or msg.get("role") != "user":
+        return obj
+    content = msg.get("content")
+    if isinstance(content, str):
+        new_content: object = SYSTEM_REMINDER_RE.sub("", content)
+    elif isinstance(content, list):
+        new_content = [
+            {**b, "text": SYSTEM_REMINDER_RE.sub("", b["text"])}
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            else b
+            for b in content
+        ]
+    else:
+        return obj
+    return {**obj, "message": {**msg, "content": new_content}}
+
+
+def _is_static_instruction_envelope(obj: object) -> bool:
+    """True for harness-injected system/CLAUDE.md/MCP-instruction frames that carry no user or tool data."""
+    if not isinstance(obj, dict):
         return False
+    etype = obj.get("type")
+    if etype == "attachment":
+        att = obj.get("attachment")
+        return isinstance(att, dict) and att.get("type") in STATIC_ATTACHMENT_TYPES
+    if etype == "api-request-blob":
+        msg = obj.get("message")
+        return isinstance(msg, dict) and msg.get("role") == "system"
+    if etype == "response_item":
+        payload = obj.get("payload")
+        return (
+            isinstance(payload, dict)
+            and payload.get("type") == "message"
+            and payload.get("role") in ("developer", "system")
+        )
+    return obj.get("role") in ("developer", "system") and "tool_calls" not in obj
+
+
+def line_tainted(line: str) -> bool:
+    """Check one JSONL line after JSON decoding (catching escapes) and skipping static instruction envelopes."""
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return WORKSPACE_RE.search(line) is not None
+    if _is_static_instruction_envelope(obj):
+        return False
+    if isinstance(obj, dict) and obj.get("type") in ("user", "api-request-blob"):
+        obj = _strip_user_reminders(obj)
+    return workspace_tainted(obj)
 
 
 def cutoff_for(now: float, lookback_days: float) -> float:

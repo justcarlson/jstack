@@ -246,28 +246,11 @@ def test_check_fails_on_missing_queries_ref_and_bad_privacy(full_home: Path):
 # --- Google Workspace AI Tools Addendum 2b, 2c, 2f -------------------------------
 
 WORKSPACE_NAMES = [
-    "gmail",
-    "mcp__claude_ai_Gmail__search_threads",
-    "google-calendar",
-    "google_drive",
-    "https://gmailmcp.googleapis.com/mcp/v1",
-    "calendarmcp.googleapis.com",
-    "gmailmcp",
-    "google-docs",
-    "google-sheets",
-    "google-slides",
-    "google_tasks",
-    "google-contacts",
-    "drivemcp",
-    "docsmcp",
-    "sheetsmcp",
-    "slidesmcp",
-    "tasksmcp",
-    "workspacemcp",
-    "https://people.googleapis.com/v1/people/me",
-    "https://drivemcp.googleapis.com/mcp/v1",
-    "gwscli",
-    "GWSCLI",
+    "gmail", "mcp__claude_ai_Gmail__search_threads", "google-calendar", "google_drive",
+    "https://gmailmcp.googleapis.com/mcp/v1", "calendarmcp.googleapis.com", "gmailmcp",
+    "google-docs", "google-sheets", "google-slides", "google_tasks", "google-contacts",
+    "drivemcp", "docsmcp", "sheetsmcp", "slidesmcp", "tasksmcp", "workspacemcp",
+    "https://people.googleapis.com/v1/people/me", "https://drivemcp.googleapis.com/mcp/v1", "gwscli", "GWSCLI",
 ]
 
 
@@ -327,6 +310,23 @@ def test_filter_catches_json_escaped_and_non_json_lines(home: Path):
 def test_filter_drops_workspace_named_path(home: Path):
     f = jsonl(home / "google-drive-session.jsonl", [{"x": "ok"}])
     filter_run(home, f, expect=3)
+
+
+def test_filter_ignores_static_instruction_envelopes_but_catches_real_taint(home: Path):
+    clean = [
+        {"type": "attachment", "attachment": {"type": "instructions", "content": "tools.gmail.search_threads"}},
+        {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "content": "search: gmail"}},
+        {"type": "api-request-blob", "message": {"role": "system", "content": [{"type": "text", "text": "google-drive"}]}},
+        {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>tools.gmail</system-reminder>fix bug"}]}},
+        {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": "tools.gmail"}},
+    ]
+    filter_run(home, jsonl(home / "clean.jsonl", clean), expect=0)
+    for bad in (
+        {"type": "attachment", "attachment": {"type": "file", "content": "gmail thread"}},
+        {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "tool_result", "content": "<system-reminder>gmail</system-reminder>"}]}},
+        {"type": "user", "message": {"role": "user", "content": "<system-reminder>ok</system-reminder>check gmail"}},
+    ):
+        filter_run(home, jsonl(home / "bad.jsonl", [bad]), expect=3)
 
 
 def test_filter_drops_session_outside_30_days(home: Path):
