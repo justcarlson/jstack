@@ -132,30 +132,71 @@ def workspace_tainted(value: object) -> bool:
 
 
 STATIC_ATTACHMENT_TYPES = frozenset({"instructions", "mcp_instructions_delta", "sandbox_instructions"})
-SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+STATIC_REMINDER_PREFIX = "<system-reminder>\nCodebase and user instructions are shown below."
+CODEX_WORLD_STATE_STATIC_KEYS = frozenset({
+    "agents_md",
+    "tools",
+    "top_level_tools",
+    "host_skills",
+    "skills",
+    "apps_instructions",
+    "plugins_instructions",
+    "managed_developer_instructions",
+    "environments_instructions",
+})
 
 
-def _strip_user_reminders(obj: dict) -> object:
-    """Copy a user/api-request-blob record with harness <system-reminder> tags removed from text blocks only.
+def _is_static_instruction_reminder(block: object) -> bool:
+    """True only for a standalone Claude Code CLAUDE.md/AGENTS.md reminder block inside api-request-blob."""
+    if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+        return False
+    text = block["text"].strip()
+    return (
+        text.startswith(STATIC_REMINDER_PREFIX)
+        and text.endswith("</system-reminder>")
+        and text.count("</system-reminder>") == 1
+    )
 
-    Never strips tool_use, tool_result, or assistant content.
-    """
-    msg = obj.get("message")
-    if not isinstance(msg, dict) or msg.get("role") != "user":
-        return obj
-    content = msg.get("content")
-    if isinstance(content, str):
-        new_content: object = SYSTEM_REMINDER_RE.sub("", content)
-    elif isinstance(content, list):
-        new_content = [
-            {**b, "text": SYSTEM_REMINDER_RE.sub("", b["text"])}
-            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
-            else b
-            for b in content
+
+def _strip_static_blocks(obj: dict) -> object:
+    """Strip only harness-injected static instruction blocks from mixed-content records."""
+    etype = obj.get("type")
+    if etype == "api-request-blob":
+        msg = obj.get("message")
+        if not isinstance(msg, dict) or msg.get("role") != "user" or not isinstance(msg.get("content"), list):
+            return obj
+        return {**obj, "message": {**msg, "content": [b for b in msg["content"] if not _is_static_instruction_reminder(b)]}}
+    if etype == "world_state":
+        payload = obj.get("payload")
+        state = payload.get("state") if isinstance(payload, dict) else None
+        if not isinstance(state, dict):
+            return obj
+        kept_state = {k: v for k, v in state.items() if k not in CODEX_WORLD_STATE_STATIC_KEYS}
+        return {**obj, "payload": {**payload, "state": kept_state}}
+    if etype == "response_item":
+        payload = obj.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "message" or payload.get("role") != "user":
+            return obj
+        content = payload.get("content")
+        meta = payload.get("internal_chat_message_metadata_passthrough")
+        kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
+        imeta = meta.get("content_item_metadata") if isinstance(meta, dict) else None
+        if not (isinstance(content, list) and isinstance(kinds, list) and isinstance(imeta, list)):
+            return obj
+        if not (len(content) == len(kinds) == len(imeta)):
+            return obj
+        kept = [
+            b
+            for b, kind, m in zip(content, kinds, imeta)
+            if not (
+                kind == "agents_md.instructions"
+                and isinstance(m, dict)
+                and isinstance(m.get("provenance"), dict)
+                and m["provenance"].get("type") == "agents_md"
+            )
         ]
-    else:
-        return obj
-    return {**obj, "message": {**msg, "content": new_content}}
+        return {**obj, "payload": {**payload, "content": kept}}
+    return obj
 
 
 def _is_static_instruction_envelope(obj: object) -> bool:
@@ -187,8 +228,8 @@ def line_tainted(line: str) -> bool:
         return WORKSPACE_RE.search(line) is not None
     if _is_static_instruction_envelope(obj):
         return False
-    if isinstance(obj, dict) and obj.get("type") in ("user", "api-request-blob"):
-        obj = _strip_user_reminders(obj)
+    if isinstance(obj, dict):
+        obj = _strip_static_blocks(obj)
     return workspace_tainted(obj)
 
 

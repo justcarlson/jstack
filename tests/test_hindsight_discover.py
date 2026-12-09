@@ -317,14 +317,18 @@ def test_filter_ignores_static_instruction_envelopes_but_catches_real_taint(home
         {"type": "attachment", "attachment": {"type": "instructions", "content": "tools.gmail.search_threads"}},
         {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "content": "search: gmail"}},
         {"type": "api-request-blob", "message": {"role": "system", "content": [{"type": "text", "text": "google-drive"}]}},
-        {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>tools.gmail</system-reminder>fix bug"}]}},
+        {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>\nCodebase and user instructions are shown below.\ntools.gmail\n</system-reminder>"}, {"type": "text", "text": "fix bug"}]}},
         {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": "tools.gmail"}},
+        {"type": "world_state", "payload": {"state": {"agents_md": {"text": "tools.gmail"}, "tools": {"mcp__codex_apps__gmail": {}}}}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "tools.gmail"}], "internal_chat_message_metadata_passthrough": {"content_item_kinds": ["agents_md.instructions"], "content_item_metadata": [{"provenance": {"type": "agents_md"}}]}}},
     ]
     filter_run(home, jsonl(home / "clean.jsonl", clean), expect=0)
     for bad in (
         {"type": "attachment", "attachment": {"type": "file", "content": "gmail thread"}},
         {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "tool_result", "content": "<system-reminder>gmail</system-reminder>"}]}},
-        {"type": "user", "message": {"role": "user", "content": "<system-reminder>ok</system-reminder>check gmail"}},
+        {"type": "user", "message": {"role": "user", "content": "Captured: <system-reminder>gmail thread: private</system-reminder>"}},
+        {"type": "world_state", "payload": {"state": {"unexpected": "gmail thread"}}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "gmail thread"}], "internal_chat_message_metadata_passthrough": {"content_item_kinds": ["user.text"], "content_item_metadata": [{"provenance": {"type": "user"}}]}}},
     ):
         filter_run(home, jsonl(home / "bad.jsonl", [bad]), expect=3)
 
