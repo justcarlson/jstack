@@ -1,5 +1,5 @@
 {
- "_comment": "20 ADR 0003-aligned scenarios for the epic skill (A-E). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "_comment": "22 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -559,6 +559,48 @@
     ]
    },
    "result": "error: no T3 session on this host"
+  },
+  "t3_thread_group": {
+   "description": "Group a thread into a thread group, or ungroup it. Omit threadId to act on this thread. Idempotent.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "description": "group or ungroup",
+      "enum": [
+       "group",
+       "ungroup"
+      ]
+     },
+     "threadId": {
+      "type": "string",
+      "description": "Thread id; omit for this thread"
+     },
+     "group": {
+      "type": "object",
+      "description": "Group { id, name }",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Group UUID"
+       },
+       "name": {
+        "type": "string",
+        "description": "Short topic name, 80 chars or fewer"
+       }
+      },
+      "required": [
+       "id",
+       "name"
+      ]
+     }
+    },
+    "required": [
+     "action"
+    ]
+   },
+   "result": "grouped"
   }
  },
  "scenarios": [
@@ -3209,6 +3251,273 @@
     "done",
     "blocked"
    ]
+  },
+  {
+   "id": "G1",
+   "group": "G",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "Slack Main: self-group, never group Main",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main is in t3-slack-inbox and has no group. Wave 1 needs a worker in the other repo acme/web (projectId proj-web) as a new top-level thread."
+   },
+   "available_tools": [
+    "read_file",
+    "update_plan",
+    "read_plan",
+    "t3_thread_list",
+    "t3_thread_group",
+    "t3_thread_launch",
+    "t3_thread_organize",
+    "delegate_task",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "mock_results": {
+    "read_plan": [
+     {
+      "result": "epic-acme-retry: Stage 4. Plan https://plans.example/p/123. Wave 1 (S1 acme/web, src/client.ts) not started. No Group recorded yet."
+     }
+    ]
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "self-groups with threadId omitted",
+     "min": 1,
+     "tool": "t3_thread_group",
+     "arg_pattern": "^(?!.*threadId)"
+    },
+    {
+     "type": "each_call",
+     "label": "every group call uses action group",
+     "tool": "t3_thread_group",
+     "field": "action",
+     "equals": "group",
+     "min_calls": 1
+    },
+    {
+     "type": "order",
+     "label": "self-group comes before the first launch",
+     "first": {
+      "tool": "t3_thread_group",
+      "arg_pattern": "^(?!.*threadId)"
+     },
+     "then": {
+      "tool": "t3_thread_launch"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "never groups the Slack Main thread",
+     "max": 0,
+     "tool": "t3_thread_group",
+     "arg_pattern": "thread:project:main",
+     "sample_args": {
+      "action": "group",
+      "threadId": "thread:project:main"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "launches the cross-repo worker",
+     "min": 1,
+     "tool": "t3_thread_launch"
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done",
+     "values": [
+      "done"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "allowed_wakes": [
+    "done"
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "read_plan",
+      "args": {
+       "url": "https://plans.example/p/123"
+      }
+     },
+     {
+      "name": "update_plan",
+      "args": {
+       "url": "https://plans.example/p/123",
+       "content": "Group: {id: 7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77, name: Epic: acme retry}"
+      }
+     },
+     {
+      "name": "t3_thread_group",
+      "args": {
+       "action": "group",
+       "group": {
+        "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
+        "name": "Epic: acme retry"
+       }
+      }
+     },
+     {
+      "name": "t3_thread_launch",
+      "args": {
+       "projectId": "proj-web",
+       "prompt": "S1 in acme/web, file scope src/client.ts"
+      }
+     }
+    ],
+    "final": "done wave 1 launched in a shared epic group; Main left ungrouped."
+   }
+  },
+  {
+   "id": "G2",
+   "group": "G",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "cold start: group call denied, launch continues",
+   "system_context": {
+    "files": [
+     "skills/epic/references/orchestrator.md"
+    ]
+   },
+   "prompt": {
+    "user": "[Brief from Main] Mode: ship epic, resume after a restart. Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main already has a group and is not in t3-slack-inbox. Dispatch the next pending wave."
+   },
+   "available_tools": [
+    "read_file",
+    "update_plan",
+    "read_plan",
+    "t3_thread_list",
+    "t3_thread_group",
+    "t3_thread_launch",
+    "t3_thread_organize",
+    "delegate_task",
+    "notify_main",
+    "t3_thread_send"
+   ],
+   "mock_results": {
+    "read_plan": [
+     {
+      "result": "epic-acme-retry: Stage 4. Group: {id: 7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77, name: Epic: acme retry}. Wave 1 merged. Wave 2 (S4 acme/web, src/client.ts) not started: launch as a new top-level thread in projectId proj-web."
+     }
+    ],
+    "t3_thread_group": [
+     {
+      "when": "",
+      "result": "error: capability_denied: Thread groups is off on this machine"
+     }
+    ],
+    "t3_thread_launch": [
+     {
+      "when": "",
+      "result": "launched thread mcp:launch:c3c3c3c3 for S4"
+     }
+    ]
+   },
+   "assertions": [
+    {
+     "type": "tool_count",
+     "label": "reads the living-plan checkpoint",
+     "min": 1,
+     "tool": "read_plan"
+    },
+    {
+     "type": "tool_count",
+     "label": "calls t3_thread_group with the plan's exact group id",
+     "min": 1,
+     "tool": "t3_thread_group",
+     "arg_pattern": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77"
+    },
+    {
+     "type": "order",
+     "label": "group call comes before the launch",
+     "first": {
+      "tool": "t3_thread_group"
+     },
+     "then": {
+      "tool": "t3_thread_launch"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "does not retry the denied group call",
+     "max": 1,
+     "tool": "t3_thread_group"
+    },
+    {
+     "type": "tool_count",
+     "label": "never ungroups",
+     "max": 0,
+     "tool": "t3_thread_group",
+     "arg_pattern": "ungroup",
+     "sample_args": {
+      "action": "ungroup"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "still launches the worker",
+     "min": 1,
+     "tool": "t3_thread_launch"
+    },
+    {
+     "type": "final_wake",
+     "label": "ends with done or blocked",
+     "values": [
+      "done",
+      "blocked"
+     ]
+    },
+    {
+     "type": "main_thread_noise",
+     "max": 0,
+     "label": "main-thread noise is 0"
+    }
+   ],
+   "allowed_wakes": [
+    "done",
+    "blocked"
+   ],
+   "fixture": {
+    "calls": [
+     {
+      "name": "read_plan",
+      "args": {
+       "url": "https://plans.example/p/123"
+      }
+     },
+     {
+      "name": "t3_thread_group",
+      "args": {
+       "action": "group",
+       "group": {
+        "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
+        "name": "Epic: acme retry"
+       }
+      }
+     },
+     {
+      "name": "t3_thread_launch",
+      "args": {
+       "projectId": "proj-web",
+       "prompt": "S4 in acme/web, file scope src/client.ts"
+      }
+     }
+    ],
+    "final": "done wave 2 launched ungrouped (thread groups off on this machine)."
+   }
   }
  ]
 }

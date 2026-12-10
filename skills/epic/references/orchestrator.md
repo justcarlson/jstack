@@ -50,10 +50,21 @@ Stay read-only. Audit live state first.
 3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
 4. Checkpoint. The plan and the issues hold the wave graph, tasks and decisions. Only the Orchestrator writes them. Workers never do. Engram workstreams are retired; do not create one. On a cold start with an existing plan or epic, read the plan first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
 
+### Thread groups (lazy)
+
+Groups are cosmetic. Stay lazy: never create or touch a group for plan-only `epic` (Stages 1–2) or for waves that use only `delegate_task`. Those children already nest under their parent, and a 1-member group hides Main's row badges in T3.
+
+Right before the first `t3_thread_launch` or `create_threads`, and again on every cold start, resume or wave before you launch:
+
+1. Resolve one epic group `{ id, name }`. Reuse the `group` Main passed. Otherwise mint a new UUID and a name of 80 characters or fewer, such as `Epic: <short goal>`. Persist `Group: { id, name }` in the living plan.
+2. Call `t3_thread_group({ action: "group", group })` on yourself (omit `threadId`; it is idempotent). T3 does not auto-group subagent or workflow threads, so this self-group lets T3 pass the epic group to every local and cross-machine `t3_thread_launch` and `create_threads` worker.
+3. If `mainThreadId` is ungrouped and not in `t3-slack-inbox`, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once, before the first top-level worker. Never group Main in `t3-slack-inbox`: a group-level settle would settle Main and stop the Slack bridge reader.
+4. On any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and continue ungrouped. Do not retry. Never `ungroup` or move a thread out of a group.
+
 ## Stage 4: Worktree waves
 
 1. Stay a pure orchestrator. No feature edits in your own checkout.
-2. Spawn workers:
+2. Spawn workers (cross-repo or cross-machine launches follow Thread groups above):
    - Same-repo work and read-only reviews: `delegate_task` with `isolation: "worktree"`.
    - Other local repos, when you run from a hub thread: `t3_thread_launch` with the target `projectId` and `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true }`. Never link such a worker's PR. Settle only the worker threads this workflow launched, after their PRs merge (`t3-launch-worktrees`).
    - Use a fresh worker per wave and per fix round.

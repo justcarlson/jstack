@@ -5,6 +5,8 @@ description: Launch requested T3 Code threads in the intended checkout, or recov
 
 Use current T3 schemas and routing rules. Use `t3_thread_launch` only for a user-requested new top-level thread; use `delegate_task` for child work.
 
+Thread groups: `delegate_task` never groups. `t3_thread_launch` and `create_threads` inherit the caller's group. T3 auto-groups top-level callers. Subagent and workflow callers do not auto-group: to share one group across waves, repos and linked machines, call `t3_thread_group({action: "group", group: {id, name}})` (omit `threadId`) before you launch. Grouping is cosmetic: on any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and never block a launch. Never `ungroup` or move a thread you did not group.
+
 1. Verify the target server, project Git repository, and intended base ref. Do not assume `main`. Resolve requested models and settings through `orchestrator_capabilities`. For another machine, pass its `environmentId`; IDs belong to that machine.
 2. Set `workspaceStrategy`:
    - New checkout: `{type: "worktree", baseRef: "<verified-ref>"}`.
@@ -14,7 +16,7 @@ Use current T3 schemas and routing rules. Use `t3_thread_launch` only for a user
 
    Omission uses the project root, regardless of UI defaults or shell directory. Always supply worktree `baseRef`: optional in the schema, it was required at runtime in a previous failed launch.
 3. Put the goal, essential context, constraints, and authorized stopping point in `message`; no checkout setup. Retain a unique `clientRequestId` for the launch.
-4. Launch, then use `t3_thread_read` to verify project, branch, worktree path, and run state.
+4. Launch, then use `t3_thread_read` to verify project, branch, worktree path, and run state. When joining an explicit group, also verify `group.id`. If the worker is ungrouped (for example on a remote host), call `t3_thread_group({environmentId?, threadId, action: "group", group})`. If it is in another group, leave it.
 5. After an error or lost reply, read the known thread or find recent matches with `t3_thread_list` on that server and project. A failed launch may still create a thread. Retry the same launch with the same request ID. If recovery remains uncertain, report the blocker instead of creating another thread.
 6. Follow `t3_thread_wait` instructions to the stopping point, then read the result. Obey returned `next`; end the turn when instructed. Report the returned `link` verbatim and verified outcome or blocker. Launch success is not task completion.
 7. Settle only a `threadId` returned by this workflow's own `t3_thread_launch`, after its PR merges or its handoff closes out with no user step left, unless the launch asked it to stay open. First check `t3_thread_read`: `status` is not `running`/`preparing`/`starting`/`queued`, `pinned` is `false`, `openPullRequestCount` and `pendingRequestCount` are `0`, `pendingBackgroundTasks` is empty, no `schedule_task` is bound to it, and the user has not posted in it. Then call `t3_thread_organize` (`action: "settle"`, `threadId`). Never settle your own thread. Do not infer a worker from `createdBy: "agent"` or an `mcp:launch:*` id: `t3-slack` makes user Slack threads with `t3_thread_launch`.
