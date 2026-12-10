@@ -108,6 +108,49 @@ def _check(label: str, value: object, pattern: re.Pattern[str], errors: list[str
         errors.append(f"{label}: value has characters outside the allowed set")
 
 
+def _validate_harnesses(harnesses: object, errors: list[str]) -> None:
+    if not isinstance(harnesses, list):
+        errors.append("harnesses: must be a list")
+        return
+    for i, h in enumerate(harnesses):
+        _check(f"harnesses[{i}]", h, NAME_RE, errors)
+
+
+def _validate_endpoints(endpoints: object, errors: list[str]) -> None:
+    if not isinstance(endpoints, dict):
+        errors.append("endpoints: must be an object")
+        return
+    for i, (name, url) in enumerate(endpoints.items()):
+        if not isinstance(name, str) or not ENDPOINT_NAME_RE.match(name) or looks_secret(name):
+            errors.append(f"endpoints: name #{i + 1} is not a plain lowercase name")
+        else:
+            _check(f"endpoints.{name}", url, URL_RE, errors)
+
+
+def _validate_lanes(lanes: object, errors: list[str]) -> None:
+    if not isinstance(lanes, dict):
+        errors.append("lanes: must be an object")
+        return
+    if len(lanes) > MAX_LANES:
+        errors.append(f"lanes: at most {MAX_LANES} lanes")
+    for i, (lane, tools) in enumerate(lanes.items()):
+        if not isinstance(lane, str) or not LANE_RE.match(lane):
+            errors.append(f"lanes: name #{i + 1} must match [a-z][a-z0-9_]*")
+        elif not isinstance(tools, list) or len(tools) > MAX_TOOLS:
+            errors.append(f"lanes.{lane}: must be a list of at most {MAX_TOOLS} tool names")
+        else:
+            for j, tool in enumerate(tools):
+                _check(f"lanes.{lane}[{j}]", tool, NAME_RE, errors)
+
+
+def _validate_fallback(fb: object, errors: list[str]) -> None:
+    if not isinstance(fb, dict) or set(fb) != {"provider", "model"}:
+        errors.append("fallback: must be an object with exactly provider and model")
+        return
+    _check("fallback.provider", fb["provider"], NAME_RE, errors)
+    _check("fallback.model", fb["model"], NAME_RE, errors)
+
+
 def validate(rig: object) -> list[str]:
     """Return problems with a rig document. Empty means valid."""
     if not isinstance(rig, dict):
@@ -115,48 +158,14 @@ def validate(rig: object) -> list[str]:
     errors: list[str] = []
     if rig.get("schema") != SCHEMA:
         errors.append(f"schema must be {SCHEMA}")
-    for i, key in enumerate(rig):
-        if key not in TOP_KEYS:
-            errors.append(f"unknown top-level key #{i + 1}")
-    harnesses = rig.get("harnesses", [])
-    if not isinstance(harnesses, list):
-        errors.append("harnesses: must be a list")
-    else:
-        for i, h in enumerate(harnesses):
-            _check(f"harnesses[{i}]", h, NAME_RE, errors)
-    endpoints = rig.get("endpoints", {})
-    if not isinstance(endpoints, dict):
-        errors.append("endpoints: must be an object")
-    else:
-        for i, (name, url) in enumerate(endpoints.items()):
-            if not isinstance(name, str) or not ENDPOINT_NAME_RE.match(name) or looks_secret(name):
-                errors.append(f"endpoints: name #{i + 1} is not a plain lowercase name")
-                continue
-            _check(f"endpoints.{name}", url, URL_RE, errors)
-    lanes = rig.get("lanes", {})
-    if not isinstance(lanes, dict):
-        errors.append("lanes: must be an object")
-    else:
-        if len(lanes) > MAX_LANES:
-            errors.append(f"lanes: at most {MAX_LANES} lanes")
-        for i, (lane, tools) in enumerate(lanes.items()):
-            if not isinstance(lane, str) or not LANE_RE.match(lane):
-                errors.append(f"lanes: name #{i + 1} must match [a-z][a-z0-9_]*")
-                continue
-            if not isinstance(tools, list) or len(tools) > MAX_TOOLS:
-                errors.append(f"lanes.{lane}: must be a list of at most {MAX_TOOLS} tool names")
-                continue
-            for j, tool in enumerate(tools):
-                _check(f"lanes.{lane}[{j}]", tool, NAME_RE, errors)
+    errors.extend(f"unknown top-level key #{i + 1}" for i, key in enumerate(rig) if key not in TOP_KEYS)
+    _validate_harnesses(rig.get("harnesses", []), errors)
+    _validate_endpoints(rig.get("endpoints", {}), errors)
+    _validate_lanes(rig.get("lanes", {}), errors)
     if "media_uploader" in rig:
         _check("media_uploader", rig["media_uploader"], COMMAND_RE, errors)
     if "fallback" in rig:
-        fb = rig["fallback"]
-        if not isinstance(fb, dict) or set(fb) != {"provider", "model"}:
-            errors.append("fallback: must be an object with exactly provider and model")
-        else:
-            _check("fallback.provider", fb["provider"], NAME_RE, errors)
-            _check("fallback.model", fb["model"], NAME_RE, errors)
+        _validate_fallback(rig["fallback"], errors)
     return errors
 
 
@@ -293,51 +302,56 @@ def cmd_discover(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_write(args: argparse.Namespace) -> int:
-    path = args.path or default_path()
+def starting_rig(args: argparse.Namespace, path: Path) -> dict:
+    """The rig before flag edits: the existing file, discovery and --input, in that order."""
     rig: dict = {}
-    try:
-        if args.merge and path.is_file():
-            rig.update(load_rig(path))
-        if args.from_discover:
-            found = discover(Path(os.environ.get("HOME") or Path.home()), dict(os.environ), net=not args.no_net, gh=False)["rig"]
-            assert isinstance(found, dict)
-            for key, value in found.items():
-                if isinstance(value, dict) and isinstance(rig.get(key), dict):
-                    rig[key] = {**rig[key], **value}
-                else:
-                    rig[key] = value
-        if args.input:
-            rig.update(read_input(args.input))
-    except (OSError, TypeError, ValueError) as exc:
-        print(f"error: cannot read rig input: {exc.__class__.__name__}", file=sys.stderr)
-        return 2
+    if args.merge and path.is_file():
+        rig.update(load_rig(path))
+    if args.from_discover:
+        found = discover(Path(os.environ.get("HOME") or Path.home()), dict(os.environ), net=not args.no_net, gh=False)["rig"]
+        assert isinstance(found, dict)
+        for key, value in found.items():
+            merge = isinstance(value, dict) and isinstance(rig.get(key), dict)
+            rig[key] = {**rig[key], **value} if merge else value
+    if args.input:
+        rig.update(read_input(args.input))
+    return rig
+
+
+def apply_flags(rig: dict, args: argparse.Namespace) -> None:
+    """Apply the write flags to rig. Raises ValueError with the message to print."""
     rig["schema"] = SCHEMA
     if args.fallback:
         provider, sep, model = args.fallback.partition("/")
         if not sep or not provider or not model:
-            print("error: --fallback must look like PROVIDER/MODEL", file=sys.stderr)
-            return 2
+            raise ValueError("error: --fallback must look like PROVIDER/MODEL")
         rig["fallback"] = {"provider": provider, "model": model}
     if args.uploader:
         rig["media_uploader"] = args.uploader
     if args.harness:
         rig["harnesses"] = sorted(set(args.harness))
+    for raw in args.lane or []:
+        lane, tools = split_pair(raw, "--lane", allow_empty=True)
+        lanes = dict(rig.get("lanes") or {})
+        if items := [t for t in tools.split(",") if t]:
+            lanes[lane] = items
+        else:
+            lanes.pop(lane, None)
+        rig["lanes"] = lanes
+    for raw in args.endpoint or []:
+        name, url = split_pair(raw, "--endpoint")
+        rig["endpoints"] = {**(rig.get("endpoints") or {}), name: url}
+
+
+def cmd_write(args: argparse.Namespace) -> int:
+    path = args.path or default_path()
     try:
-        for raw in args.lane or []:
-            lane, tools = split_pair(raw, "--lane", allow_empty=True)
-            lanes = dict(rig.get("lanes") or {})
-            items = [t for t in tools.split(",") if t]
-            if items:
-                lanes[lane] = items
-            else:
-                lanes.pop(lane, None)
-            rig["lanes"] = lanes
-        for raw in args.endpoint or []:
-            name, url = split_pair(raw, "--endpoint")
-            endpoints = dict(rig.get("endpoints") or {})
-            endpoints[name] = url
-            rig["endpoints"] = endpoints
+        rig = starting_rig(args, path)
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"error: cannot read rig input: {exc.__class__.__name__}", file=sys.stderr)
+        return 2
+    try:
+        apply_flags(rig, args)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2

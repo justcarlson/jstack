@@ -36,6 +36,8 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -310,27 +312,34 @@ def snapshot_tree(repo: Path, pack_dir: Path) -> str:
         return git_out(top, "write-tree", env=env).strip()
 
 
-def diff_lines(repo: Path, old: str, new: str) -> tuple[Counter, Counter]:
-    """(added, removed) as Counters of (path, line) over non-test text files in `git diff old new`."""
-    out = git_out(repo, "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", old, new)
-    added: Counter = Counter()
-    removed: Counter = Counter()
+def hunk_lines(diff: str) -> Iterator[tuple[bool, str, str]]:
+    """(added, path, text) for each +/- line of a unified diff; added lines carry the new path."""
     old_path = new_path = ""
     in_hunk = False
-    for line in out.splitlines():
+    for line in diff.splitlines():
         if line.startswith("diff --git "):
             in_hunk, old_path, new_path = False, "", ""
         elif line.startswith("@@ "):
             in_hunk = True
         elif not in_hunk:
+            # File headers. Only here may a line start with --- or +++.
             if line.startswith("--- "):
                 old_path = "" if line == "--- /dev/null" else line[4:].removeprefix("a/")
             elif line.startswith("+++ "):
                 new_path = "" if line == "+++ /dev/null" else line[4:].removeprefix("b/")
-        elif line[:1] == "+" and counted(new_path):
-            added[new_path, line[1:]] += 1
-        elif line[:1] == "-" and counted(old_path):
-            removed[old_path, line[1:]] += 1
+        elif line[:1] in ("+", "-"):
+            added = line[0] == "+"
+            yield added, new_path if added else old_path, line[1:]
+
+
+def diff_lines(repo: Path, old: str, new: str) -> tuple[Counter, Counter]:
+    """(added, removed) as Counters of (path, line) over non-test text files in `git diff old new`."""
+    out = git_out(repo, "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", old, new)
+    added: Counter = Counter()
+    removed: Counter = Counter()
+    for is_add, path, text in hunk_lines(out):
+        if counted(path):
+            (added if is_add else removed)[path, text] += 1
     return added, removed
 
 
@@ -410,28 +419,8 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
         detail = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
         return [f"test bar: git diff {base}...HEAD failed: {detail}"]
     failures: list[str] = []
-    old_path = new_path = ""
-    in_hunk = False
     net = 0
-    for line in proc.stdout.splitlines():
-        if line.startswith("diff --git "):
-            in_hunk = False
-            old_path = new_path = ""
-            continue
-        if line.startswith("@@ "):
-            in_hunk = True
-            continue
-        if not in_hunk:
-            # File headers. Only here may a line start with --- or +++.
-            if line.startswith("--- "):
-                old_path = "" if line == "--- /dev/null" else line[4:].removeprefix("a/")
-            elif line.startswith("+++ "):
-                new_path = "" if line == "+++ /dev/null" else line[4:].removeprefix("b/")
-            continue
-        if line[:1] not in ("+", "-"):
-            continue
-        added, text = line[0] == "+", line[1:]
-        path = new_path if added else old_path
+    for added, path, text in hunk_lines(proc.stdout):
         is_test = bool(TEST_PATH.search(path))
         if is_test:
             net += 1 if added else -1
@@ -635,146 +624,184 @@ def level_index(level: str) -> int:
     return LEVELS.index(level)
 
 
-def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
-    data = pack.load()
-    head = git_head(args.repo, args.head)
-    required = args.level or data.get("required_level", "L1")
-    failures: list[str] = []
-    rows: list[dict] = []
-    reached = -1
-    allow_blocked = args.allow_blocked
+def order_key(rec: dict) -> tuple[int, str]:
+    return (int(rec.get("seq", 0)), str(rec.get("added", "")))
 
-    def stale(kind: str, rec: dict) -> bool:
-        if rec.get("head_sha") != head:
-            failures.append(f"stale {kind} {rec.get('id')}: recorded at {short(rec.get('head_sha'))}, HEAD is {short(head)}")
-            return True
-        return False
 
-    effective: dict[str, dict] = {}
-    for step in data.get("steps", []):
-        effective[step.get("label", step.get("id"))] = step
-    for step in effective.values():
-        ok = True
-        if step.get("expect_fail"):
-            if step.get("exit_code") in (0, None) or step.get("timed_out") or step.get("error"):
-                failures.append(f"step {step['id']} ({step['label']}): expected a failure but exit was {step.get('exit_code')}")
+def step_problems(pack: Pack, step: dict) -> list[str]:
+    problems: list[str] = []
+    if step.get("expect_fail"):
+        if step.get("exit_code") in (0, None) or step.get("timed_out") or step.get("error"):
+            problems.append(f"step {step['id']} ({step['label']}): expected a failure but exit was {step.get('exit_code')}")
+    elif step.get("exit_code") != 0:
+        problems.append(f"step {step['id']} ({step['label']}) exited {step.get('exit_code')}")
+    log = pack.resolve(step.get("log", ""))
+    if not log.is_file():
+        problems.append(f"step {step['id']}: log is missing")
+    elif sha256_file(log) != step.get("log_sha256"):
+        problems.append(f"step {step['id']}: log hash mismatch")
+    elif step.get("output_bytes", 0) == 0 and not step.get("allow_empty"):
+        problems.append(f"step {step['id']} ({step['label']}): empty output; add --allow-empty if expected")
+    return problems
+
+
+def artifact_problems(pack: Pack, art: dict) -> list[str]:
+    problems: list[str] = []
+    path = pack.resolve(art.get("path", ""))
+    if not path.is_file():
+        problems.append(f"artifact {art['id']}: file is missing")
+    elif path.stat().st_size == 0:
+        problems.append(f"artifact {art['id']}: file is empty")
+    elif sha256_file(path) != art.get("sha256"):
+        problems.append(f"artifact {art['id']}: sha256 mismatch")
+    if art.get("surface") in GATED_SURFACES and pack.data.get("visibility") != "private" and not art.get("redacted"):
+        problems.append(f"artifact {art['id']}: unredacted {art['surface']} capture on a non-private repo")
+    return problems
+
+
+@dataclass
+class Audit:
+    """One verify pass: failures in record order, evidence rows, and the highest level reached."""
+
+    pack: Pack
+    args: argparse.Namespace
+    head: str | None
+    failures: list[str] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    reached: int = -1
+
+    def stale(self, kind: str, rec: dict) -> bool:
+        if rec.get("head_sha") == self.head:
+            return False
+        self.failures.append(f"stale {kind} {rec.get('id')}: recorded at {short(rec.get('head_sha'))}, HEAD is {short(self.head)}")
+        return True
+
+    def accept(self, problems: list[str]) -> bool:
+        self.failures += problems
+        return not problems
+
+    def reach(self, level: object) -> None:
+        if level in LEVELS:
+            self.reached = max(self.reached, level_index(str(level)))
+
+    def steps(self) -> None:
+        # The last step with a label replaces earlier ones.
+        effective = {step.get("label", step.get("id")): step for step in self.pack.data.get("steps", [])}
+        for step in effective.values():
+            ok = self.accept(step_problems(self.pack, step))
+            # A red-first repro runs before the fix commit, so its head may be an ancestor of HEAD.
+            # That older repro is kept as evidence but does not count toward the level reached.
+            older_repro = bool(step.get("expect_fail")) and step.get("head_sha") != self.head and is_ancestor(
+                self.args.repo, step.get("head_sha"), self.head
+            )
+            if not older_repro and self.stale("step", step):
                 ok = False
-        elif step.get("exit_code") != 0:
-            failures.append(f"step {step['id']} ({step['label']}) exited {step.get('exit_code')}")
-            ok = False
-        log = pack.resolve(step.get("log", ""))
-        if not log.is_file():
-            failures.append(f"step {step['id']}: log is missing")
-            ok = False
-        elif sha256_file(log) != step.get("log_sha256"):
-            failures.append(f"step {step['id']}: log hash mismatch")
-            ok = False
-        elif step.get("output_bytes", 0) == 0 and not step.get("allow_empty"):
-            failures.append(f"step {step['id']} ({step['label']}): empty output; add --allow-empty if expected")
-            ok = False
-        # A red-first repro runs before the fix commit, so its head may be an ancestor of HEAD.
-        # That older repro is kept as evidence but does not count toward the level reached.
-        older_repro = bool(step.get("expect_fail")) and step.get("head_sha") != head and is_ancestor(
-            args.repo, step.get("head_sha"), head
-        )
-        if not older_repro and stale("step", step):
-            ok = False
-        if ok and step.get("level") in LEVELS and not older_repro:
-            reached = max(reached, level_index(step["level"]))
-        rows.append(
-            {
-                "id": step["id"],
-                "level": step.get("level"),
-                "what": " ".join(step.get("argv", [])),
-                "result": f"exit {step.get('exit_code')}{' (expected fail)' if step.get('expect_fail') else ''}, {step.get('output_bytes', 0)} B, log sha256 {str(step.get('log_sha256', ''))[:12]}",
-                "ok": ok,
-            }
-        )
-    def order_key(rec: dict) -> tuple[int, str]:
-        return (int(rec.get("seq", 0)), str(rec.get("added", "")))
+            if ok and not older_repro:
+                self.reach(step.get("level"))
+            expected = " (expected fail)" if step.get("expect_fail") else ""
+            self.rows.append(
+                {
+                    "id": step["id"],
+                    "level": step.get("level"),
+                    "what": " ".join(step.get("argv", [])),
+                    "result": f"exit {step.get('exit_code')}{expected}, {step.get('output_bytes', 0)} B, log sha256 {str(step.get('log_sha256', ''))[:12]}",
+                    "ok": ok,
+                }
+            )
 
-    proven_after: dict[str, tuple[int, str]] = {}
-    for art in data.get("artifacts", []):
-        ok = True
-        path = pack.resolve(art.get("path", ""))
-        if not path.is_file():
-            failures.append(f"artifact {art['id']}: file is missing")
-            ok = False
-        elif path.stat().st_size == 0:
-            failures.append(f"artifact {art['id']}: file is empty")
-            ok = False
-        elif sha256_file(path) != art.get("sha256"):
-            failures.append(f"artifact {art['id']}: sha256 mismatch")
-            ok = False
-        if art.get("surface") in GATED_SURFACES and data.get("visibility") != "private" and not art.get("redacted"):
-            failures.append(f"artifact {art['id']}: unredacted {art['surface']} capture on a non-private repo")
-            ok = False
-        if stale("artifact", art):
-            ok = False
-        if ok:
-            surface = art.get("surface", "")
-            key = order_key(art)
-            if surface not in proven_after or key > proven_after[surface]:
-                proven_after[surface] = key
-            if art.get("level") in LEVELS:
-                reached = max(reached, level_index(art["level"]))
-        rows.append(
-            {
-                "id": art["id"],
-                "level": art.get("level"),
-                "what": f"{art.get('surface')} {art.get('kind')} {Path(art.get('path', '')).name}",
-                "result": f"{art.get('bytes')} B, sha256 {str(art.get('sha256', ''))[:12]}" + (", redacted" if art.get("redacted") else ""),
-                "ok": ok,
-            }
-        )
-    blocked: list[dict] = []
-    for block in data.get("blocks", []):
-        latest = proven_after.get(block.get("surface", ""))
-        if latest is not None and latest > order_key(block):
-            continue
-        stale("block", block)
-        if block.get("class") not in GATE_CLASSES:
-            lanes = rig_lanes(args.rig, block.get("surface", ""))
-            failures.extend(f"block {block['id']}: {gap}" for gap in exhaustion_gaps(block.get("surface", ""), block.get("tried", {}), lanes))
-        blocked.append(block)
-        if not allow_blocked:
-            failures.append(f"block {block['id']}: {block['surface']} is blocked ({block.get('class')}): {block.get('reason')}")
-    base = getattr(args, "check_test_bar", None)
-    if base:
-        failures += test_bar_failures(args.repo, base, data.get("test_justification"))
-    review = None
-    limit = getattr(args, "max_review_churn", None)
-    if data.get("review_baseline"):
+    def artifacts(self) -> dict[str, tuple[int, str]]:
+        """Check every artifact; return the newest good artifact's order key per surface."""
+        proven_after: dict[str, tuple[int, str]] = {}
+        for art in self.pack.data.get("artifacts", []):
+            ok = self.accept(artifact_problems(self.pack, art))
+            if self.stale("artifact", art):
+                ok = False
+            if ok:
+                surface = art.get("surface", "")
+                proven_after[surface] = max(order_key(art), proven_after.get(surface, order_key(art)))
+                self.reach(art.get("level"))
+            redacted = ", redacted" if art.get("redacted") else ""
+            self.rows.append(
+                {
+                    "id": art["id"],
+                    "level": art.get("level"),
+                    "what": f"{art.get('surface')} {art.get('kind')} {Path(art.get('path', '')).name}",
+                    "result": f"{art.get('bytes')} B, sha256 {str(art.get('sha256', ''))[:12]}{redacted}",
+                    "ok": ok,
+                }
+            )
+        return proven_after
+
+    def blocks(self, proven_after: dict[str, tuple[int, str]]) -> list[dict]:
+        """Blocks not cleared by a later good artifact on the same surface."""
+        blocked: list[dict] = []
+        for block in self.pack.data.get("blocks", []):
+            latest = proven_after.get(block.get("surface", ""))
+            if latest is not None and latest > order_key(block):
+                continue
+            self.stale("block", block)
+            if block.get("class") not in GATE_CLASSES:
+                lanes = rig_lanes(self.args.rig, block.get("surface", ""))
+                gaps = exhaustion_gaps(block.get("surface", ""), block.get("tried", {}), lanes)
+                self.failures.extend(f"block {block['id']}: {gap}" for gap in gaps)
+            blocked.append(block)
+            if not self.args.allow_blocked:
+                self.failures.append(f"block {block['id']}: {block['surface']} is blocked ({block.get('class')}): {block.get('reason')}")
+        return blocked
+
+    def review(self) -> dict | None:
+        data = self.pack.data
+        limit = getattr(self.args, "max_review_churn", None)
+        if not data.get("review_baseline"):
+            if limit is not None:
+                self.failures.append("review churn: no baseline recorded; run proof-pack.py baseline --base <ref> before review starts")
+            return None
         try:
-            review = review_churn(args.repo, pack.dir, data["review_baseline"])
+            review = review_churn(self.args.repo, self.pack.dir, data["review_baseline"])
         except (RuntimeError, KeyError) as exc:
             review = {"error": str(exc)}
-        if limit is not None and "error" in review:
-            failures.append(f"review churn: {review['error']}")
-        elif limit is not None and review["churn"] > limit and not data.get("review_growth_justification"):
-            failures.append(
+        if limit is None:
+            return review
+        if "error" in review:
+            self.failures.append(f"review churn: {review['error']}")
+        elif review["churn"] > limit and not data.get("review_growth_justification"):
+            self.failures.append(
                 f"review churn {review['churn']} LOC is over --max-review-churn {limit} with no review-growth justification; "
                 "run proof-pack.py note --review-growth-justification \"<finding ids and why>\""
             )
-    elif limit is not None:
-        failures.append("review churn: no baseline recorded; run proof-pack.py baseline --base <ref> before review starts")
-    if required not in LEVELS:
-        failures.append(f"required level {required!r} is not one of {', '.join(LEVELS)}")
-    elif reached < level_index(required):
-        got = LEVELS[reached] if reached >= 0 else "none"
-        failures.append(f"level {required} required, reached {got}")
+        return review
+
+    def level(self, required: str) -> None:
+        if required not in LEVELS:
+            self.failures.append(f"required level {required!r} is not one of {', '.join(LEVELS)}")
+        elif self.reached < level_index(required):
+            got = LEVELS[self.reached] if self.reached >= 0 else "none"
+            self.failures.append(f"level {required} required, reached {got}")
+
+
+def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
+    data = pack.load()
+    audit = Audit(pack, args, git_head(args.repo, args.head))
+    required = args.level or data.get("required_level", "L1")
+    audit.steps()
+    blocked = audit.blocks(audit.artifacts())
+    base = getattr(args, "check_test_bar", None)
+    if base:
+        audit.failures += test_bar_failures(args.repo, base, data.get("test_justification"))
+    review = audit.review()
+    audit.level(required)
     return {
         "review": review,
         "review_justification": data.get("review_growth_justification"),
         "task": data.get("task", ""),
-        "head": head,
+        "head": audit.head,
         "required": required,
-        "reached": LEVELS[reached] if reached >= 0 else None,
-        "rows": rows,
+        "reached": LEVELS[audit.reached] if audit.reached >= 0 else None,
+        "rows": audit.rows,
         "blocked": blocked,
         "justification": data.get("test_justification"),
-        "failures": failures,
-        "ok": not failures,
+        "failures": audit.failures,
+        "ok": not audit.failures,
     }
 
 

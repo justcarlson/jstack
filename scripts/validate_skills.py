@@ -335,92 +335,88 @@ def check_hooks(root: Path) -> list[str]:
     return errors
 
 
+PLUGIN_FILES = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
+
+
+def market_errors(root: Path, rel: str, market: dict, plugin_rel: str, plugin: dict) -> list[str]:
+    """A marketplace must list plugins named like `plugin_rel` whose source folder holds that manifest."""
+    codex = plugin_rel.startswith(".codex")
+    field = "source.path" if codex else "source"
+    errors = [] if market.get("plugins") else [f"{rel}: plugins must be non-empty"]
+    for i, entry in enumerate(market.get("plugins", [])):
+        where = f"{rel} plugins[{i}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{where}: must be an object")
+            continue
+        if entry.get("name") != plugin.get("name"):
+            errors.append(f"{where}: name must match {plugin_rel}")
+        src = entry.get("source")
+        if codex:
+            src = src.get("path", "") if isinstance(src, dict) else ""
+        if not isinstance(src, str) or not src or not (root / src / plugin_rel).is_file():
+            errors.append(f"{where}: {field} {src!r} must contain {plugin_rel}")
+    return errors
+
+
 def check_manifests(root: Path) -> list[str]:
-    errors: list[str] = []
     try:
-        claude_plugin = json.loads((root / ".claude-plugin/plugin.json").read_text())
-        codex_plugin = json.loads((root / ".codex-plugin/plugin.json").read_text())
-        claude_market = json.loads((root / ".claude-plugin/marketplace.json").read_text())
-        codex_market = json.loads((root / ".agents/plugins/marketplace.json").read_text())
+        claude_plugin, codex_plugin, claude_market, codex_market = (json.loads((root / rel).read_text()) for rel in PLUGIN_FILES)
     except (OSError, ValueError) as exc:
         return [f"plugin manifest invalid: {exc}"]
-
-    if not claude_market.get("plugins"):
-        errors.append(".claude-plugin/marketplace.json: plugins must be non-empty")
-    for i, plugin in enumerate(claude_market.get("plugins", [])):
-        if not isinstance(plugin, dict):
-            errors.append(f".claude-plugin/marketplace.json plugins[{i}]: must be an object")
-            continue
-        if plugin.get("name") != claude_plugin.get("name"):
-            errors.append(f".claude-plugin/marketplace.json plugins[{i}]: name must match .claude-plugin/plugin.json")
-        src_path = plugin.get("source")
-        if not isinstance(src_path, str) or not src_path or not (root / src_path / ".claude-plugin/plugin.json").is_file():
-            errors.append(
-                f".claude-plugin/marketplace.json plugins[{i}]: source {src_path!r} must contain .claude-plugin/plugin.json"
-            )
-    if not codex_market.get("plugins"):
-        errors.append(".agents/plugins/marketplace.json: plugins must be non-empty")
-    for i, plugin in enumerate(codex_market.get("plugins", [])):
-        if not isinstance(plugin, dict):
-            errors.append(f".agents/plugins/marketplace.json plugins[{i}]: must be an object")
-            continue
-        if plugin.get("name") != codex_plugin.get("name"):
-            errors.append(f".agents/plugins/marketplace.json plugins[{i}]: name must match .codex-plugin/plugin.json")
-        src_obj = plugin.get("source")
-        src_path = src_obj.get("path", "") if isinstance(src_obj, dict) else ""
-        if not isinstance(src_path, str) or not src_path or not (root / src_path / ".codex-plugin/plugin.json").is_file():
-            errors.append(
-                f".agents/plugins/marketplace.json plugins[{i}]: source.path {src_path!r} must contain .codex-plugin/plugin.json"
-            )
-    for rel, data in ((".claude-plugin/plugin.json", claude_plugin), (".codex-plugin/plugin.json", codex_plugin)):
+    errors = market_errors(root, PLUGIN_FILES[2], claude_market, PLUGIN_FILES[0], claude_plugin)
+    errors += market_errors(root, PLUGIN_FILES[3], codex_market, PLUGIN_FILES[1], codex_plugin)
+    for rel, data in ((PLUGIN_FILES[0], claude_plugin), (PLUGIN_FILES[1], codex_plugin)):
         skills_ref = data.get("skills")
         if not isinstance(skills_ref, str) or not skills_ref.strip() or not (root / skills_ref).is_dir():
             errors.append(f"{rel}: skills path {skills_ref!r} must be a non-empty existing directory")
-    icon = root / ".claude-plugin/icon.png"
-    if not icon.is_file():
+    if not (root / ".claude-plugin/icon.png").is_file():
         errors.append(".claude-plugin/icon.png is missing")
     iface = codex_plugin.get("interface")
     logo = iface.get("logo") if isinstance(iface, dict) else None
     if not isinstance(logo, str) or not logo.strip() or not (root / logo).is_file():
         errors.append(f".codex-plugin/plugin.json: interface.logo {logo!r} must be a non-empty existing file")
+    return errors + check_versions(root) + check_hooks(root)
 
-    errors.extend(check_versions(root))
-    errors.extend(check_hooks(root))
+
+def check_skill(d: Path, deps: tuple[str, ...], readme: str) -> list[str]:
+    rel = f"skills/{d.name}/SKILL.md"
+    if not (d / "SKILL.md").is_file():
+        return [f"{rel}: missing"]
+    try:
+        fm, _ = split_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
+        meta = parse_frontmatter(fm)
+    except (FrontmatterError, UnicodeDecodeError) as exc:
+        return [f"{rel}: {exc}"]
+    errors: list[str] = []
+    if meta.get("name") != d.name:
+        errors.append(f"{rel}: name {meta.get('name')!r} must equal folder {d.name!r}")
+    desc = meta.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        errors.append(f"{rel}: description must be a non-empty string")
+    errors += check_links(d, deps) + check_slots(d)
+    if f"`{d.name}`" not in readme:
+        errors.append(f"README.md: skill `{d.name}` is not listed")
     return errors
 
 
-def validate(root: Path) -> list[str]:
+def check_deps(deps: dict[str, tuple[str, ...]], skill_names: set[str]) -> list[str]:
     errors: list[str] = []
-    skills = root / "skills"
-    errors.extend(f"{path.relative_to(root)}: symlinks are not allowed under skills/" for path in sorted(skills.rglob("*")) if path.is_symlink())
-    deps = sibling_deps()
-    skill_names = {d.name for d in skill_dirs(root)}
     for owner, needed in deps.items():
         if owner not in skill_names:
             errors.append(f"scripts/install.py: DEPS key {owner!r} has no folder under skills/")
         errors.extend(f"scripts/install.py: DEPS[{owner!r}] references unknown skill {dep!r}" for dep in needed if dep not in skill_names)
+    return errors
+
+
+def validate(root: Path) -> list[str]:
+    skills = root / "skills"
+    errors = [f"{path.relative_to(root)}: symlinks are not allowed under skills/" for path in sorted(skills.rglob("*")) if path.is_symlink()]
+    deps = sibling_deps()
+    errors += check_deps(deps, {d.name for d in skill_dirs(root)})
     readme = (root / "README.md").read_text(encoding="utf-8") if (root / "README.md").is_file() else ""
     for d in skill_dirs(root):
-        rel = f"skills/{d.name}/SKILL.md"
-        if not (d / "SKILL.md").is_file():
-            errors.append(f"{rel}: missing")
-            continue
-        try:
-            fm, _ = split_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
-            meta = parse_frontmatter(fm)
-        except (FrontmatterError, UnicodeDecodeError) as exc:
-            errors.append(f"{rel}: {exc}")
-            continue
-        if meta.get("name") != d.name:
-            errors.append(f"{rel}: name {meta.get('name')!r} must equal folder {d.name!r}")
-        desc = meta.get("description")
-        if not isinstance(desc, str) or not desc.strip():
-            errors.append(f"{rel}: description must be a non-empty string")
-        errors.extend(check_links(d, deps.get(d.name, ())))
-        errors.extend(check_slots(d))
-        if f"`{d.name}`" not in readme:
-            errors.append(f"README.md: skill `{d.name}` is not listed")
-    errors.extend(check_manifests(root))
+        errors += check_skill(d, deps.get(d.name, ()), readme)
+    errors += check_manifests(root)
     ci = root / ".github/workflows/ci.yml"
     if not ci.is_file() or "skills/pr/scripts/check-pr-body.py" not in ci.read_text():
         errors.append(".github/workflows/ci.yml must run the PR-body lint from skills/pr/scripts/check-pr-body.py")

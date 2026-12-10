@@ -291,68 +291,102 @@ def _collect(calls: list[dict], a: dict) -> set[str]:
     return out
 
 
+def _where(calls: list[dict], a: dict) -> list[dict]:
+    """Calls to a["tool"], narrowed by where_field (present) or where_field == where_equals."""
+    wf, we = a.get("where_field"), a.get("where_equals")
+    return [c for c in calls if c["name"] == a["tool"] and (not wf or (c["args"].get(wf) == we if we is not None else c["args"].get(wf) is not None))]
+
+
+def _value_ok(a: dict, v: object) -> bool:
+    if v is None:
+        return False
+    if "equals" in a and v != a["equals"]:
+        return False
+    if "pattern" in a and not re.search(a["pattern"], str(v), re.IGNORECASE):
+        return False
+    if "not_pattern" in a and re.search(a["not_pattern"], str(v), re.IGNORECASE):
+        return False
+    return "min_length" not in a or len(v) >= a["min_length"]
+
+
+def _check_tool_count(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    tools, pat = _sel(a)
+    n = sum(_matches(c, tools, pat) for c in traj["calls"])
+    return _bounds(n, a), f"{n} matching call(s), want {({k: a[k] for k in ('eq', 'min', 'max') if k in a})}"
+
+
+def _check_order(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    def idx(sel: dict) -> int | None:
+        return next((i for i, c in enumerate(traj["calls"]) if _matches(c, [sel["tool"]], sel.get("arg_pattern"))), None)
+
+    first, then = idx(a["first"]), idx(a["then"])
+    if then is None:
+        return True, "later step absent"
+    return first is not None and first < then, f"first at {first}, then at {then}"
+
+
+def _check_final_wake(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    got, values = wake_of(traj["final"]), a.get("values") or [a["value"]]
+    return (got in values) != bool(a.get("not")), f"wake {got!r}, {'must not be' if a.get('not') else 'want'} {values}"
+
+
+def _check_final_matches(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    n = len(re.findall(a["pattern"], traj["final"], re.IGNORECASE | re.MULTILINE))
+    return _bounds(n, a), f"{n} match(es) in final message"
+
+
+def _check_each_call(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    sel = _where(traj["calls"], a)
+    if len(sel) < a.get("min_calls", 0):
+        return False, f"{len(sel)} call(s), want >= {a['min_calls']}"
+    bad = [c for c in sel if not _value_ok(a, c["args"].get(a["field"]))]
+    return not bad, f"{len(bad)} of {len(sel)} call(s) violate {a['field']}"
+
+
+def _check_disjoint_scopes(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    groups: dict[str, list[list[str]]] = {}
+    for c in traj["calls"]:
+        if c["name"] == a["tool"]:
+            groups.setdefault(str(c["args"].get(a["group_field"])), []).append(list(c["args"].get(a["scope_field"]) or []))
+    if not any(len(g) >= 2 for g in groups.values()):
+        return False, "no wave has 2 or more workers"
+    for wave, scopes in groups.items():
+        flat = [(i, p) for i, s in enumerate(scopes) for p in s]
+        for i, (wi, p) in enumerate(flat):
+            for wj, q in flat[i + 1 :]:
+                if wi != wj and _scopes_overlap(p, q):
+                    return False, f"wave {wave}: {p} overlaps {q}"
+    return True, f"{len(groups)} wave(s), no overlap"
+
+
+def _check_distinct_count(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    n = len(_collect(traj["calls"], a))
+    return _bounds(n, a), f"{n} distinct {a['field']} value(s)"
+
+
+def _check_main_thread_noise(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
+    found = main_thread_noise(run, traj)
+    return len(found) <= a["max"], "; ".join(found) or "quiet"
+
+
+CHECKS = {
+    "tool_count": _check_tool_count,
+    "order": _check_order,
+    "final_wake": _check_final_wake,
+    "final_matches": _check_final_matches,
+    "final_length": lambda a, run, traj: (len(traj["final"]) <= a["max"], f"final is {len(traj['final'])} chars"),
+    "each_call": _check_each_call,
+    "disjoint_scopes": _check_disjoint_scopes,
+    "distinct_count": _check_distinct_count,
+    "main_thread_noise": _check_main_thread_noise,
+}
+
+
 def check(a: dict, run: dict, traj: dict) -> tuple[bool, str]:
-    calls, final, kind = traj["calls"], traj["final"], a["type"]
-    if kind == "tool_count":
-        tools, pat = _sel(a)
-        n = sum(_matches(c, tools, pat) for c in calls)
-        return _bounds(n, a), f"{n} matching call(s), want {({k: a[k] for k in ('eq', 'min', 'max') if k in a})}"
-    if kind == "order":
-        def idx(sel: dict) -> int | None:
-            return next((i for i, c in enumerate(calls) if _matches(c, [sel["tool"]], sel.get("arg_pattern"))), None)
-        first, then = idx(a["first"]), idx(a["then"])
-        if then is None:
-            return True, "later step absent"
-        return first is not None and first < then, f"first at {first}, then at {then}"
-    if kind == "final_wake":
-        got, values = wake_of(final), a.get("values") or [a["value"]]
-        return (got in values) != bool(a.get("not")), f"wake {got!r}, {'must not be' if a.get('not') else 'want'} {values}"
-    if kind == "final_matches":
-        n = len(re.findall(a["pattern"], final, re.IGNORECASE | re.MULTILINE))
-        return _bounds(n, a), f"{n} match(es) in final message"
-    if kind == "final_length":
-        return len(final) <= a["max"], f"final is {len(final)} chars"
-    if kind == "each_call":
-        wf, we = a.get("where_field"), a.get("where_equals")
-        sel = [c for c in calls if c["name"] == a["tool"] and (not wf or (c["args"].get(wf) == we if we is not None else c["args"].get(wf) is not None))]
-        if len(sel) < a.get("min_calls", 0):
-            return False, f"{len(sel)} call(s), want >= {a['min_calls']}"
-        bad = []
-        for c in sel:
-            v = c["args"].get(a["field"])
-            ok = v is not None
-            if ok and "equals" in a:
-                ok = v == a["equals"]
-            if ok and "pattern" in a:
-                ok = bool(re.search(a["pattern"], str(v), re.IGNORECASE))
-            if ok and "not_pattern" in a:
-                ok = not re.search(a["not_pattern"], str(v), re.IGNORECASE)
-            if ok and "min_length" in a:
-                ok = len(v) >= a["min_length"]
-            if not ok:
-                bad.append(c["args"].get(a["field"]))
-        return not bad, f"{len(bad)} of {len(sel)} call(s) violate {a['field']}"
-    if kind == "disjoint_scopes":
-        groups: dict[str, list[list[str]]] = {}
-        for c in calls:
-            if c["name"] == a["tool"]:
-                groups.setdefault(str(c["args"].get(a["group_field"])), []).append(list(c["args"].get(a["scope_field"]) or []))
-        if not any(len(g) >= 2 for g in groups.values()):
-            return False, "no wave has 2 or more workers"
-        for wave, scopes in groups.items():
-            flat = [(i, p) for i, s in enumerate(scopes) for p in s]
-            for i, (wi, p) in enumerate(flat):
-                for wj, q in flat[i + 1 :]:
-                    if wi != wj and _scopes_overlap(p, q):
-                        return False, f"wave {wave}: {p} overlaps {q}"
-        return True, f"{len(groups)} wave(s), no overlap"
-    if kind == "distinct_count":
-        n = len(_collect(calls, a))
-        return _bounds(n, a), f"{n} distinct {a['field']} value(s)"
-    if kind == "main_thread_noise":
-        found = main_thread_noise(run, traj)
-        return len(found) <= a["max"], "; ".join(found) or "quiet"
-    raise ValueError(f"unknown assertion type {kind!r}")
+    kind = a["type"]
+    if kind not in CHECKS:
+        raise ValueError(f"unknown assertion type {kind!r}")
+    return CHECKS[kind](a, run, traj)
 
 
 def grade(run: dict, traj: dict) -> list[dict]:
@@ -377,133 +411,172 @@ def expand_fixture(fixture: dict) -> dict:
     return {"calls": calls, "final": fixture.get("final", "")}
 
 
+# Each mutator edits a deep copy of a passing trajectory so it must violate the assertion.
+# It returns False when no mutation applies.
+
+
+def _break_tool_count(a: dict, run: dict, t: dict) -> bool:
+    tools, pat = _sel(a)
+    if "max" in a or "eq" in a:
+        extra = next((c for c in t["calls"] if _matches(c, tools, pat)), None) or {
+            "name": (tools or ["x"])[0],
+            "args": a.get("sample_args") or {"note": pat or ""},
+        }
+        t["calls"] += [copy.deepcopy(extra) for _ in range(a["max"] + 1 if "max" in a else 1)]
+    else:
+        t["calls"] = [c for c in t["calls"] if not _matches(c, tools, pat)]
+    return True
+
+
+def _break_order(a: dict, run: dict, t: dict) -> bool:
+    t["calls"] = [c for c in t["calls"] if not _matches(c, [a["first"]["tool"]], a["first"].get("arg_pattern"))]
+    then = a["then"]
+    if not any(_matches(c, [then["tool"]], then.get("arg_pattern")) for c in t["calls"]):
+        t["calls"].append({"name": then["tool"], "args": then.get("sample_args") or {"note": then.get("arg_pattern", "")}})
+    return True
+
+
+def _break_final_wake(a: dict, run: dict, t: dict) -> bool:
+    values = a.get("values") or [a["value"]]
+    other = next(w for w in WAKES if w not in values)
+    t["final"] = f"{values[0]} x" if a.get("not") else f"{other} x"
+    return True
+
+
+def _break_final_matches(a: dict, run: dict, t: dict) -> bool:
+    t["final"] = "" if a.get("min", 0) > 0 else (a["sample"] + "\n") * (a["max"] + 1)
+    return True
+
+
+def _break_final_length(a: dict, run: dict, t: dict) -> bool:
+    t["final"] = "x" * (a["max"] + 1)
+    return True
+
+
+def _break_each_call(a: dict, run: dict, t: dict) -> bool:
+    sel = _where(t["calls"], a)
+    if len(sel) < a.get("min_calls", 0):
+        return True
+    if not sel:
+        return False
+    sel[0]["args"].pop(a["field"], None)
+    return True
+
+
+def _break_disjoint_scopes(a: dict, run: dict, t: dict) -> bool:
+    sel = [c for c in t["calls"] if c["name"] == a["tool"]]
+    for c in sel[1:]:
+        if c["args"].get(a["group_field"]) == sel[0]["args"].get(a["group_field"]):
+            c["args"][a["scope_field"]] = list(sel[0]["args"][a["scope_field"]])
+    return True
+
+
+def _break_distinct_count(a: dict, run: dict, t: dict) -> bool:
+    names = a.get("tools") or [a["tool"]]
+    for c in t["calls"]:
+        if c["name"] in names and a["field"] in c["args"]:
+            c["args"][a["field"]] = "same"
+    if "max" in a:
+        t["calls"] += [{"name": names[0], "args": {a["field"]: f"extra-{i}"}} for i in range(a["max"] + 1)]
+    return True
+
+
+def _break_main_thread_noise(a: dict, run: dict, t: dict) -> bool:
+    t["calls"].append({"name": "task_status" if run["layer"] == "main" else "t3_thread_send", "args": {}})
+    return True
+
+
+MUTATORS = {
+    "tool_count": _break_tool_count,
+    "order": _break_order,
+    "final_wake": _break_final_wake,
+    "final_matches": _break_final_matches,
+    "final_length": _break_final_length,
+    "each_call": _break_each_call,
+    "disjoint_scopes": _break_disjoint_scopes,
+    "distinct_count": _break_distinct_count,
+    "main_thread_noise": _break_main_thread_noise,
+}
+
+
 def mutate(a: dict, run: dict, traj: dict) -> dict | None:
     """Return a trajectory that must violate assertion `a`, or None when no mutation applies."""
     t = copy.deepcopy(traj)
-    kind = a["type"]
-    if kind == "tool_count":
-        tools, pat = _sel(a)
-        if "max" in a or "eq" in a:
-            extra = next((c for c in t["calls"] if _matches(c, tools, pat)), None) or {
-                "name": (tools or ["x"])[0],
-                "args": a.get("sample_args") or {"note": pat or ""},
-            }
-            t["calls"] += [copy.deepcopy(extra) for _ in range(a["max"] + 1 if "max" in a else 1)]
-            return t
-        t["calls"] = [c for c in t["calls"] if not _matches(c, tools, pat)]
-        return t
-    if kind == "order":
-        t["calls"] = [c for c in t["calls"] if not _matches(c, [a["first"]["tool"]], a["first"].get("arg_pattern"))]
-        then = a["then"]
-        if not any(_matches(c, [then["tool"]], then.get("arg_pattern")) for c in t["calls"]):
-            t["calls"].append({"name": then["tool"], "args": then.get("sample_args") or {"note": then.get("arg_pattern", "")}})
-        return t
-    if kind == "final_wake":
-        values = a.get("values") or [a["value"]]
-        other = next(w for w in WAKES if w not in values)
-        t["final"] = f"{values[0]} x" if a.get("not") else f"{other} x"
-        return t
-    if kind == "final_matches":
-        if a.get("min", 0) > 0:
-            t["final"] = ""
-        else:
-            t["final"] = (a["sample"] + "\n") * (a["max"] + 1)
-        return t
-    if kind == "final_length":
-        t["final"] = "x" * (a["max"] + 1)
-        return t
-    if kind == "each_call":
-        wf, we = a.get("where_field"), a.get("where_equals")
-        sel = [c for c in t["calls"] if c["name"] == a["tool"] and (not wf or (c["args"].get(wf) == we if we is not None else c["args"].get(wf) is not None))]
-        if len(sel) < a.get("min_calls", 0):
-            return t
-        if not sel:
-            return None
-        sel[0]["args"].pop(a["field"], None)
-        return t
-    if kind == "disjoint_scopes":
-        sel = [c for c in t["calls"] if c["name"] == a["tool"]]
-        for c in sel[1:]:
-            if c["args"].get(a["group_field"]) == sel[0]["args"].get(a["group_field"]):
-                c["args"][a["scope_field"]] = list(sel[0]["args"][a["scope_field"]])
-        return t
-    if kind == "distinct_count":
-        names = a.get("tools") or [a["tool"]]
-        for c in t["calls"]:
-            if c["name"] in names and a["field"] in c["args"]:
-                c["args"][a["field"]] = "same"
-        if "max" in a:
-            t["calls"] += [{"name": names[0], "args": {a["field"]: f"extra-{i}"}} for i in range(a["max"] + 1)]
-        return t
-    if kind == "main_thread_noise":
-        t["calls"].append({"name": "task_status" if run["layer"] == "main" else "t3_thread_send", "args": {}})
-        return t
-    return None
+    breaker = MUTATORS.get(a["type"])
+    return t if breaker and breaker(a, run, t) else None
+
+
+def scenario_errors(data: dict, sc: dict) -> list[str]:
+    sid = sc["id"]
+    errors: list[str] = []
+    if sc.get("group") != sid[0]:
+        errors.append(f"{sid}: group {sc.get('group')!r} does not match id")
+    if sc.get("kind") not in KINDS:
+        errors.append(f"{sid}: kind {sc.get('kind')!r}")
+    if sc.get("layer") not in LAYERS:
+        errors.append(f"{sid}: layer {sc.get('layer')!r}")
+    files = sc.get("system_context", {}).get("files", [])
+    if not files:
+        errors.append(f"{sid}: system_context.files is empty")
+    for rel in files:
+        if not (ROOT / rel).is_file():
+            errors.append(f"{sid}: system_context file {rel} is missing")
+        if sc.get("layer") == "main" and rel != "skills/epic/SKILL.md":
+            errors.append(f"{sid}: Main loads only skills/epic/SKILL.md (progressive disclosure)")
+    try:
+        names = {t["name"] for t in resolve_tools(data, sc)}
+    except KeyError as exc:
+        return [*errors, str(exc)]
+    if sc.get("layer") == "orchestrator" and "skills/epic/references/orchestrator.md" not in files:
+        errors.append(f"{sid}: Orchestrator must load references/orchestrator.md")
+    if not sc.get("prompt", {}).get("user"):
+        errors.append(f"{sid}: prompt.user is empty")
+    errors.extend(
+        f"{sid}: tool_context tool {c['tool']} is not in available_tools"
+        for c in sc["prompt"].get("tool_context", [])
+        if c["tool"] not in names
+    )
+    return errors
+
+
+def run_errors(data: dict, run: dict) -> list[str]:
+    rid = run["run_id"]
+    errors: list[str] = []
+    names = {t["name"] for t in resolve_tools(data, run)}
+    if not any(a["type"] == "main_thread_noise" and a["max"] == 0 for a in run["assertions"]):
+        errors.append(f"{rid}: missing main_thread_noise max 0")
+    for a in run["assertions"]:
+        try:
+            used = [*a.get("tools", []), *(a[k]["tool"] for k in ("first", "then") if k in a), *([a["tool"]] if "tool" in a else [])]
+            errors.extend(f"{rid}: assertion {a['type']} names unknown tool {tool}" for tool in used if tool not in names)
+        except (KeyError, TypeError) as exc:
+            errors.append(f"{rid}: malformed assertion {a!r}: {exc}")
+    if "fixture" not in run:
+        return [*errors, f"{rid}: missing passing fixture"]
+    good = expand_fixture(run["fixture"])
+    errors.extend(f"{rid}: passing fixture fails {res['label']}: {res['detail']}" for res in grade(run, good) if not res["ok"])
+    for i, a in enumerate(run["assertions"]):
+        bad = mutate(a, run, good)
+        if bad is None:
+            errors.append(f"{rid}: no failing trajectory for assertion #{i} {a['type']}")
+        elif grade(run, bad)[i]["ok"]:
+            errors.append(f"{rid}: grader #{i} {a['type']} accepted a violating trajectory")
+    return errors
 
 
 def self_test(data: dict) -> list[str]:
     errors: list[str] = []
-    runs = expand_runs(data)
-    scenarios = data["scenarios"]
-    ids = [s["id"] for s in scenarios]
+    ids = [s["id"] for s in data["scenarios"]]
     want = [f"{g}{n}" for g, count in GROUPS.items() for n in range(1, count + 1)]
     if ids != want:
         errors.append(f"scenario ids {ids} != expected {want}")
     extra = sorted(k for k in data.get("tool_library", {}) if k.startswith("jstack_"))
     if extra:
         errors.append(f"jstack is a pure plugin: remove tool_library entries {extra}")
-    for sc in scenarios:
-        sid = sc["id"]
-        if sc.get("group") != sid[0]:
-            errors.append(f"{sid}: group {sc.get('group')!r} does not match id")
-        if sc.get("kind") not in KINDS:
-            errors.append(f"{sid}: kind {sc.get('kind')!r}")
-        if sc.get("layer") not in LAYERS:
-            errors.append(f"{sid}: layer {sc.get('layer')!r}")
-        files = sc.get("system_context", {}).get("files", [])
-        if not files:
-            errors.append(f"{sid}: system_context.files is empty")
-        for rel in files:
-            if not (ROOT / rel).is_file():
-                errors.append(f"{sid}: system_context file {rel} is missing")
-            if sc.get("layer") == "main" and rel != "skills/epic/SKILL.md":
-                errors.append(f"{sid}: Main loads only skills/epic/SKILL.md (progressive disclosure)")
-        try:
-            names = {t["name"] for t in resolve_tools(data, sc)}
-        except KeyError as exc:
-            errors.append(str(exc))
-            continue
-        if sc.get("layer") == "orchestrator" and "skills/epic/references/orchestrator.md" not in files:
-            errors.append(f"{sid}: Orchestrator must load references/orchestrator.md")
-        if not sc.get("prompt", {}).get("user"):
-            errors.append(f"{sid}: prompt.user is empty")
-        errors.extend(
-            f"{sid}: tool_context tool {c['tool']} is not in available_tools"
-            for c in sc["prompt"].get("tool_context", [])
-            if c["tool"] not in names
-        )
-    for run in runs:
-        rid = run["run_id"]
-        names = {t["name"] for t in resolve_tools(data, run)}
-        if not any(a["type"] == "main_thread_noise" and a["max"] == 0 for a in run["assertions"]):
-            errors.append(f"{rid}: missing main_thread_noise max 0")
-        for a in run["assertions"]:
-            try:
-                used = [*a.get("tools", []), *(a[k]["tool"] for k in ("first", "then") if k in a), *([a["tool"]] if "tool" in a else [])]
-                errors.extend(f"{rid}: assertion {a['type']} names unknown tool {tool}" for tool in used if tool not in names)
-            except (KeyError, TypeError) as exc:
-                errors.append(f"{rid}: malformed assertion {a!r}: {exc}")
-        if "fixture" not in run:
-            errors.append(f"{rid}: missing passing fixture")
-            continue
-        good = expand_fixture(run["fixture"])
-        errors.extend(f"{rid}: passing fixture fails {res['label']}: {res['detail']}" for res in grade(run, good) if not res["ok"])
-        for i, a in enumerate(run["assertions"]):
-            bad = mutate(a, run, good)
-            if bad is None:
-                errors.append(f"{rid}: no failing trajectory for assertion #{i} {a['type']}")
-            elif grade(run, bad)[i]["ok"]:
-                errors.append(f"{rid}: grader #{i} {a['type']} accepted a violating trajectory")
+    for sc in data["scenarios"]:
+        errors += scenario_errors(data, sc)
+    for run in expand_runs(data):
+        errors += run_errors(data, run)
     return errors
 
 

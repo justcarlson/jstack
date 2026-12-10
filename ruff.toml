@@ -18,16 +18,3 @@ max-returns = 8
 "skills/babysit-pr/scripts/pr-wait" = ["C901", "PLR0912", "PLR0915", "SIM115"]
 # Permanent: multi-step integration tests.
 "tests/*" = ["PLR0915"]
-# Wave 2 (#67) burn-down: temporary complexity ignores for existing code.
-"scripts/install.py" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
-"scripts/validate_skills.py" = ["C901"]
-"hooks/pre-tool-guard.py" = ["C901", "PLR0912"]
-"hooks/stop-proof-guard.py" = ["PLR0911"]
-"evals/run_epic_evals.py" = ["C901", "PLR0911", "PLR0912"]
-"skills/distill/scripts/distill-metrics.py" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
-"skills/prove/scripts/proof-pack.py" = ["C901", "PLR0912", "PLR0915"]
-"skills/jstack-setup/scripts/jstack-rig.py" = ["C901", "PLR0912"]
-"skills/pr/scripts/check-pr-body.py" = ["C901", "PLR0911", "PLR0912"]
-"skills/hill-climb/scripts/climb.py" = ["PLR0912", "PLR0915"]
-"skills/ci-retro/scripts/ci-timings" = ["C901", "PLR0912"]
-"skills/hindsight/scripts/hindsight-discover" = ["PLR0911"]
