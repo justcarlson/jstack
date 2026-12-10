@@ -24,8 +24,9 @@ import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 SCHEMA = "jstack.distill/1"
 DEFAULT_BASELINE = Path(".distill/baseline.json")
@@ -54,25 +55,19 @@ SKIP_DIRS = frozenset(
 )
 
 TS_JS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
-PY_EXTS = frozenset({".py"})
-GO_EXTS = frozenset({".go"})
-RS_EXTS = frozenset({".rs"})
-SH_EXTS = frozenset({".sh", ".bash"})
 C_LIKE_EXTS = frozenset({".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".cs"})
-HASH_COMMENT_EXTS = PY_EXTS | SH_EXTS | frozenset({".rb"})
-SOURCE_SUFFIXES = TS_JS_EXTS | PY_EXTS | GO_EXTS | RS_EXTS | SH_EXTS | C_LIKE_EXTS | frozenset({".rb", ".lua"})
-
-# Branch tokens counted on comment/string-stripped code.
-BRANCH_PATTERNS: dict[str, re.Pattern[str]] = {
-    "ts": re.compile(r"\b(?:if|for|while|case|catch)\b|&&|\|\||\?\?|(?<=\s)\?(?=\s)"),
-    "py": re.compile(r"\b(?:if|elif|for|while|except|case|and|or)\b"),
-    "go": re.compile(r"\b(?:if|for|case)\b|&&|\|\|"),
-    "rs": re.compile(r"\b(?:if|for|while|loop)\b|&&|\|\||=>"),
-    "sh": re.compile(r"\b(?:if|elif|for|while)\b|&&|\|\|"),
-    "clike": re.compile(r"\b(?:if|for|while|case|catch)\b|&&|\|\|"),
+EXT_FAMILY = {
+    **dict.fromkeys(TS_JS_EXTS, "ts"),
+    **dict.fromkeys(C_LIKE_EXTS, "clike"),
+    ".py": "py",
+    ".go": "go",
+    ".rs": "rs",
+    ".sh": "sh",
+    ".bash": "sh",
 }
+SOURCE_SUFFIXES = frozenset(EXT_FAMILY) | {".rb", ".lua"}
 
-# AI-slop / type-escape signals checked on raw lines (suppression comments live in comments).
+# Suppression comments, checked on raw text because they live in comments.
 SUPPRESSION_RE = re.compile(
     r"@ts-(?:ignore|expect-error|nocheck)\b|"
     r"(?:eslint|oxlint)-disable(?:-next-line|-line)?\b|"
@@ -80,45 +75,56 @@ SUPPRESSION_RE = re.compile(
     r"#\s*(?:type:\s*ignore|noqa)\b|"
     r"#!?\s*\[\s*allow\(\s*clippy::"
 )
-# Type-escape and silent-catch patterns checked on comment/string-stripped code.
-CODE_SLOP_PATTERNS: dict[str, re.Pattern[str]] = {
-    "ts": re.compile(
-        r"\bas\s+unknown\s+as\b|"
-        r"\bas\s+any\b|"
-        r":\s*any\b|"
-        r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}"
+@dataclass(frozen=True)
+class Syntax:
+    """How one language family spells comments, strings, branches, and type escapes."""
+
+    branch: re.Pattern[str]
+    slop: re.Pattern[str]
+    line_comment: str = "//"
+    block_comment: tuple[str, str] | None = ("/*", "*/")
+    quotes: tuple[str, ...] = ('"', "'", "`")
+    multiline_quotes: str = "`"
+    regex_literals: bool = False
+
+
+def hash_syntax(branch: re.Pattern[str], slop: re.Pattern[str], quotes: tuple[str, ...] = ('"', "'")) -> Syntax:
+    return Syntax(branch, slop, line_comment="#", block_comment=None, quotes=quotes, multiline_quotes="")
+
+
+C_BRANCH = re.compile(r"\b(?:if|for|while|case|catch)\b|&&|\|\|")
+C_SLOP = re.compile(r"\bcatch\s*\([^)]*\)\s*\{\s*\}")
+FAMILIES: dict[str, Syntax] = {
+    "ts": Syntax(
+        re.compile(r"\b(?:if|for|while|case|catch)\b|&&|\|\||\?\?|(?<=\s)\?(?=\s)"),
+        re.compile(r"\bas\s+unknown\s+as\b|\bas\s+any\b|:\s*any\b|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}"),
+        regex_literals=True,
     ),
-    "py": re.compile(r"(?m)^\s*except\s*:|:\s*Any\b"),
-    "rs": re.compile(r"\.unwrap\(\)"),
-    "go": re.compile(r"\binterface\{\s*\}"),
-    "sh": re.compile(r"(?!x)x"),
-    "clike": re.compile(r"\bcatch\s*\([^)]*\)\s*\{\s*\}"),
+    "py": hash_syntax(
+        re.compile(r"\b(?:if|elif|for|while|except|case|and|or)\b"),
+        re.compile(r"(?m)^\s*except\s*:|:\s*Any\b"),
+        quotes=('"""', "'''", '"', "'"),
+    ),
+    "go": Syntax(re.compile(r"\b(?:if|for|case)\b|&&|\|\|"), re.compile(r"\binterface\{\s*\}")),
+    "rs": Syntax(re.compile(r"\b(?:if|for|while|loop)\b|&&|\|\||=>"), re.compile(r"\.unwrap\(\)")),
+    "sh": hash_syntax(re.compile(r"\b(?:if|elif|for|while)\b|&&|\|\|"), re.compile(r"(?!x)x")),
+    "clike": Syntax(C_BRANCH, C_SLOP),
 }
+# Ruby counts like the C family but comments and quotes like a hash language.
+RUBY = hash_syntax(C_BRANCH, C_SLOP)
 
 
 def language_family(path: Path) -> str:
-    ext = path.suffix.lower()
-    if ext in TS_JS_EXTS:
-        return "ts"
-    if ext in PY_EXTS:
-        return "py"
-    if ext in GO_EXTS:
-        return "go"
-    if ext in RS_EXTS:
-        return "rs"
-    if ext in SH_EXTS:
-        return "sh"
-    if ext in C_LIKE_EXTS:
-        return "clike"
+    if family := EXT_FAMILY.get(path.suffix.lower()):
+        return family
     try:
-        first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return "clike"
-    if first and "python" in first[0]:
+    shebang = lines[0] if lines else ""
+    if "python" in shebang:
         return "py"
-    if first and ("sh" in first[0] or "bash" in first[0]):
-        return "sh"
-    return "clike"
+    return "sh" if "sh" in shebang else "clike"
 
 
 REGEX_PREV_CHARS = frozenset("(,=:![&|?{};~+-*%^<>")
@@ -145,131 +151,73 @@ def _can_start_regex(out: list[str]) -> bool:
     return False
 
 
-def strip_c_like(text: str, allow_regex: bool = False) -> str:
-    """Replace C-style comments, strings, and JS/TS regex bodies with spaces, preserving newlines."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if ch == "/" and nxt == "/":
-            while i < n and text[i] != "\n":
-                i += 1
-            continue
-        if ch == "/" and nxt == "*":
+def _skip_regex(text: str, i: int, out: list[str]) -> int:
+    """Blank a JS/TS regex body that starts at i, after the opening slash; return the index after it."""
+    in_class = False
+    while i < len(text):
+        c = text[i]
+        if c == "\n":
+            out.append("\n")
+            return i + 1
+        if c == "\\" and text[i + 1 : i + 2] not in ("", "\n"):
+            out.append("  ")
             i += 2
-            while i < n:
-                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
-                    i += 2
-                    break
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
             continue
-        if allow_regex and ch == "/" and nxt not in ("/", "*", "\n", "") and _can_start_regex(out):
+        if c == "/" and not in_class:
             out.append("/")
-            i += 1
-            in_class = False
-            while i < n:
-                c = text[i]
-                if c == "\n":
-                    out.append("\n")
-                    i += 1
-                    break
-                if c == "\\" and i + 1 < n and text[i + 1] != "\n":
-                    out.append("  ")
-                    i += 2
-                    continue
-                if c == "[":
-                    in_class = True
-                elif c == "]":
-                    in_class = False
-                elif c == "/" and not in_class:
-                    out.append("/")
-                    i += 1
-                    break
-                out.append(" ")
-                i += 1
-            continue
-        if ch in ('"', "'", "`"):
-            quote = ch
-            out.append(quote)
-            i += 1
-            while i < n:
-                c = text[i]
-                if c == "\\" and i + 1 < n:
-                    if text[i + 1] == "\n":
-                        out.append("\n")
-                    i += 2
-                    continue
-                if c == quote:
-                    out.append(quote)
-                    i += 1
-                    break
-                if c == "\n" and quote != "`":
-                    out.append("\n")
-                    i += 1
-                    break
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-            continue
-        out.append(ch)
+            return i + 1
+        in_class = (in_class or c == "[") and c != "]"
+        out.append(" ")
         i += 1
-    return "".join(out)
+    return i
 
 
-def strip_hash_lang(text: str, is_python: bool) -> str:
-    """Replace hash comments and string contents with spaces, preserving newlines."""
+def _skip_string(text: str, i: int, quote: str, multiline: bool, out: list[str]) -> int:
+    """Blank a string body that starts at i, after the opening quote; return the index after it."""
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            if text[i + 1] == "\n":
+                out.append("\n")
+            i += 2
+            continue
+        if text.startswith(quote, i):
+            out.append(quote if len(quote) == 1 else " " * len(quote))
+            return i + len(quote)
+        if c == "\n" and not multiline:
+            out.append("\n")
+            return i + 1
+        out.append("\n" if c == "\n" else " ")
+        i += 1
+    return i
+
+
+def strip_code(text: str, syntax: Syntax) -> str:
+    """Blank comments, string bodies, and JS/TS regex bodies, keeping every newline."""
     out: list[str] = []
     i = 0
     n = len(text)
     while i < n:
-        ch = text[i]
-        if ch == "#":
-            while i < n and text[i] != "\n":
-                i += 1
+        if text.startswith(syntax.line_comment, i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
             continue
-        if is_python and text[i : i + 3] in ('"""', "'''"):
-            quote = text[i : i + 3]
-            out.append("   ")
-            i += 3
-            while i < n:
-                if text[i : i + 3] == quote:
-                    out.append("   ")
-                    i += 3
-                    break
-                if text[i] == "\\" and i + 1 < n:
-                    if text[i + 1] == "\n":
-                        out.append("\n")
-                    i += 2
-                    continue
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
+        if syntax.block_comment and text.startswith(syntax.block_comment[0], i):
+            end = text.find(syntax.block_comment[1], i + 2)
+            stop = n if end < 0 else end + 2
+            out.append("\n" * text.count("\n", i + 2, stop))
+            i = stop
             continue
-        if ch in ('"', "'"):
-            quote = ch
-            out.append(quote)
-            i += 1
-            while i < n:
-                c = text[i]
-                if c == "\\" and i + 1 < n:
-                    if text[i + 1] == "\n":
-                        out.append("\n")
-                    i += 2
-                    continue
-                if c == quote:
-                    out.append(quote)
-                    i += 1
-                    break
-                if c == "\n":
-                    out.append("\n")
-                    i += 1
-                    break
-                out.append(" ")
-                i += 1
+        if syntax.regex_literals and text[i] == "/" and text[i + 1 : i + 2] not in ("", "\n") and _can_start_regex(out):
+            out.append("/")
+            i = _skip_regex(text, i + 1, out)
             continue
-        out.append(ch)
+        quote = next((q for q in syntax.quotes if text.startswith(q, i)), "")
+        if quote:
+            out.append(quote if len(quote) == 1 else " " * len(quote))
+            i = _skip_string(text, i + len(quote), quote, len(quote) == 3 or quote in syntax.multiline_quotes, out)
+            continue
+        out.append(text[i])
         i += 1
     return "".join(out)
 
@@ -282,28 +230,16 @@ class FileMetrics:
     branches: int
     slop_signals: int
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "path": self.path,
-            "lang": self.lang,
-            "loc": self.loc,
-            "branches": self.branches,
-            "slop_signals": self.slop_signals,
-        }
-
 
 def analyze_file(repo: Path, rel: str) -> FileMetrics:
     full = repo / rel
     raw = full.read_text(encoding="utf-8", errors="replace")
     lang = language_family(full)
-    if lang in ("py", "sh") or full.suffix.lower() in HASH_COMMENT_EXTS:
-        cleaned = strip_hash_lang(raw, is_python=(lang == "py"))
-    else:
-        cleaned = strip_c_like(raw, allow_regex=(lang == "ts"))
-
+    syntax = RUBY if full.suffix.lower() == ".rb" else FAMILIES[lang]
+    cleaned = strip_code(raw, syntax)
     loc = sum(1 for line in cleaned.splitlines() if line.strip())
-    branches = len(BRANCH_PATTERNS[lang].findall(cleaned))
-    slop = len(SUPPRESSION_RE.findall(raw)) + len(CODE_SLOP_PATTERNS[lang].findall(cleaned))
+    branches = len(syntax.branch.findall(cleaned))
+    slop = len(SUPPRESSION_RE.findall(raw)) + len(syntax.slop.findall(cleaned))
     return FileMetrics(path=rel, lang=lang, loc=loc, branches=branches, slop_signals=slop)
 
 
@@ -363,30 +299,53 @@ def git_head(repo: Path) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
 
 
-def measure(repo: Path, paths: list[str], include_tests: bool = False, top: int = 10) -> dict[str, object]:
-    files_metrics: list[FileMetrics] = []
-    for rel in list_repo_files(repo):
-        if not in_paths(rel, paths):
-            continue
-        if not include_tests and TEST_PATH.search(rel):
-            continue
-        if not is_code_file(repo, rel):
-            continue
-        files_metrics.append(analyze_file(repo, rel))
+COUNTS = ("source_loc", "branches", "files", "tiny_files", "slop_signals")
+LABELS = ("Source LOC", "Branches", "Source files", f"Tiny files (<= {TINY_FILE_LOC} LOC)", "Type-escape / slop signals")
 
-    hotspots = sorted(files_metrics, key=lambda m: (m.branches, m.loc, m.path), reverse=True)[:top]
-    return {
-        "schema": SCHEMA,
-        "head": git_head(repo),
-        "paths": list(paths),
-        "include_tests": include_tests,
-        "files": len(files_metrics),
-        "tiny_files": sum(1 for m in files_metrics if 0 < m.loc <= TINY_FILE_LOC),
-        "source_loc": sum(m.loc for m in files_metrics),
-        "branches": sum(m.branches for m in files_metrics),
-        "slop_signals": sum(m.slop_signals for m in files_metrics),
-        "hotspots": [m.to_dict() for m in hotspots],
-    }
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Whole-scope metrics; the JSON form is `.distill/baseline.json`."""
+
+    head: str | None
+    paths: list[str]
+    include_tests: bool
+    files: int
+    tiny_files: int
+    source_loc: int
+    branches: int
+    slop_signals: int
+    hotspots: list[FileMetrics] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Snapshot:
+        counts = {key: int(data[key]) for key in COUNTS}
+        return cls(data.get("head"), list(data.get("paths", [])), bool(data.get("include_tests", False)), **counts)
+
+    def to_dict(self) -> dict[str, object]:
+        return {"schema": SCHEMA, **asdict(self)}
+
+    def count(self, key: str) -> int:
+        return int(getattr(self, key))
+
+
+def measure(repo: Path, paths: list[str], include_tests: bool = False, top: int = 10) -> Snapshot:
+    metrics = [
+        analyze_file(repo, rel)
+        for rel in list_repo_files(repo)
+        if in_paths(rel, paths) and (include_tests or not TEST_PATH.search(rel)) and is_code_file(repo, rel)
+    ]
+    return Snapshot(
+        head=git_head(repo),
+        paths=list(paths),
+        include_tests=include_tests,
+        files=len(metrics),
+        tiny_files=sum(1 for m in metrics if 0 < m.loc <= TINY_FILE_LOC),
+        source_loc=sum(m.loc for m in metrics),
+        branches=sum(m.branches for m in metrics),
+        slop_signals=sum(m.slop_signals for m in metrics),
+        hotspots=sorted(metrics, key=lambda m: (m.branches, m.loc, m.path), reverse=True)[:top],
+    )
 
 
 def ratio_str(before: int, after: int) -> str:
@@ -396,153 +355,123 @@ def ratio_str(before: int, after: int) -> str:
         return f"+{after}"
     pct = ((after - before) / before) * 100.0
     if after > 0 and before > after:
-        factor = before / after
-        return f"{pct:+.1f}% ({factor:.2f}x smaller)"
+        return f"{pct:+.1f}% ({before / after:.2f}x smaller)"
     return f"{pct:+.1f}%"
 
 
-def evaluate_diff(before: dict[str, object], after: dict[str, object]) -> dict[str, object]:
-    b_loc = int(before["source_loc"])  # type: ignore[arg-type]
-    a_loc = int(after["source_loc"])  # type: ignore[arg-type]
-    b_br = int(before["branches"])  # type: ignore[arg-type]
-    a_br = int(after["branches"])  # type: ignore[arg-type]
-    b_files = int(before["files"])  # type: ignore[arg-type]
-    a_files = int(after["files"])  # type: ignore[arg-type]
-    b_tiny = int(before["tiny_files"])  # type: ignore[arg-type]
-    a_tiny = int(after["tiny_files"])  # type: ignore[arg-type]
-    b_slop = int(before["slop_signals"])  # type: ignore[arg-type]
-    a_slop = int(after["slop_signals"])  # type: ignore[arg-type]
+@dataclass(frozen=True)
+class Comparison:
+    before: Snapshot
+    after: Snapshot
 
-    warnings: list[str] = []
-    branch_drop = (b_br - a_br) / b_br if b_br > 0 else 0.0
-    file_delta = a_files - b_files
-    tiny_delta = a_tiny - b_tiny
+    @property
+    def warnings(self) -> list[str]:
+        b, a = self.before, self.after
+        if a.branches > b.branches:
+            return [f"branches grew ({b.branches} -> {a.branches}, files {b.files} -> {a.files}); cut branches instead of adding indirection"]
+        branch_drop = (b.branches - a.branches) / b.branches if b.branches > 0 else 0.0
+        if (a.files > b.files or a.tiny_files - b.tiny_files >= 3) and branch_drop < 0.15:
+            return [
+                f"shell-game risk: files {b.files} -> {a.files} (tiny files {b.tiny_files} -> {a.tiny_files}) "
+                f"while branches fell only {branch_drop * 100:.1f}% ({b.branches} -> {a.branches})"
+            ]
+        return []
 
-    if a_br > b_br:
-        warnings.append(
-            f"branches grew ({b_br} -> {a_br}, files {b_files} -> {a_files}); "
-            "cut branches instead of adding indirection"
-        )
-    elif (file_delta > 0 or tiny_delta >= 3) and branch_drop < 0.15:
-        warnings.append(
-            f"shell-game risk: files {b_files} -> {a_files} (tiny files {b_tiny} -> {a_tiny}) "
-            f"while branches fell only {branch_drop * 100:.1f}% ({b_br} -> {a_br})"
-        )
+    def rows(self) -> dict[str, dict[str, object]]:
+        rows: dict[str, dict[str, object]] = {}
+        for key in COUNTS:
+            before, after = self.before.count(key), self.after.count(key)
+            rows[key] = {"before": before, "after": after, "delta": after - before, "change": ratio_str(before, after)}
+        return rows
 
-    return {
-        "schema": SCHEMA,
-        "before_head": before.get("head"),
-        "after_head": after.get("head"),
-        "paths": after.get("paths", []),
-        "metrics": {
-            "source_loc": {"before": b_loc, "after": a_loc, "delta": a_loc - b_loc, "change": ratio_str(b_loc, a_loc)},
-            "branches": {"before": b_br, "after": a_br, "delta": a_br - b_br, "change": ratio_str(b_br, a_br)},
-            "files": {"before": b_files, "after": a_files, "delta": file_delta, "change": ratio_str(b_files, a_files)},
-            "tiny_files": {"before": b_tiny, "after": a_tiny, "delta": tiny_delta, "change": ratio_str(b_tiny, a_tiny)},
-            "slop_signals": {"before": b_slop, "after": a_slop, "delta": a_slop - b_slop, "change": ratio_str(b_slop, a_slop)},
-        },
-        "warnings": warnings,
-        "shell_game_detected": bool(warnings),
-    }
+    def to_dict(self) -> dict[str, object]:
+        warnings = self.warnings
+        return {
+            "schema": SCHEMA,
+            "before_head": self.before.head,
+            "after_head": self.after.head,
+            "paths": self.after.paths,
+            "metrics": self.rows(),
+            "warnings": warnings,
+            "shell_game_detected": bool(warnings),
+        }
+
+    def markdown(self) -> str:
+        scope = ", ".join(self.after.paths) or "."
+        lines = [f"### Distill metrics (`{scope}`)", "", "| Metric | Before | After | Delta | Change |", "| --- | ---: | ---: | ---: | --- |"]
+        for label, row in zip(LABELS, self.rows().values(), strict=True):
+            lines.append(f"| {label} | {row['before']} | {row['after']} | {row['delta']:+d} | {row['change']} |")
+        if self.warnings:
+            lines.append("")
+            lines.extend(f"- **Warning:** {w}" for w in self.warnings)
+        return "\n".join(lines)
 
 
-def format_report(data: dict[str, object]) -> str:
+def format_report(data: Snapshot) -> str:
     lines = [
-        f"scope: {', '.join(data['paths']) if data['paths'] else '.'} (head {data['head'] or 'none'})",  # type: ignore[arg-type]
-        f"files: {data['files']} (tiny <= {TINY_FILE_LOC} LOC: {data['tiny_files']})",
-        f"source_loc: {data['source_loc']}  branches: {data['branches']}  slop_signals: {data['slop_signals']}",
+        f"scope: {', '.join(data.paths) or '.'} (head {data.head or 'none'})",
+        f"files: {data.files} (tiny <= {TINY_FILE_LOC} LOC: {data.tiny_files})",
+        f"source_loc: {data.source_loc}  branches: {data.branches}  slop_signals: {data.slop_signals}",
     ]
-    hotspots = data.get("hotspots") or []
-    if hotspots:
-        lines.append("")
-        lines.append("top hotspots (branches, loc, slop):")
-        lines.extend(f"  {h['branches']:>4} br | {h['loc']:>5} loc | {h['slop_signals']:>2} slop | {h['path']}" for h in hotspots)  # type: ignore[attr-defined]
+    if data.hotspots:
+        lines += ["", "top hotspots (branches, loc, slop):"]
+        lines.extend(f"  {h.branches:>4} br | {h.loc:>5} loc | {h.slop_signals:>2} slop | {h.path}" for h in data.hotspots)
     return "\n".join(lines)
 
 
-def format_compare_markdown(diff: dict[str, object]) -> str:
-    metrics: dict[str, dict[str, object]] = diff["metrics"]  # type: ignore[assignment]
-    scope = ", ".join(diff["paths"]) if diff["paths"] else "."  # type: ignore[arg-type]
-    rows = [
-        f"### Distill metrics (`{scope}`)",
-        "",
-        "| Metric | Before | After | Delta | Change |",
-        "| --- | ---: | ---: | ---: | --- |",
-    ]
-    labels = (
-        ("source_loc", "Source LOC"),
-        ("branches", "Branches"),
-        ("files", "Source files"),
-        ("tiny_files", f"Tiny files (<= {TINY_FILE_LOC} LOC)"),
-        ("slop_signals", "Type-escape / slop signals"),
-    )
-    for key, label in labels:
-        m = metrics[key]
-        rows.append(f"| {label} | {m['before']} | {m['after']} | {int(m['delta']):+d} | {m['change']} |")  # type: ignore[arg-type]
-    warnings: list[str] = diff["warnings"]  # type: ignore[assignment]
-    if warnings:
-        rows.append("")
-        rows.extend(f"- **Warning:** {w}" for w in warnings)
-    return "\n".join(rows)
+def resolve_repo(path: Path) -> Path | None:
+    repo = path.resolve()
+    if repo.is_dir():
+        return repo
+    print(f"error: {path} is not a folder", file=sys.stderr)
+    return None
 
 
 def cmd_baseline(args: argparse.Namespace) -> int:
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        print(f"error: {args.repo} is not a folder", file=sys.stderr)
+    if not (repo := resolve_repo(args.repo)):
         return 2
     data = measure(repo, args.paths or [], include_tests=args.include_tests, top=args.top)
     out = args.out if args.out.is_absolute() else repo / args.out
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(data.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"wrote {out}")
     print(format_report(data))
     return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        print(f"error: {args.repo} is not a folder", file=sys.stderr)
+    if not (repo := resolve_repo(args.repo)):
         return 2
     data = measure(repo, args.paths or [], include_tests=args.include_tests, top=args.top)
-    print(json.dumps(data, indent=2, sort_keys=True) if args.json else format_report(data))
+    print(json.dumps(data.to_dict(), indent=2, sort_keys=True) if args.json else format_report(data))
     return 0
+
+
+def load_baseline(path: Path) -> Snapshot | str:
+    """The baseline snapshot, or an error message."""
+    if not path.is_file():
+        return f"baseline {path} does not exist; run `baseline` first"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"cannot read baseline: {exc}"
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        return f"baseline schema must be {SCHEMA}"
+    return Snapshot.from_dict(data)
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        print(f"error: {args.repo} is not a folder", file=sys.stderr)
+    if not (repo := resolve_repo(args.repo)):
         return 2
-    base_path = args.baseline if args.baseline.is_absolute() else repo / args.baseline
-    if not base_path.is_file():
-        print(f"error: baseline {base_path} does not exist; run `baseline` first", file=sys.stderr)
+    before = load_baseline(args.baseline if args.baseline.is_absolute() else repo / args.baseline)
+    if isinstance(before, str):
+        print(f"error: {before}", file=sys.stderr)
         return 2
-    try:
-        before = json.loads(base_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        print(f"error: cannot read baseline: {exc}", file=sys.stderr)
-        return 2
-    if not isinstance(before, dict) or before.get("schema") != SCHEMA:
-        print(f"error: baseline schema must be {SCHEMA}", file=sys.stderr)
-        return 2
-
-    paths = args.paths if args.paths is not None else list(before.get("paths", []))
-    include_tests = args.include_tests if args.include_tests is not None else bool(before.get("include_tests", False))
-    after = measure(repo, paths, include_tests=include_tests, top=10)
-    diff = evaluate_diff(before, after)
-
-    if args.json:
-        print(json.dumps(diff, indent=2, sort_keys=True))
-    elif args.markdown:
-        print(format_compare_markdown(diff))
-    else:
-        print(format_compare_markdown(diff))
-
-    if args.fail_on_shell_game and diff["shell_game_detected"]:
-        return 1
-    return 0
+    paths = args.paths if args.paths is not None else before.paths
+    include_tests = args.include_tests if args.include_tests is not None else before.include_tests
+    diff = Comparison(before, measure(repo, paths, include_tests=include_tests, top=10))
+    print(json.dumps(diff.to_dict(), indent=2, sort_keys=True) if args.json else diff.markdown())
+    return 1 if args.fail_on_shell_game and diff.warnings else 0
 
 
 def cmd_self_test(_args: argparse.Namespace) -> int:
@@ -641,10 +570,10 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
             rc_clean = main(["compare", "--repo", str(repo), "--fail-on-shell-game", "--markdown"])
         assert rc_clean == 0, "expected distilled code to pass"
         after = measure(repo, ["src"])
-        assert after["files"] == 1
-        assert after["source_loc"] < base["source_loc"]
-        assert after["branches"] < base["branches"]
-        assert after["slop_signals"] == 0
+        assert after.files == 1
+        assert after.source_loc < base["source_loc"]
+        assert after.branches < base["branches"]
+        assert after.slop_signals == 0
         checks += 1
 
         # 4. Python comment & docstring stripping + branch/slop detection.

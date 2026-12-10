@@ -45,6 +45,7 @@ DECISION_WORDS = {
     "defer": "deferred", "deferred": "deferred", "later": "deferred", "follow_up": "deferred", "followup": "deferred",
 }
 DEFER = re.compile(r"(^|_)(later|defer|deferred|followup|follow_up)(_|$)")
+SOL_LOOP = re.compile(r"^Reviewed with sol-loop:\s*(\d{1,3}) rounds?\b", re.M)
 
 
 def check(body: str, require_new_tests: bool = False, net_test_loc: int = 0) -> list[str]:
@@ -165,55 +166,70 @@ def council_rounds(lines: list[str]) -> int:
     return min(max(scored, default=0), 255)
 
 
-def ledger_errors(body: str) -> list[str]:
-    found, deep = sections(body)
-    sol = re.search(r"^Reviewed with sol-loop:\s*(\d{1,3}) rounds?\b", body, re.M)
+def review_rounds(body: str, found: dict[str, list[str]]) -> int:
+    sol = SOL_LOOP.search(body)
     rounds = min(int(sol.group(1)), 255) if sol else 0
     if "council review" in found:
         rounds = max(rounds, council_rounds(found["council review"]))
+    return rounds
+
+
+def untabled_errors(lines: list[str], rounds: int) -> list[str]:
+    """A ledger with no table passes only as 'No findings.' after a single round."""
+    if rounds > 1:
+        return ["Multi-round review cannot use 'No findings.' — log all rounds' findings in ## Review ledger."]
+    if any(re.fullmatch(r"\s*no findings\.?\s*", line, re.I) for line in lines):
+        return []
+    return ["## Review ledger needs a Markdown table or 'No findings.' (single-round clean approval only)."]
+
+
+def ledger_table(body: str) -> tuple[list[str], list[list[str]], list[str]]:
+    """(column names, rows, errors) of the review ledger; rows are checked only when errors is empty."""
+    found, deep = sections(body)
     lines = found.get("review ledger")
     if lines is None:
-        if sol or "council review" in found:
-            return ["Body cites a review (sol-loop/council) but lacks a ## Review ledger section."]
-        return []
+        cited = SOL_LOOP.search(body) or "council review" in found
+        return [], [], ["Body cites a review (sol-loop/council) but lacks a ## Review ledger section."] if cited else []
     if "review ledger" in deep:
-        return ["## Review ledger must not hold a ### subheading: the table is read only up to the next heading."]
+        return [], [], ["## Review ledger must not hold a ### subheading: the table is read only up to the next heading."]
     header, rows = table(lines)
     if not header:
-        if rounds > 1:
-            return ["Multi-round review cannot use 'No findings.' — log all rounds' findings in ## Review ledger."]
-        if any(re.fullmatch(r"\s*no findings\.?\s*", line, re.I) for line in lines):
-            return []
-        return ["## Review ledger needs a Markdown table or 'No findings.' (single-round clean approval only)."]
+        return [], [], untabled_errors(lines, review_rounds(body, found))
     names = [word(h) for h in header]
     missing = [n for n in ("id", "severity", "decision") if n not in names]
     if missing:
-        return [f"## Review ledger table needs the columns Id, Severity and Decision; missing: {', '.join(missing)}."]
+        return names, [], [f"## Review ledger table needs the columns Id, Severity and Decision; missing: {', '.join(missing)}."]
     if not rows:
-        return ["## Review ledger table has no rows; use 'No findings.' for a single-round clean approval."]
+        return names, [], ["## Review ledger table has no rows; use 'No findings.' for a single-round clean approval."]
+    return names, rows, []
+
+
+def row_errors(number: int, cells: list[str], names: list[str]) -> list[str]:
+    if len(cells) < len(names):
+        return [f"Review ledger row {number} has {len(cells)} cells but the header has {len(names)}."]
+    cell = dict(zip(names, cells, strict=False))
+    fid = cell["id"].strip("*_` ")
+    if not FINDING_ID.match(fid):
+        return [f"Review ledger row {number}: Id {fid!r} is not a finding id such as S1, F2 or R2-1."]
+    severity = named(word(cell["severity"]), SEVERITY_WORDS, SEVERITIES)
+    decision = decided(word(cell["decision"]))
     errors: list[str] = []
-    for number, cells in enumerate(rows, 1):
-        if len(cells) < len(names):
-            errors.append(f"Review ledger row {number} has {len(cells)} cells but the header has {len(names)}.")
-            continue
-        cell = dict(zip(names, cells, strict=False))
-        fid = cell["id"].strip("*_` ")
-        if not FINDING_ID.match(fid):
-            errors.append(f"Review ledger row {number}: Id {fid!r} is not a finding id such as S1, F2 or R2-1.")
-            continue
-        severity = named(word(cell["severity"]), SEVERITY_WORDS, SEVERITIES)
-        decision = decided(word(cell["decision"]))
-        if severity == "other":
-            errors.append(f"Review ledger row {fid}: Severity {cell['severity']!r} is not blocker, major, should, minor or nit.")
-        if decision == "other":
-            errors.append(f"Review ledger row {fid}: Decision {cell['decision']!r} is not accepted, declined or deferred.")
-        if severity in ("minor", "nit") and decision != "declined":
-            errors.append(f"Review ledger row {fid}: a minor/nit finding must be declined, not {decision}; reclassify a verified bug to should/blocker.")
-        if severity == "blocker" and decision == "deferred":
-            errors.append(f"Review ledger row {fid}: a blocker cannot be deferred; accept it or decline it with a reason.")
-        if decision in ("declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
-            errors.append(f"Review ledger row {fid}: a {decision} finding needs a Reason.")
+    if severity == "other":
+        errors.append(f"Review ledger row {fid}: Severity {cell['severity']!r} is not blocker, major, should, minor or nit.")
+    if decision == "other":
+        errors.append(f"Review ledger row {fid}: Decision {cell['decision']!r} is not accepted, declined or deferred.")
+    if severity in ("minor", "nit") and decision != "declined":
+        errors.append(f"Review ledger row {fid}: a minor/nit finding must be declined, not {decision}; reclassify a verified bug to should/blocker.")
+    if severity == "blocker" and decision == "deferred":
+        errors.append(f"Review ledger row {fid}: a blocker cannot be deferred; accept it or decline it with a reason.")
+    if decision in ("declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
+        errors.append(f"Review ledger row {fid}: a {decision} finding needs a Reason.")
     return errors
+
+
+def ledger_errors(body: str) -> list[str]:
+    names, rows, errors = ledger_table(body)
+    return errors or [e for number, cells in enumerate(rows, 1) for e in row_errors(number, cells, names)]
 
 
 def net_test_lines(base: str) -> int:

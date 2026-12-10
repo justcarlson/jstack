@@ -58,17 +58,19 @@ def same_commit(recorded: str, head: str) -> bool:
     return len(recorded) >= 7 and (head == recorded or head.startswith(recorded))
 
 
-def check(payload: dict) -> str | None:
-    """Reason to block the stop, or None to allow it."""
+def exempt(payload: dict) -> bool:
+    """True when the guard must not block: it already ran, the human broke glass, or the turn ended abnormally."""
     if payload.get("continuationActive") is True or payload.get("stop_hook_active") is True:
-        return None
+        return True
     if os.environ.get("JSTACK_HUMAN_BREAK_GLASS") == "1":
-        return None
+        return True
     ended = payload.get("terminationReason")
-    if isinstance(ended, str) and ended and ended != "NO_TOOL_CALL":
-        # The turn ended on a limit, an error or a user stop, so blocking would trap the agent.
-        return None
-    cwd = workdir(payload)
+    # A turn that ended on a limit, an error or a user stop would be trapped by a block.
+    return isinstance(ended, str) and bool(ended) and ended != "NO_TOOL_CALL"
+
+
+def feature_packet(cwd: str) -> tuple[Path, str] | None:
+    """(packet path, HEAD sha) on a feature branch with a proof packet; None otherwise."""
     top = git(cwd, "rev-parse", "--show-toplevel")
     if not top:
         return None
@@ -79,8 +81,15 @@ def check(payload: dict) -> str | None:
     if not pack.is_file():
         return None
     head = git(cwd, "rev-parse", "HEAD")
-    if not head:
+    return (pack, head) if head else None
+
+
+def check(payload: dict) -> str | None:
+    """Reason to block the stop, or None to allow it."""
+    found = None if exempt(payload) else feature_packet(workdir(payload))
+    if not found:
         return None
+    pack, head = found
     try:
         data = json.loads(pack.read_text(encoding="utf-8"))
         recorded = data.get("head_sha") if isinstance(data, dict) else None

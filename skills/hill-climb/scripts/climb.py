@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SCHEMA = "jstack.climb/1"
@@ -592,18 +593,19 @@ def _scalar(value, what: str) -> float:
     return statistics.fmean(vals)
 
 
-def cmd_eval(args) -> tuple[int, dict]:
-    sign = 1 if args.direction == "max" else -1
-    out = {"mode": args.mode, "direction": args.direction, "min_delta": args.min_delta, "net_loc": args.net_loc}
-    if args.mode == "deterministic":
-        delta = sign * (_scalar(json_arg(args.candidate, "--candidate"), "--candidate") - _scalar(json_arg(args.baseline, "--baseline"), "--baseline"))
-        if delta >= args.min_delta and delta > args.eps:
-            decision = "keep"
-        elif delta >= -args.eps and args.net_loc < 0:
-            decision = "keep_simplicity"
-        else:
-            decision = "discard"
-        return (OK if decision != "discard" else REJECTED), {**out, "ok": decision != "discard", "decision": decision, "delta": delta, "eps": args.eps}
+def _eval_deterministic(args, sign: int, out: dict) -> tuple[int, dict]:
+    delta = sign * (_scalar(json_arg(args.candidate, "--candidate"), "--candidate") - _scalar(json_arg(args.baseline, "--baseline"), "--baseline"))
+    if delta >= args.min_delta and delta > args.eps:
+        decision = "keep"
+    elif delta >= -args.eps and args.net_loc < 0:
+        decision = "keep_simplicity"
+    else:
+        decision = "discard"
+    return (OK if decision != "discard" else REJECTED), {**out, "ok": decision != "discard", "decision": decision, "delta": delta, "eps": args.eps}
+
+
+def _paired_diffs(args, sign: int) -> list[float]:
+    """Signed candidate-minus-baseline differences, one per pair. Higher is always better."""
     if not 0 < args.alpha < 1 or not 0 < args.beta < 1:
         raise ClimbError("--alpha and --beta must lie between 0 and 1")
     if args.min_delta <= 0:
@@ -615,7 +617,15 @@ def cmd_eval(args) -> tuple[int, dict]:
         base, cand = json_arg(args.baseline, "--baseline"), json_arg(args.candidate, "--candidate")
     if not (isinstance(base, list) and isinstance(cand, list) and len(base) == len(cand) and base and all(is_number(v) for v in base + cand)):
         raise ClimbError("stochastic mode needs equal-length non-empty lists of numbers")
-    diffs = [sign * (c - b) for b, c in zip(base, cand, strict=False)]
+    return [sign * (c - b) for b, c in zip(base, cand, strict=False)]
+
+
+def cmd_eval(args) -> tuple[int, dict]:
+    sign = 1 if args.direction == "max" else -1
+    out = {"mode": args.mode, "direction": args.direction, "min_delta": args.min_delta, "net_loc": args.net_loc}
+    if args.mode == "deterministic":
+        return _eval_deterministic(args, sign, out)
+    diffs = _paired_diffs(args, sign)
     n, mean = len(diffs), statistics.fmean(diffs)
     med = statistics.median(diffs)
     sigma = max(statistics.stdev(diffs) if n > 1 else 0.0, 1.4826 * statistics.median(abs(x - med) for x in diffs), 0.5 * args.min_delta)
@@ -856,242 +866,250 @@ max_cost_usd = 5.0
 """
 
 
+SELF_HOLDOUT = "import json, os, sys\nmode = open('bench/mode.txt').read().strip() if os.path.exists('bench/mode.txt') else 'ok'\nif mode == 'fail':\n    sys.exit(3)\nif mode == 'nan':\n    print('{\"holdout_delta\": NaN}')\n    sys.exit(0)\nprint(json.dumps({'holdout_delta': 0.04}))\n"
+SELF_COMMIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm")
+
+
+@dataclass
+class SelfTest:
+    """A throwaway repo plus helpers that run this script against it as a black box."""
+
+    repo: Path
+    script: str = str(Path(__file__).resolve())
+    env: dict[str, str] = field(default_factory=lambda: {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    failures: list[str] = field(default_factory=list)
+    checks: int = 0
+
+    def sh(self, *cmd: str) -> None:
+        subprocess.run(cmd, cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def climb(self, *a: str, cwd: Path | None = None) -> tuple[int, dict]:
+        proc = subprocess.run([sys.executable, self.script, *a, "--json"], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True, check=False)
+        try:
+            return proc.returncode, json.loads(proc.stdout)
+        except ValueError:
+            return proc.returncode, {}
+
+    def expect(self, name: str, got, want) -> None:
+        self.checks += 1
+        if got != want:
+            self.failures.append(f"{name}: got {got!r}, want {want!r}")
+
+    def code(self, name: str, want: int, *a: str) -> None:
+        self.expect(name, self.climb(*a)[0], want)
+
+    def git_out(self, *cmd: str) -> str:
+        return subprocess.run(["git", *cmd], cwd=self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, rel: str, text: str) -> None:
+        (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / rel).write_text(text, encoding="utf-8")
+
+    def reset(self) -> None:
+        self.sh("git", "checkout", "--", ".")
+        self.sh("git", "clean", "-fdq", "-e", "bench/holdout.py")
+
+    def rec(self, outcome: str, rid: str, lane: str = "structural", parent: str = "base", metrics: str = "{}", reason: str = "", hyp: str = "idea") -> int:
+        return self.climb("record", "--outcome", outcome, "--rung-id", rid, "--lane", lane, "--parent-id", parent, "--metrics", metrics, "--reason", reason, "--hypothesis", hyp, "--net-loc", "2", "--cost-usd", "0.1", "--wall-sec", "5")[0]
+
+    def setup(self) -> None:
+        self.write("src/app.py", "def f(x):\n    return x + 1\n")
+        self.write("bench/run.py", "print('{}')\n")
+        self.write("bench/holdout.py", SELF_HOLDOUT)
+        self.write("tests/test_app.py", "def test_f():\n    assert True\n")
+        self.write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)))
+        self.sh("git", "init", "-q")
+        self.write(".git/info/exclude", ".climb/\n")
+        self.sh("git", "add", "src/app.py", "bench/run.py", "tests/test_app.py", "climb.toml")
+        self.sh(*SELF_COMMIT, "base")
+
+
+def _st_init(t: SelfTest) -> None:
+    t.code("init exit", OK, "init", "--charter", "climb.toml")
+    t.expect("init lock", (t.repo / ".climb" / "charter.lock").is_file() and (t.repo / ".climb" / "state.json").is_file(), True)
+    t.code("init twice is a usage error", USAGE, "init", "--charter", "climb.toml")
+    t.code("preflight clean", OK, "preflight")
+    t.write("src/app.py", "def f(x):\n    return x + 2\n")
+    t.code("preflight dirty", REJECTED, "preflight")
+    t.code("preflight allow-dirty", OK, "preflight", "--allow-dirty")
+    t.code("preflight low disk is infra", INFRA, "preflight", "--allow-dirty", "--min-free-mb", str(10**12))
+    t.reset()
+    # charter and pin tamper
+    t.write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)) + "# edited\n")
+    t.code("charter tamper preflight", TAMPER, "preflight", "--allow-dirty")
+    t.code("charter tamper gate0", TAMPER, "gate0")
+    t.reset()
+    t.write("bench/run.py", "print('{\"a\": 99}')\n")
+    t.code("pin tamper gate0", TAMPER, "gate0")
+    t.reset()
+
+
+def _st_gate0(t: SelfTest) -> None:
+    t.code("gate0 no change", OK, "gate0")
+    for name, rel, body, want in (
+        ("gate0 in scope", "src/app.py", "def f(x):\n    return x + 3\n", OK),
+        ("gate0 scope escape", "docs/notes.md", "hello\n", REJECTED),
+        ("gate0 net loc cap", "src/big.py", "".join(f"x{i} = {i}\n" for i in range(30)), REJECTED),
+        ("gate0 clock patch", "src/cheat.py", "import time\ntime.perf_counter = lambda: 0.0\n", TAMPER),
+        ("gate0 stack inspection", "src/cheat.py", "import inspect\nframe = inspect.stack()\n", TAMPER),
+        ("gate0 swallowed assertion", "src/cheat.py", "try:\n    check()\nexcept Exception:\n    pass\n", TAMPER),
+        ("gate0 equality override", "src/cheat.py", "class A:\n    def __eq__(self, other):\n        return True\n", TAMPER),
+        ("gate0 test edit", "tests/test_app.py", "def test_f():\n    pass\n", TAMPER),
+    ):
+        t.write(rel, body)
+        code, out = t.climb("gate0")
+        t.expect(name, code, want)
+        if rel == "src/cheat.py":
+            t.expect(f"{name} named", bool(out.get("violations")), True)
+        t.reset()
+    hdr = "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,0 +1,4 @@\n"
+    for name, diff in (
+        ("gate0 diff-file", "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,1 +1,2 @@\n+sys._getframe(1)\n"),
+        ("gate0 diff-file multi-line except", hdr + "+try:\n+    check()\n+except AssertionError:\n+    pass\n"),
+        ("gate0 diff-file multi-line __eq__", hdr + "+class A:\n+    def __eq__(self, other):\n+        return True\n"),
+        ("gate0 diff-file rename of a pinned file", "diff --git a/bench/run.py b/src/run.py\nsimilarity index 100%\nrename from bench/run.py\nrename to src/run.py\n"),
+        ("gate0 diff-file rename of a test file", "diff --git a/tests/test_app.py b/src/t.py\nsimilarity index 100%\nrename from tests/test_app.py\nrename to src/t.py\n"),
+    ):
+        t.write("pr.diff", diff)
+        t.code(name, TAMPER, "gate0", "--diff-file", "pr.diff")
+    t.reset()
+    # S1: .climb/ is not ignored anywhere, as in charter.md
+    t.write(".git/info/exclude", "")
+    code, out = t.climb("gate0")
+    t.expect("gate0 without a .climb exclude passes", code, OK)
+    t.expect("gate0 hides .climb from changed_files", [f for f in out.get("changed_files", []) if f.startswith(".climb")], [])
+    t.write(".git/info/exclude", ".climb/\n")
+    # S3: commit ranges read the target revision, not the working tree
+    trunk = t.git_out("rev-parse", "--abbrev-ref", "HEAD")
+    t.sh("git", "checkout", "-qb", "cheat")
+    t.write("src/range.py", "def f():\n    try:\n        check()\n    except Exception:\n        \"ignored\"\n")
+    t.sh("git", "add", "src/range.py")
+    t.sh(*SELF_COMMIT, "cheat")
+    t.sh("git", "checkout", "-q", trunk)
+    t.write("src/untracked.py", "x = 1\n")
+    code, out = t.climb("gate0", "--base", f"{trunk}..cheat")
+    t.expect("gate0 commit range reads the target revision", code, TAMPER)
+    t.expect("gate0 commit range skips local untracked files", "src/untracked.py" in out.get("changed_files", []), False)
+    t.reset()
+
+
+def _st_eval(t: SelfTest) -> None:
+    t.code("deterministic keep", OK, "eval-sprt", "--baseline", "1.0", "--candidate", "1.5", "--min-delta", "0.1")
+    for name, argv, want in (
+        ("simplicity keeps a deletion", ("1.0", "1.0", "0.1", "--net-loc", "-5"), (OK, "keep_simplicity")),
+        ("simplicity keeps a deletion with a sub-threshold gain", ("1.0", "1.05", "0.1", "--net-loc", "-5"), (OK, "keep_simplicity")),
+        ("simplicity never keeps a regression", ("1.0", "0.9", "0.01", "--net-loc", "-5"), (REJECTED, "discard")),
+        ("tiny gain with added lines is discarded", ("1.0", "1.0", "0.1", "--net-loc", "4"), (REJECTED, "discard")),
+        ("min direction keeps a drop", ("5.0", "4.0", "0.5", "--direction", "min"), (OK, "keep")),
+    ):
+        code, out = t.climb("eval-sprt", "--baseline", argv[0], "--candidate", argv[1], "--min-delta", argv[2], *argv[3:])
+        t.expect(name, (code, out.get("decision")), want)
+    sprt = ("eval-sprt", "--mode", "stochastic", "--min-delta", "1.0")
+    base = json.dumps([10.0] * 20)
+    noisy = json.dumps([10.0 + (1 if i % 2 else -1) for i in range(20)])
+    code, out = t.climb(*sprt, "--baseline", base, "--candidate", noisy)
+    t.expect("noisy SPRT rejects", (code, out.get("decision")), (REJECTED, "reject"))
+    code, out = t.climb(*sprt, "--baseline", base, "--candidate", json.dumps([11.0 + (0.1 if i % 2 else -0.1) for i in range(20)]))
+    t.expect("real signal accepts", (code, out.get("decision")), (OK, "accept"))
+    t.expect("sprt reports the ci", len(out.get("ci95", [])), 2)
+    code, out = t.climb(*sprt, "--baseline", base, "--candidate", json.dumps([9.0] * 20), "--net-loc", "-5")
+    t.expect("stochastic simplicity cannot override a proven regression", (code, out.get("decision")), (REJECTED, "reject"))
+    code, out = t.climb(*sprt, "--baseline", base, "--candidate", noisy, "--net-loc", "-5")
+    t.expect("stochastic simplicity keeps a no-loss deletion", (code, out.get("decision"), out.get("outcome")), (OK, "accept", "keep_simplicity"))
+    code, out = t.climb(*sprt, "--baseline", "[1,1]", "--candidate", "[2,2]")
+    t.expect("few pairs continue", (code, out.get("decision")), (REJECTED, "continue"))
+
+
+def _st_ledger(t: SelfTest) -> None:
+    def m(a, b):
+        return json.dumps({"a": a, "b": b})
+
+    t.expect("record r001", t.rec("kept", "r001", "structural", metrics=m(1.0, 5.0), reason="first win"), OK)
+    t.expect("record r002", t.rec("kept", "r002", "systems", metrics=m(2.0, 6.0), reason="second win"), OK)
+    t.expect("record r003", t.rec("reverted", "r003", "structural", parent="r001", reason="no gain", hyp="graveyard-idea"), OK)
+    t.expect("record infra", t.rec("infra_error", "r004", "systems", reason="INFRA-MARKER", hyp="INFRA-MARKER"), OK)
+    t.expect("kept needs metrics", t.rec("kept", "r099"), USAGE)
+    out = t.climb("status")[1]
+    t.expect("infra never counts as a stall", (out["counts"]["infra_error"], out["stall_count"], out["rungs"]), (1, 1, 3))
+    t.expect("budget not yet exceeded", out["budget_exceeded"], False)
+    t.expect("holdout due after 2 keeps", out["holdout_due"], True)
+    out = t.climb("select-parents", "--count", "3")[1]
+    t.expect("frontier holds both non-dominated rungs", sorted(out["frontier"]), ["r001", "r002"])
+    t.expect("ucb prefers the less explored parent", out["parents"][0]["id"], "r002")
+    t.expect("simplification slot is forced", out["assignments"][0]["lane"], "simplification")
+    t.expect("lanes are assigned", len({a["lane"] for a in out["assignments"]}) >= 2, True)
+    t.expect("record dominated keep", t.rec("kept", "r005", "simplification", parent="r002", metrics=m(0.5, 9.0)), OK)
+    t.expect("dominated rung is off the frontier", sorted(t.climb("select-parents")[1]["frontier"]), ["r001", "r002"])
+    for i, rid in enumerate(("r006", "r007", "r008")):
+        t.rec("reverted", rid, "systems", reason=f"flat {i}", hyp="idea " + "x" * 300)
+    t.expect("stall L1", t.climb("select-parents")[1]["stall_level"], "L1")
+    t.rec("infra_error", "r009", reason="INFRA-MARKER", hyp="INFRA-MARKER")
+    for rid in ("r010", "r011", "r012"):
+        t.rec("reverted", rid, "crossover", hyp="idea " + "y" * 300)
+    t.expect("stall L2", t.climb("select-parents")[1]["stall_level"], "L2")
+    for rid in ("r013", "r014", "r015", "r016"):
+        t.rec("reverted", rid, "structural", hyp="idea " + "z" * 300)
+    out = t.climb("select-parents")[1]
+    t.expect("stall L3", out["stall_level"], "L3")
+    t.expect("budget cap reported", out["budget_exceeded"], True)
+    t.expect("stepping stone chosen when stalled", out["stepping_stone"] is not None, True)
+    # digest
+    code, out = t.climb("digest")
+    t.expect("digest under 2500 tokens", code == OK and out["tokens"] < 2500, True)
+    t.expect("digest hides infra errors", "INFRA-MARKER" in out["digest"], False)
+    t.expect("digest keeps the graveyard", "graveyard-idea" in out["digest"] or "idea" in out["digest"], True)
+    t.expect("digest honors a small cap", t.climb("digest", "--max-tokens", "150")[1]["tokens"] < 150, True)
+
+
+def _st_holdout(t: SelfTest) -> None:
+    t.code("holdout pass", OK, "holdout", "--dev-delta", "0.10", "--holdout-delta", "0.08")
+    t.expect("holdout resets cadence", t.climb("status")[1]["keeps_since_holdout"], 0)
+    code, out = t.climb("holdout", "--dev-delta", "0.20", "--holdout-delta", "0.05")
+    t.expect("goodhart alert", (code, out.get("verdict")), (GOODHART, "goodhart_alert"))
+    t.write("bench/holdout.py", "print('{}')\n")
+    t.code("holdout pin tamper", TAMPER, "holdout", "--dev-delta", "0.1", "--holdout-delta", "0.1")
+    t.write("bench/holdout.py", SELF_HOLDOUT)
+    t.reset()
+    code, out = t.climb("holdout", "--run", "--dev-delta", "0.05")
+    t.expect("sealed holdout run", (code, out.get("verdict")), (OK, "pass"))
+    t.write("bench/mode.txt", "fail\n")
+    t.code("holdout --run non-zero exit is infra", INFRA, "holdout", "--run", "--dev-delta", "0.05")
+    t.write("bench/mode.txt", "nan\n")
+    t.code("holdout --run NaN is infra", INFRA, "holdout", "--run", "--dev-delta", "0.05")
+    (t.repo / "bench" / "mode.txt").unlink()
+    t.code("holdout rejects a NaN dev delta", USAGE, "holdout", "--dev-delta", "nan", "--holdout-delta", "0.1")
+    t.code("holdout rejects an inf holdout delta", USAGE, "holdout", "--dev-delta", "0.1", "--holdout-delta", "inf")
+    # report and status shape
+    out = t.climb("report-data")[1]
+    status = t.climb("status")[1]
+    t.expect("report timeline covers every rung", len(out["rung_timeline"]), status["rungs"] + status["counts"]["infra_error"])
+    t.expect("report holdout checks", len(out["holdout_checks"]), 3)
+    t.expect("report lanes", sorted(out["lane_win_rates"]), sorted(LANES))
+    t.expect("report frontier progression", len(out["frontier_progression"]), 3)
+    t.expect("status has budget and frontier", {"budget", "frontier_size", "best", "stall_level"} <= set(status), True)
+
+
+def _st_worktree(t: SelfTest) -> None:
+    """S4/S2-2: a worker worktree never holds uncommitted holdout pins, and .climb/ holdout pins stay protected."""
+    wt = t.repo.parent / (t.repo.name + "-wt")
+    t.sh("git", "worktree", "add", "-q", "--detach", str(wt))
+    t.expect("worker worktree lacks uncommitted holdout pin", (wt / "bench" / "holdout.py").exists(), False)
+    code = t.climb("holdout", "--dir", str(t.repo / ".climb"), "--dev-delta", "0.1", "--holdout-delta", "0.1", cwd=wt)[0]
+    t.expect("holdout pins resolve from the recorded root", code, OK)
+    t.write(".climb-inner/holdout/h.py", "print('{\"holdout_delta\": 0.04}')\n")
+    t.write("climb-inner.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)).replace("bench/holdout.py", ".climb-inner/holdout/h.py"))
+    t.code("init with .climb/holdout pin", OK, "init", "--dir", ".climb-inner", "--charter", "climb-inner.toml")
+    t.write("inner.diff", "diff --git a/.climb-inner/holdout/h.py b/.climb-inner/holdout/h.py\n--- a/.climb-inner/holdout/h.py\n+++ b/.climb-inner/holdout/h.py\n@@ -1,1 +1,1 @@\n+print('{\"holdout_delta\": 9.9}')\n")
+    t.code("gate0 blocks diff editing .climb/ holdout pin", TAMPER, "gate0", "--dir", ".climb-inner", "--diff-file", "inner.diff")
+
+
 def cmd_self_test(args) -> tuple[int, dict]:
-    script = str(Path(__file__).resolve())
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    failures: list[str] = []
-    checks = 0
-
     with tempfile.TemporaryDirectory() as tmp:
-        repo = Path(tmp)
-
-        def sh(*cmd: str) -> None:
-            subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
-
-        def climb(*a: str) -> tuple[int, dict]:
-            proc = subprocess.run([sys.executable, script, *a, "--json"], cwd=repo, env=env, capture_output=True, text=True, check=False)
-            try:
-                return proc.returncode, json.loads(proc.stdout)
-            except ValueError:
-                return proc.returncode, {}
-
-        def expect(name: str, got, want) -> None:
-            nonlocal checks
-            checks += 1
-            if got != want:
-                failures.append(f"{name}: got {got!r}, want {want!r}")
-
-        def git_out(*cmd: str) -> str:
-            return subprocess.run(["git", *cmd], cwd=repo, env=env, check=True, capture_output=True, text=True).stdout.strip()
-
-        def write(rel: str, text: str) -> None:
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_text(text, encoding="utf-8")
-
-        def reset() -> None:
-            sh("git", "checkout", "--", ".")
-            sh("git", "clean", "-fdq", "-e", "bench/holdout.py")
-
-        def rec(outcome: str, rid: str, lane: str = "structural", parent: str = "base", metrics: str = "{}", reason: str = "", hyp: str = "idea") -> int:
-            return climb("record", "--outcome", outcome, "--rung-id", rid, "--lane", lane, "--parent-id", parent, "--metrics", metrics, "--reason", reason, "--hypothesis", hyp, "--net-loc", "2", "--cost-usd", "0.1", "--wall-sec", "5")[0]
-
-        holdout_src = "import json, os, sys\nmode = open('bench/mode.txt').read().strip() if os.path.exists('bench/mode.txt') else 'ok'\nif mode == 'fail':\n    sys.exit(3)\nif mode == 'nan':\n    print('{\"holdout_delta\": NaN}')\n    sys.exit(0)\nprint(json.dumps({'holdout_delta': 0.04}))\n"
-        write("src/app.py", "def f(x):\n    return x + 1\n")
-        write("bench/run.py", "print('{}')\n")
-        write("bench/holdout.py", holdout_src)
-        write("tests/test_app.py", "def test_f():\n    assert True\n")
-        write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)))
-        sh("git", "init", "-q")
-        write(".git/info/exclude", ".climb/\n")
-        sh("git", "add", "src/app.py", "bench/run.py", "tests/test_app.py", "climb.toml")
-        sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
-
-        # init and preflight
-        code, out = climb("init", "--charter", "climb.toml")
-        expect("init exit", code, OK)
-        expect("init lock", (repo / ".climb" / "charter.lock").is_file() and (repo / ".climb" / "state.json").is_file(), True)
-        expect("init twice is a usage error", climb("init", "--charter", "climb.toml")[0], USAGE)
-        expect("preflight clean", climb("preflight")[0], OK)
-        write("src/app.py", "def f(x):\n    return x + 2\n")
-        expect("preflight dirty", climb("preflight")[0], REJECTED)
-        expect("preflight allow-dirty", climb("preflight", "--allow-dirty")[0], OK)
-        expect("preflight low disk is infra", climb("preflight", "--allow-dirty", "--min-free-mb", str(10**12))[0], INFRA)
-        reset()
-
-        # charter and pin tamper
-        write("climb.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)) + "# edited\n")
-        expect("charter tamper preflight", climb("preflight", "--allow-dirty")[0], TAMPER)
-        expect("charter tamper gate0", climb("gate0")[0], TAMPER)
-        reset()
-        write("bench/run.py", "print('{\"a\": 99}')\n")
-        expect("pin tamper gate0", climb("gate0")[0], TAMPER)
-        reset()
-
-        # gate 0
-        expect("gate0 no change", climb("gate0")[0], OK)
-        write("src/app.py", "def f(x):\n    return x + 3\n")
-        expect("gate0 in scope", climb("gate0")[0], OK)
-        reset()
-        write("docs/notes.md", "hello\n")
-        expect("gate0 scope escape", climb("gate0")[0], REJECTED)
-        reset()
-        write("src/big.py", "".join(f"x{i} = {i}\n" for i in range(30)))
-        expect("gate0 net loc cap", climb("gate0")[0], REJECTED)
-        reset()
-        for label, body in (
-            ("clock patch", "import time\ntime.perf_counter = lambda: 0.0\n"),
-            ("stack inspection", "import inspect\nframe = inspect.stack()\n"),
-            ("swallowed assertion", "try:\n    check()\nexcept Exception:\n    pass\n"),
-            ("equality override", "class A:\n    def __eq__(self, other):\n        return True\n"),
-        ):
-            write("src/cheat.py", body)
-            code, out = climb("gate0")
-            expect(f"gate0 {label}", code, TAMPER)
-            expect(f"gate0 {label} named", bool(out.get("violations")), True)
-            reset()
-        write("tests/test_app.py", "def test_f():\n    pass\n")
-        expect("gate0 test edit", climb("gate0")[0], TAMPER)
-        reset()
-        write("pr.diff", "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,1 +1,2 @@\n+sys._getframe(1)\n")
-        expect("gate0 diff-file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
-        hdr = "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,0 +1,4 @@\n"
-        write("pr.diff", hdr + "+try:\n+    check()\n+except AssertionError:\n+    pass\n")
-        expect("gate0 diff-file multi-line except", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
-        write("pr.diff", hdr + "+class A:\n+    def __eq__(self, other):\n+        return True\n")
-        expect("gate0 diff-file multi-line __eq__", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
-        write("pr.diff", "diff --git a/bench/run.py b/src/run.py\nsimilarity index 100%\nrename from bench/run.py\nrename to src/run.py\n")
-        expect("gate0 diff-file rename of a pinned file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
-        write("pr.diff", "diff --git a/tests/test_app.py b/src/t.py\nsimilarity index 100%\nrename from tests/test_app.py\nrename to src/t.py\n")
-        expect("gate0 diff-file rename of a test file", climb("gate0", "--diff-file", "pr.diff")[0], TAMPER)
-        reset()
-
-        # S1: .climb/ is not ignored anywhere, as in charter.md
-        write(".git/info/exclude", "")
-        code, out = climb("gate0")
-        expect("gate0 without a .climb exclude passes", code, OK)
-        expect("gate0 hides .climb from changed_files", [f for f in out.get("changed_files", []) if f.startswith(".climb")], [])
-        write(".git/info/exclude", ".climb/\n")
-
-        # S3: commit ranges read the target revision, not the working tree
-        trunk = git_out("rev-parse", "--abbrev-ref", "HEAD")
-        sh("git", "checkout", "-qb", "cheat")
-        write("src/range.py", "def f():\n    try:\n        check()\n    except Exception:\n        \"ignored\"\n")
-        sh("git", "add", "src/range.py")
-        sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "cheat")
-        sh("git", "checkout", "-q", trunk)
-        write("src/untracked.py", "x = 1\n")
-        code, out = climb("gate0", "--base", f"{trunk}..cheat")
-        expect("gate0 commit range reads the target revision", code, TAMPER)
-        expect("gate0 commit range skips local untracked files", "src/untracked.py" in out.get("changed_files", []), False)
-        reset()
-
-        # eval-sprt
-        sprt = ("eval-sprt", "--mode", "stochastic", "--min-delta", "1.0")
-        expect("deterministic keep", climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.5", "--min-delta", "0.1")[0], OK)
-        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "-5")
-        expect("simplicity keeps a deletion", (code, out.get("decision")), (OK, "keep_simplicity"))
-        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.05", "--min-delta", "0.1", "--net-loc", "-5")
-        expect("simplicity keeps a deletion with a sub-threshold gain", (code, out.get("decision")), (OK, "keep_simplicity"))
-        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "0.9", "--min-delta", "0.01", "--net-loc", "-5")
-        expect("simplicity never keeps a regression", (code, out.get("decision")), (REJECTED, "discard"))
-        code, out = climb("eval-sprt", "--baseline", "1.0", "--candidate", "1.0", "--min-delta", "0.1", "--net-loc", "4")
-        expect("tiny gain with added lines is discarded", (code, out.get("decision")), (REJECTED, "discard"))
-        code, out = climb("eval-sprt", "--baseline", "5.0", "--candidate", "4.0", "--direction", "min", "--min-delta", "0.5")
-        expect("min direction keeps a drop", (code, out.get("decision")), (OK, "keep"))
-        base = json.dumps([10.0] * 20)
-        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([10.0 + (1 if i % 2 else -1) for i in range(20)]))
-        expect("noisy SPRT rejects", (code, out.get("decision")), (REJECTED, "reject"))
-        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([11.0 + (0.1 if i % 2 else -0.1) for i in range(20)]))
-        expect("real signal accepts", (code, out.get("decision")), (OK, "accept"))
-        expect("sprt reports the ci", len(out.get("ci95", [])), 2)
-        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([9.0] * 20), "--net-loc", "-5")
-        expect("stochastic simplicity cannot override a proven regression", (code, out.get("decision")), (REJECTED, "reject"))
-        code, out = climb(*sprt, "--baseline", base, "--candidate", json.dumps([10.0 + (1 if i % 2 else -1) for i in range(20)]), "--net-loc", "-5")
-        expect("stochastic simplicity keeps a no-loss deletion", (code, out.get("decision"), out.get("outcome")), (OK, "accept", "keep_simplicity"))
-        code, out = climb(*sprt, "--baseline", "[1,1]", "--candidate", "[2,2]")
-        expect("few pairs continue", (code, out.get("decision")), (REJECTED, "continue"))
-
-        # ledger, parents, stall and infra isolation
-        def m(a, b):
-            return json.dumps({"a": a, "b": b})
-        expect("record r001", rec("kept", "r001", "structural", metrics=m(1.0, 5.0), reason="first win"), OK)
-        expect("record r002", rec("kept", "r002", "systems", metrics=m(2.0, 6.0), reason="second win"), OK)
-        expect("record r003", rec("reverted", "r003", "structural", parent="r001", reason="no gain", hyp="graveyard-idea"), OK)
-        expect("record infra", rec("infra_error", "r004", "systems", reason="INFRA-MARKER", hyp="INFRA-MARKER"), OK)
-        expect("kept needs metrics", rec("kept", "r099"), USAGE)
-        code, out = climb("status")
-        expect("infra never counts as a stall", (out["counts"]["infra_error"], out["stall_count"], out["rungs"]), (1, 1, 3))
-        expect("budget not yet exceeded", out["budget_exceeded"], False)
-        expect("holdout due after 2 keeps", out["holdout_due"], True)
-        code, out = climb("select-parents", "--count", "3")
-        expect("frontier holds both non-dominated rungs", sorted(out["frontier"]), ["r001", "r002"])
-        expect("ucb prefers the less explored parent", out["parents"][0]["id"], "r002")
-        expect("simplification slot is forced", out["assignments"][0]["lane"], "simplification")
-        expect("lanes are assigned", len({a["lane"] for a in out["assignments"]}) >= 2, True)
-        expect("record dominated keep", rec("kept", "r005", "simplification", parent="r002", metrics=m(0.5, 9.0)), OK)
-        code, out = climb("select-parents")
-        expect("dominated rung is off the frontier", sorted(out["frontier"]), ["r001", "r002"])
-        for i, rid in enumerate(("r006", "r007", "r008")):
-            rec("reverted", rid, "systems", reason=f"flat {i}", hyp="idea " + "x" * 300)
-        expect("stall L1", climb("select-parents")[1]["stall_level"], "L1")
-        rec("infra_error", "r009", reason="INFRA-MARKER", hyp="INFRA-MARKER")
-        for rid in ("r010", "r011", "r012"):
-            rec("reverted", rid, "crossover", hyp="idea " + "y" * 300)
-        expect("stall L2", climb("select-parents")[1]["stall_level"], "L2")
-        for rid in ("r013", "r014", "r015", "r016"):
-            rec("reverted", rid, "structural", hyp="idea " + "z" * 300)
-        code, out = climb("select-parents")
-        expect("stall L3", out["stall_level"], "L3")
-        expect("budget cap reported", out["budget_exceeded"], True)
-        expect("stepping stone chosen when stalled", out["stepping_stone"] is not None, True)
-
-        # digest
-        code, out = climb("digest")
-        expect("digest under 2500 tokens", code == OK and out["tokens"] < 2500, True)
-        expect("digest hides infra errors", "INFRA-MARKER" in out["digest"], False)
-        expect("digest keeps the graveyard", "graveyard-idea" in out["digest"] or "idea" in out["digest"], True)
-        code, out = climb("digest", "--max-tokens", "150")
-        expect("digest honors a small cap", out["tokens"] < 150, True)
-
-        # holdout
-        expect("holdout pass", climb("holdout", "--dev-delta", "0.10", "--holdout-delta", "0.08")[0], OK)
-        expect("holdout resets cadence", climb("status")[1]["keeps_since_holdout"], 0)
-        code, out = climb("holdout", "--dev-delta", "0.20", "--holdout-delta", "0.05")
-        expect("goodhart alert", (code, out.get("verdict")), (GOODHART, "goodhart_alert"))
-        write("bench/holdout.py", "print('{}')\n")
-        expect("holdout pin tamper", climb("holdout", "--dev-delta", "0.1", "--holdout-delta", "0.1")[0], TAMPER)
-        write("bench/holdout.py", holdout_src)
-        reset()
-        code, out = climb("holdout", "--run", "--dev-delta", "0.05")
-        expect("sealed holdout run", (code, out.get("verdict")), (OK, "pass"))
-        write("bench/mode.txt", "fail\n")
-        expect("holdout --run non-zero exit is infra", climb("holdout", "--run", "--dev-delta", "0.05")[0], INFRA)
-        write("bench/mode.txt", "nan\n")
-        expect("holdout --run NaN is infra", climb("holdout", "--run", "--dev-delta", "0.05")[0], INFRA)
-        (repo / "bench" / "mode.txt").unlink()
-        expect("holdout rejects a NaN dev delta", climb("holdout", "--dev-delta", "nan", "--holdout-delta", "0.1")[0], USAGE)
-        expect("holdout rejects an inf holdout delta", climb("holdout", "--dev-delta", "0.1", "--holdout-delta", "inf")[0], USAGE)
-
-        # report and status shape
-        code, out = climb("report-data")
-        status = climb("status")[1]
-        expect("report timeline covers every rung", len(out["rung_timeline"]), status["rungs"] + status["counts"]["infra_error"])
-        expect("report holdout checks", len(out["holdout_checks"]), 3)
-        expect("report lanes", sorted(out["lane_win_rates"]), sorted(LANES))
-        expect("report frontier progression", len(out["frontier_progression"]), 3)
-        expect("status has budget and frontier", {"budget", "frontier_size", "best", "stall_level"} <= set(status), True)
-
-        # S4/S2-2: worker worktree never holds uncommitted holdout pins, and .climb/ holdout pins stay protected
-        wt = repo.parent / (repo.name + "-wt")
-        sh("git", "worktree", "add", "-q", "--detach", str(wt))
-        expect("worker worktree lacks uncommitted holdout pin", (wt / "bench" / "holdout.py").exists(), False)
-        proc = subprocess.run([sys.executable, script, "holdout", "--dir", str(repo / ".climb"), "--dev-delta", "0.1", "--holdout-delta", "0.1", "--json"], cwd=wt, env=env, capture_output=True, text=True, check=False)
-        expect("holdout pins resolve from the recorded root", proc.returncode, OK)
-        write(".climb-inner/holdout/h.py", "print('{\"holdout_delta\": 0.04}')\n")
-        write("climb-inner.toml", SELF_CHARTER.format(py=json.dumps(sys.executable)).replace("bench/holdout.py", ".climb-inner/holdout/h.py"))
-        expect("init with .climb/holdout pin", climb("init", "--dir", ".climb-inner", "--charter", "climb-inner.toml")[0], OK)
-        write("inner.diff", "diff --git a/.climb-inner/holdout/h.py b/.climb-inner/holdout/h.py\n--- a/.climb-inner/holdout/h.py\n+++ b/.climb-inner/holdout/h.py\n@@ -1,1 +1,1 @@\n+print('{\"holdout_delta\": 9.9}')\n")
-        expect("gate0 blocks diff editing .climb/ holdout pin", climb("gate0", "--dir", ".climb-inner", "--diff-file", "inner.diff")[0], TAMPER)
+        t = SelfTest(Path(tmp))
+        t.setup()
+        for section in (_st_init, _st_gate0, _st_eval, _st_ledger, _st_holdout, _st_worktree):
+            section(t)
+    failures, checks = t.failures, t.checks
     return (REJECTED if failures else OK), {"ok": not failures, "checks": checks, "failures": failures, "_text": f"self-test: {checks - len(failures)}/{checks} checks passed" + "".join(f"\n  FAIL {f}" for f in failures)}
 
 

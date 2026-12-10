@@ -441,12 +441,11 @@ def scan_git(args: list[str], cwd: str | None) -> str | None:
     return None
 
 
-def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
-    if depth > 4:
-        return None
-    if "JSTACK_HUMAN_BREAK_GLASS" in command:
-        return BREAK_GLASS_REASON
-    # A heredoc body is data unless a shell reads it. A wrapper (`acp-mcp-call ... -`) reads it as stdin JSON.
+def strip_heredocs(command: str) -> tuple[str, list[str]]:
+    """The command with heredoc bodies removed, plus the bodies a stdin wrapper reads.
+
+    A heredoc body is data unless a shell reads it. A wrapper (`acp-mcp-call ... -`) reads it as stdin JSON.
+    """
     stdin_docs: list[str] = []
 
     def heredoc(match: re.Match) -> str:
@@ -459,7 +458,45 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
         # Keep the rest of the header line: `cat <<EOF | acp-mcp-call tool -` pipes into a wrapper.
         return re.sub(r"^<<-?\s*(['\"]?)(\w+)\1", "", head)
 
-    text = HEREDOC.sub(heredoc, command)
+    return HEREDOC.sub(heredoc, command), stdin_docs
+
+
+def scan_shell_args(words: list[str], cwd: str | None, depth: int) -> str | None:
+    """Arguments of a shell or remote runner (`bash -c "..."`, `ssh host gh pr merge 12`)."""
+    for start in range(1, len(words)):
+        reason = scan_command(words[start], cwd, depth + 1) if " " in words[start] else None
+        if not reason and start + 1 < len(words):
+            # `ssh host gh pr merge 12` passes the command as separate words.
+            reason = scan_command(shlex.join(words[start:]), cwd, depth + 1)
+        if reason:
+            return reason
+    return None
+
+
+def scan_words(words: list[str], cwd: str | None, depth: int, stdin_docs: list[str]) -> str | None:
+    """Dispatch one simple command (its words after any env/prefix) to the scanner for its program."""
+    name = os.path.basename(words[0])
+    if name == "gh":
+        return scan_gh(words[1:])
+    if name in HTTP_CLIENTS:
+        return scan_http(words[1:])
+    if name == "git":
+        return scan_git(words[1:], cwd)
+    if name in WRAPPER_PROGRAMS:
+        return scan_wrapper_args(words[1:], cwd, stdin_docs)
+    if (start := wrapped_program(words)) is not None:
+        return scan_wrapper_args(words[start:], cwd, stdin_docs)
+    if name in SHELLS:
+        return scan_shell_args(words, cwd, depth)
+    return None
+
+
+def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
+    if depth > 4:
+        return None
+    if "JSTACK_HUMAN_BREAK_GLASS" in command:
+        return BREAK_GLASS_REASON
+    text, stdin_docs = strip_heredocs(command)
     text = text.replace("`", " ; ").replace("$(", " ; ( ")
     try:
         lexer = shlex.shlex(text.replace("\n", " ; "), posix=True, punctuation_chars=True)
@@ -472,31 +509,7 @@ def scan_command(command: str, cwd: str | None, depth: int = 0) -> str | None:
     stdin_docs += [t for t in tokens if t not in OPERATORS]
     for words in segments(tokens):
         words = command_word(words)
-        if not words:
-            continue
-        name = os.path.basename(words[0])
-        reason = None
-        if name == "gh":
-            reason = scan_gh(words[1:])
-        elif name in HTTP_CLIENTS:
-            reason = scan_http(words[1:])
-        elif name == "git":
-            reason = scan_git(words[1:], cwd)
-        elif name in WRAPPER_PROGRAMS:
-            reason = scan_wrapper_args(words[1:], cwd, stdin_docs)
-        elif (start := wrapped_program(words)) is not None:
-            reason = scan_wrapper_args(words[start:], cwd, stdin_docs)
-        elif name in SHELLS:
-            for start in range(1, len(words)):
-                argument = words[start]
-                if " " in argument:
-                    reason = scan_command(argument, cwd, depth + 1)
-                if not reason and start + 1 < len(words):
-                    # `ssh host gh pr merge 12` passes the command as separate words.
-                    reason = scan_command(shlex.join(words[start:]), cwd, depth + 1)
-                if reason:
-                    break
-        if reason:
+        if words and (reason := scan_words(words, cwd, depth, stdin_docs)):
             return reason
     return None
 

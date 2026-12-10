@@ -25,7 +25,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -178,19 +178,31 @@ def tree_digest(src: Path, follow: bool = False) -> str:
     return h.hexdigest()
 
 
-def is_rendered_dir(path: Path, name: str) -> bool:
-    """True for a folder this checkout rendered: a real folder with our non-symlink render marker."""
-    marker = path / MARKER
-    if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
-        return False
+def read_marker(folder: Path) -> dict | None:
+    """The install marker of a real folder, or None when it is missing, linked or unreadable."""
+    marker = folder / MARKER
+    if folder.is_symlink() or not folder.is_dir() or marker.is_symlink() or not marker.is_file():
+        return None
     try:
         data = json.loads(marker.read_text())
-        raw_source = data["source"]
-        if not isinstance(raw_source, str) or not Path(raw_source).is_absolute():
-            return False
-        return bool(data.get("rendered")) and data.get("skill") == name and Path(raw_source).resolve() == REPO.resolve()
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def from_this_repo(data: dict) -> bool:
+    """True when a marker's `source` is this checkout's absolute path."""
+    source = data.get("source")
+    try:
+        return isinstance(source, str) and Path(source).is_absolute() and Path(source).resolve() == REPO.resolve()
+    except (OSError, RuntimeError):
         return False
+
+
+def is_rendered_dir(path: Path, name: str) -> bool:
+    """True for a folder this checkout rendered: a real folder with our non-symlink render marker."""
+    data = read_marker(path)
+    return data is not None and bool(data.get("rendered")) and data.get("skill") == name and from_this_repo(data)
 
 
 def owns_link(entry: Path) -> bool:
@@ -202,28 +214,14 @@ def owns_link(entry: Path) -> bool:
     """
     if entry.name in PROTECTED:
         return False
-    if entry.is_symlink():
-        try:
-            dest = entry.resolve(strict=False)
-        except (OSError, RuntimeError):
-            return False
-        if dest.name != entry.name:
-            return False
-        return dest.parent == SKILLS_DIR.resolve() or is_rendered_dir(dest, entry.name)
-    marker = entry / MARKER
-    if entry.is_dir() and not marker.is_symlink() and marker.is_file():
-        try:
-            data = json.loads(marker.read_text())
-            raw_source = data["source"]
-            if not isinstance(raw_source, str) or not Path(raw_source).is_absolute():
-                return False
-            if data.get("skill") != entry.name:
-                return False
-            source = Path(raw_source).resolve()
-        except (OSError, ValueError, KeyError, TypeError):
-            return False
-        return source == REPO.resolve()
-    return False
+    if not entry.is_symlink():
+        data = read_marker(entry)
+        return data is not None and data.get("skill") == entry.name and from_this_repo(data)
+    try:
+        dest = entry.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return False
+    return dest.name == entry.name and (dest.parent == SKILLS_DIR.resolve() or is_rendered_dir(dest, entry.name))
 
 
 def is_modified_copy(entry: Path) -> bool:
@@ -442,15 +440,8 @@ def bundle_inputs_digest(rig_dig: str) -> str:
 
 def is_bundle(path: Path) -> bool:
     """True for a real folder this checkout staged: a non-symlink marker naming this repo."""
-    marker = path / MARKER
-    if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
-        return False
-    try:
-        data = json.loads(marker.read_text())
-        source = data["source"]
-        return bool(data.get("bundle")) and isinstance(source, str) and Path(source).resolve() == REPO.resolve()
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    data = read_marker(path)
+    return data is not None and bool(data.get("bundle")) and from_this_repo(data)
 
 
 def bundle_state(bundle: Path, rig_dig: str) -> str:
@@ -556,13 +547,20 @@ def legacy_skill_entries(home: Path, client: str, env: dict[str, str]) -> list[t
     return found
 
 
-def claude_registered(home: Path) -> bool:
+def claude_plugins(home: Path) -> dict:
+    """Claude's installed-plugin records for jstack, keyed like `jstack@jstack`."""
     try:
         data = json.loads((home / ".claude" / "plugins" / "installed_plugins.json").read_text())
     except (OSError, ValueError):
-        return False
+        return {}
     plugins = data.get("plugins") if isinstance(data, dict) else None
-    return isinstance(plugins, dict) and any(k == PLUGIN_NAME or k.startswith(f"{PLUGIN_NAME}@") for k in plugins)
+    if not isinstance(plugins, dict):
+        return {}
+    return {k: v for k, v in plugins.items() if k == PLUGIN_NAME or k.startswith(f"{PLUGIN_NAME}@")}
+
+
+def claude_registered(home: Path) -> bool:
+    return bool(claude_plugins(home))
 
 
 def claude_stale(home: Path, rig_dig: str) -> bool:
@@ -570,26 +568,17 @@ def claude_stale(home: Path, rig_dig: str) -> bool:
 
     An entry with no `installPath` cannot be compared, so it counts as current.
     """
-    try:
-        data = json.loads((home / ".claude" / "plugins" / "installed_plugins.json").read_text())
-    except (OSError, ValueError):
-        return False
-    plugins = data.get("plugins") if isinstance(data, dict) else None
-    if not isinstance(plugins, dict):
+    records = [r for value in claude_plugins(home).values() for r in (value if isinstance(value, list) else [value])]
+    paths = [r["installPath"] for r in records if isinstance(r, dict) and isinstance(r.get("installPath"), str)]
+    if not paths:
         return False
     want = bundle_inputs_digest(rig_dig)
-    for key, records in plugins.items():
-        if not (key == PLUGIN_NAME or key.startswith(f"{PLUGIN_NAME}@")):
-            continue
-        for record in records if isinstance(records, list) else [records]:
-            path = record.get("installPath") if isinstance(record, dict) else None
-            if not isinstance(path, str):
-                continue
-            try:
-                if json.loads((Path(path) / MARKER).read_text()).get("inputs") != want:
-                    return True
-            except (OSError, ValueError, AttributeError):
+    for path in paths:
+        try:
+            if json.loads((Path(path) / MARKER).read_text()).get("inputs") != want:
                 return True
+        except (OSError, ValueError, AttributeError):
+            return True
     return False
 
 
@@ -609,131 +598,179 @@ def claude_run(binary: str, home: Path, *argv: str) -> bool:
     return proc.returncode == 0
 
 
-def run_plugins(
-    args: argparse.Namespace,
-    home: Path,
-    env: dict[str, str],
-    chosen: list[str],
-    bundle: Path,
-    rig: dict | None,
-    rig_dig: str,
-) -> int:
-    """Install, check, reconcile or remove the native plugin for Claude Code and Antigravity."""
-    rc = 0
-    state = bundle_state(bundle, rig_dig)
-    claude_name = f"{PLUGIN_NAME}@{PLUGIN_NAME}"
-    if args.uninstall:
-        for client in chosen:
-            if client == "antigravity":
-                for folder in plugin_dirs(home):
-                    entry = folder / PLUGIN_NAME
-                    if plugin_link_state(entry, bundle) in ("ok", "stale"):
-                        remove(entry)
-                        print(f"antigravity: {entry}: removed")
-            if client == "claude" and claude_registered(home):
-                binary = claude_cli(args, env)
-                if binary is None:
-                    print(f"claude: CLI not found; run: claude plugin uninstall {claude_name}", file=sys.stderr)
-                    rc = 1
-                else:
-                    claude_run(binary, home, "plugin", "uninstall", claude_name)
-                    claude_run(binary, home, "plugin", "marketplace", "remove", PLUGIN_NAME)
-                    print("claude: plugin removed")
-        # The bundle is shared: keep it while Claude is registered or any Antigravity link still points at it.
-        in_use = claude_registered(home) or any(
-            plugin_link_state(folder / PLUGIN_NAME, bundle) in ("ok", "stale") for folder in plugin_dirs(home)
-        )
-        if in_use:
-            print(f"bundle: {bundle}: kept, another client still uses it")
-        elif is_bundle(bundle):
-            remove(bundle)
-            print(f"bundle: {bundle}: removed")
-        return rc
-    if args.check:
-        print(f"bundle: {bundle}: {state}")
-        rc |= state != "ok"
-        for client in chosen:
-            if client == "claude":
-                registered = claude_registered(home)
-                drifted = registered and claude_stale(home, rig_dig)
-                print(f"claude: plugin {claude_name}: {'stale' if drifted else 'ok' if registered else 'missing'}")
-                rc |= not registered or drifted
-            else:
-                for folder in plugin_dirs(home):
-                    entry = folder / PLUGIN_NAME
-                    link = plugin_link_state(entry, bundle)
-                    print(f"antigravity: {entry}: {link}")
-                    rc |= link != "ok"
-            for entry, kind in legacy_skill_entries(home, client, env):
-                print(f"{client}: {entry}: {kind} (per-skill entry beside the plugin)")
-                rc = 1
-        return rc
-    if args.reconcile and state == "missing":
-        return rc
-    if state == "conflict":
-        print(f"bundle: {bundle}: skipped, not staged by jstack", file=sys.stderr)
+@dataclass
+class Ctx:
+    """One installer run: parsed flags, the resolved home and the rig state."""
+
+    args: argparse.Namespace
+    home: Path
+    env: dict[str, str]
+    names: list[str]
+    bundle: Path
+    rig: dict | None = None
+    rig_dig: str = ""
+    renders: dict[str, Path] = field(default_factory=dict)
+    reasons: dict[str, str] = field(default_factory=dict)
+
+
+CLAUDE_ID = f"{PLUGIN_NAME}@{PLUGIN_NAME}"
+
+
+def uninstall_claude(ctx: Ctx) -> int:
+    if not claude_registered(ctx.home):
+        return 0
+    binary = claude_cli(ctx.args, ctx.env)
+    if binary is None:
+        print(f"claude: CLI not found; run: claude plugin uninstall {CLAUDE_ID}", file=sys.stderr)
         return 1
+    claude_run(binary, ctx.home, "plugin", "uninstall", CLAUDE_ID)
+    claude_run(binary, ctx.home, "plugin", "marketplace", "remove", PLUGIN_NAME)
+    print("claude: plugin removed")
+    return 0
+
+
+def uninstall_antigravity(ctx: Ctx) -> int:
+    for folder in plugin_dirs(ctx.home):
+        entry = folder / PLUGIN_NAME
+        if plugin_link_state(entry, ctx.bundle) in ("ok", "stale"):
+            remove(entry)
+            print(f"antigravity: {entry}: removed")
+    return 0
+
+
+def uninstall_plugins(ctx: Ctx, chosen: list[str]) -> int:
+    rc = 0
+    for client in chosen:
+        rc |= uninstall_claude(ctx) if client == "claude" else uninstall_antigravity(ctx)
+    # The bundle is shared: keep it while Claude is registered or any Antigravity link still points at it.
+    in_use = claude_registered(ctx.home) or any(
+        plugin_link_state(folder / PLUGIN_NAME, ctx.bundle) in ("ok", "stale") for folder in plugin_dirs(ctx.home)
+    )
+    if in_use:
+        print(f"bundle: {ctx.bundle}: kept, another client still uses it")
+    elif is_bundle(ctx.bundle):
+        remove(ctx.bundle)
+        print(f"bundle: {ctx.bundle}: removed")
+    return rc
+
+
+def check_claude(ctx: Ctx) -> int:
+    registered = claude_registered(ctx.home)
+    drifted = registered and claude_stale(ctx.home, ctx.rig_dig)
+    print(f"claude: plugin {CLAUDE_ID}: {'stale' if drifted else 'ok' if registered else 'missing'}")
+    return int(not registered or drifted)
+
+
+def check_antigravity(ctx: Ctx) -> int:
+    rc = 0
+    for folder in plugin_dirs(ctx.home):
+        entry = folder / PLUGIN_NAME
+        link = plugin_link_state(entry, ctx.bundle)
+        print(f"antigravity: {entry}: {link}")
+        rc |= link != "ok"
+    return rc
+
+
+def check_plugins(ctx: Ctx, chosen: list[str]) -> int:
+    state = bundle_state(ctx.bundle, ctx.rig_dig)
+    print(f"bundle: {ctx.bundle}: {state}")
+    rc = int(state != "ok")
+    for client in chosen:
+        rc |= check_claude(ctx) if client == "claude" else check_antigravity(ctx)
+        for entry, kind in legacy_skill_entries(ctx.home, client, ctx.env):
+            print(f"{client}: {entry}: {kind} (per-skill entry beside the plugin)")
+            rc = 1
+    return rc
+
+
+def install_claude(ctx: Ctx, rebuilt: bool) -> int:
+    registered = claude_registered(ctx.home)
+    if ctx.args.reconcile and not registered:
+        return 0
+    binary = claude_cli(ctx.args, ctx.env)
+    if binary is None:
+        print(
+            f"claude: CLI not found; run: claude plugin marketplace add {ctx.bundle} && claude plugin install {CLAUDE_ID}",
+            file=sys.stderr,
+        )
+        return 1
+    if registered and not (rebuilt or claude_stale(ctx.home, ctx.rig_dig)):
+        return 0
+    if registered:
+        # `plugin update` keeps the cached copy when the version stays the same, so reinstall.
+        claude_run(binary, ctx.home, "plugin", "uninstall", CLAUDE_ID)
+        claude_run(binary, ctx.home, "plugin", "marketplace", "remove", PLUGIN_NAME)
+    claude_run(binary, ctx.home, "plugin", "marketplace", "add", str(ctx.bundle))
+    if not claude_run(binary, ctx.home, "plugin", "install", CLAUDE_ID):
+        return 1
+    print(f"claude: plugin {'reinstalled' if registered else 'installed'}")
+    return 0
+
+
+def install_antigravity(ctx: Ctx) -> int:
+    rc = 0
+    for folder in plugin_dirs(ctx.home):
+        entry = folder / PLUGIN_NAME
+        link = plugin_link_state(entry, ctx.bundle)
+        if link == "conflict":
+            print(f"antigravity: {entry}: skipped, not installed by jstack", file=sys.stderr)
+            rc = 1
+            continue
+        if link == "ok" or (ctx.args.reconcile and link == "missing"):
+            continue
+        if link != "missing":
+            remove(entry)
+        folder.mkdir(parents=True, exist_ok=True)
+        entry.symlink_to(ctx.bundle.resolve(), target_is_directory=True)
+        print(f"antigravity: {entry}: installed")
+    return rc
+
+
+def drop_legacy_entries(ctx: Ctx, client: str) -> int:
+    """Remove jstack's own per-skill links beside the plugin; report anyone else's."""
+    rc = 0
+    for entry, kind in legacy_skill_entries(ctx.home, client, ctx.env):
+        if kind == "duplicate":
+            remove(entry)
+            print(f"{client}: {entry}: removed (the plugin provides this skill)")
+        else:
+            print(f"{client}: {entry}: kept, not installed by jstack; it shadows the plugin skill", file=sys.stderr)
+            rc = 1
+    return rc
+
+
+def install_plugins(ctx: Ctx, chosen: list[str]) -> int:
+    state = bundle_state(ctx.bundle, ctx.rig_dig)
+    if ctx.args.reconcile and state == "missing":
+        return 0
+    if state == "conflict":
+        print(f"bundle: {ctx.bundle}: skipped, not staged by jstack", file=sys.stderr)
+        return 1
+    rc = 0
     rebuilt = state != "ok"
     if rebuilt:
         try:
-            for warning in build_bundle(bundle, rig, rig_dig):
-                print(f"bundle: {warning}", file=sys.stderr)
-                rc = 1
+            warnings = build_bundle(ctx.bundle, ctx.rig, ctx.rig_dig)
         except (OSError, ValueError) as exc:
             print(f"bundle: {exc}", file=sys.stderr)
             return 1
-        print(f"bundle: {bundle}: staged")
+        for warning in warnings:
+            print(f"bundle: {warning}", file=sys.stderr)
+        rc = int(bool(warnings))
+        print(f"bundle: {ctx.bundle}: staged")
     for client in chosen:
-        if client == "antigravity":
-            for folder in plugin_dirs(home):
-                entry = folder / PLUGIN_NAME
-                link = plugin_link_state(entry, bundle)
-                if link == "conflict":
-                    print(f"antigravity: {entry}: skipped, not installed by jstack", file=sys.stderr)
-                    rc = 1
-                elif link == "ok" or (args.reconcile and link == "missing"):
-                    continue
-                else:
-                    if link != "missing":
-                        remove(entry)
-                    folder.mkdir(parents=True, exist_ok=True)
-                    entry.symlink_to(bundle.resolve(), target_is_directory=True)
-                    print(f"antigravity: {entry}: installed")
-        else:
-            registered = claude_registered(home)
-            if args.reconcile and not registered:
-                pass
-            else:
-                binary = claude_cli(args, env)
-                if binary is None:
-                    print(
-                        f"claude: CLI not found; run: claude plugin marketplace add {bundle} && claude plugin install {claude_name}",
-                        file=sys.stderr,
-                    )
-                    rc = 1
-                elif not registered:
-                    claude_run(binary, home, "plugin", "marketplace", "add", str(bundle))
-                    if claude_run(binary, home, "plugin", "install", claude_name):
-                        print("claude: plugin installed")
-                    else:
-                        rc = 1
-                elif rebuilt or claude_stale(home, rig_dig):
-                    # `plugin update` keeps the cached copy when the version stays the same, so reinstall.
-                    claude_run(binary, home, "plugin", "uninstall", claude_name)
-                    claude_run(binary, home, "plugin", "marketplace", "remove", PLUGIN_NAME)
-                    claude_run(binary, home, "plugin", "marketplace", "add", str(bundle))
-                    if claude_run(binary, home, "plugin", "install", claude_name):
-                        print("claude: plugin reinstalled")
-                    else:
-                        rc = 1
-        for entry, kind in legacy_skill_entries(home, client, env):
-            if kind == "duplicate":
-                remove(entry)
-                print(f"{client}: {entry}: removed (the plugin provides this skill)")
-            else:
-                print(f"{client}: {entry}: kept, not installed by jstack; it shadows the plugin skill", file=sys.stderr)
-                rc = 1
+        rc |= install_antigravity(ctx) if client == "antigravity" else install_claude(ctx, rebuilt)
+        rc |= drop_legacy_entries(ctx, client)
     return rc
+
+
+def run_plugins(ctx: Ctx, chosen: list[str]) -> int:
+    """Install, check, reconcile or remove the native plugin for Claude Code and Antigravity."""
+    if ctx.args.uninstall:
+        return uninstall_plugins(ctx, chosen)
+    if ctx.args.check:
+        return check_plugins(ctx, chosen)
+    return install_plugins(ctx, chosen)
 
 
 def hooks_dir(override: Path | None) -> Path:
@@ -769,7 +806,119 @@ def install_hooks(folder: Path, reconcile_args: list[str] | None = None) -> int:
     return rc
 
 
-def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) -> int:
+def hook_args(args: argparse.Namespace, home: Path) -> list[str]:
+    """The flags a --reconcile hook needs to repeat this run's choices."""
+
+    def absolute(path: Path | None) -> str | None:
+        return str(path.expanduser().resolve()) if path else None
+
+    pairs = (
+        ("--client", args.client if args.client != "all" else None),
+        ("--mode", args.mode if args.mode != "symlink" else None),
+        ("--home", str(home) if args.home else None),
+        ("--rig", absolute(args.rig)),
+        ("--render-dir", absolute(args.render_dir)),
+        ("--bundle-dir", absolute(args.bundle_dir)),
+        ("--claude-bin", args.claude_bin),
+    )
+    return [part for flag, value in pairs if value for part in (flag, value)]
+
+
+# Per-skill clients ---------------------------------------------------------
+
+
+def render_slots(ctx: Ctx, rig: dict, render_root: Path) -> int:
+    """Render every selected skill with a rig slot; record where each comes from and why it drifts."""
+    rc = 0
+    for name in filter(has_slot, ctx.names):
+        why = render_state(name, ctx.rig_dig, render_root)
+        if why and not ctx.args.check:
+            try:
+                render_skill(name, rig, ctx.rig_dig, render_root)
+                why = None
+            except ValueError as exc:
+                print(f"{name}: not rendered, {exc}; installing stock", file=sys.stderr)
+                rc = 1
+                continue
+        ctx.renders[name] = render_root / name
+        if why:
+            ctx.reasons[name] = why
+    return rc
+
+
+def reconcile_skills(ctx: Ctx, target: Target) -> int:
+    rc = 0
+    label = f"{target.client}: {target.path}"
+    for name in ctx.names:
+        entry = target.path / name
+        if not (entry.exists() or entry.is_symlink()) or not owns_link(entry):
+            continue
+        mode = "symlink" if entry.is_symlink() else "copy"
+        state = status(entry, name, mode, ctx.renders.get(name))
+        if state == "ok":
+            continue
+        if state in ("conflict", "modified"):
+            print(f"{label}/{name}: skipped, {state}", file=sys.stderr)
+            rc = 1
+            continue
+        remove(entry)
+        place(entry, name, mode, ctx.renders.get(name))
+        print(f"{label}/{name}: reconciled ({mode})")
+    return rc
+
+
+def uninstall_skills(ctx: Ctx, target: Target) -> int:
+    if not target.path.is_dir():
+        return 0
+    rc = 0
+    label = f"{target.client}: {target.path}"
+    for entry in sorted(target.path.iterdir()):
+        if (ctx.args.only is not None and entry.name not in ctx.names) or not owns_link(entry):
+            continue
+        if is_modified_copy(entry):
+            print(f"{label}/{entry.name}: skipped, modified locally; remove it manually", file=sys.stderr)
+            rc = 1
+            continue
+        remove(entry)
+        print(f"{label}/{entry.name}: removed")
+    return rc
+
+
+def install_skills(ctx: Ctx, target: Target) -> int:
+    """Install, or with --check report, every selected skill in one client folder."""
+    rc = 0
+    label = f"{target.client}: {target.path}"
+    mode = ctx.args.mode
+    for name in ctx.names:
+        entry = target.path / name
+        state = status(entry, name, mode, ctx.renders.get(name))
+        if state == "ok" and name in ctx.reasons:
+            state = "drift"
+        if ctx.args.check:
+            print(f"{label}/{name}: {state}" + (f" ({ctx.reasons[name]})" if state == "drift" else ""))
+            rc |= state != "ok"
+            continue
+        if state in ("conflict", "modified"):
+            reason = "modified locally; remove it first to replace" if state == "modified" else "not installed by jstack"
+            print(f"{label}/{name}: skipped, {reason}", file=sys.stderr)
+            rc = 1
+            continue
+        if state == "ok":
+            print(f"{label}/{name}: ok")
+            continue
+        try:
+            target.path.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError):
+            print(f"{label}: skills path is not a directory", file=sys.stderr)
+            return 1
+        if state != "missing":
+            remove(entry)
+        place(entry, name, mode, ctx.renders.get(name))
+        print(f"{label}/{name}: installed ({mode}{', rendered' if name in ctx.renders else ''})")
+    return rc
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="install.py",
         description="Install jstack: a native plugin for Claude Code and Antigravity, skill links for Codex and OpenCode.",
@@ -792,6 +941,30 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
     parser.add_argument("--claude-bin", help="claude CLI used to register the plugin (default: claude on PATH, or $JSTACK_CLAUDE_BIN)")
     parser.add_argument("--install-hook", action="store_true", help="also add post-merge and post-checkout hooks that run --reconcile")
     parser.add_argument("--hooks-dir", type=Path, help="git hooks folder for --install-hook (default: this checkout's)")
+    return parser
+
+
+def pick_names(parser: argparse.ArgumentParser, args: argparse.Namespace) -> list[str]:
+    if args.only is None:
+        return available_skills()
+    picked = [s.strip() for s in args.only.split(",") if s.strip()]
+    if not picked:
+        parser.error("--only requires at least one skill")
+    # Uninstall removes only the named skills (including ones removed from the repo).
+    if args.uninstall:
+        return sorted(set(picked))
+    names = resolve(picked, with_deps=not args.no_deps)
+    added = sorted(set(names) - set(picked))
+    if added:
+        print(f"adding dependencies: {', '.join(added)}")
+    return names
+
+
+SKILL_ACTIONS = {"reconcile": reconcile_skills, "uninstall": uninstall_skills, "install": install_skills}
+
+
+def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     exclusive = [flag for flag, on in (("--check", args.check), ("--uninstall", args.uninstall), ("--reconcile", args.reconcile)) if on]
     if len(exclusive) > 1:
@@ -799,12 +972,8 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
     if args.install_hook and exclusive:
         parser.error(f"--install-hook cannot combine with {exclusive[0]}")
 
-    env = dict(os.environ if environ is None else environ)
-    if args.home:
-        home = args.home.expanduser().resolve()
-        env = {}
-    else:
-        home = Path(env.get("HOME") or Path.home())
+    env = {} if args.home else dict(os.environ if environ is None else environ)
+    home = args.home.expanduser().resolve() if args.home else Path(env.get("HOME") or Path.home())
     config_home = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
     data_home = Path(env.get("XDG_DATA_HOME") or home / ".local" / "share")
     rig_path = args.rig.expanduser() if args.rig else config_home / "jstack" / "rig.json"
@@ -813,131 +982,26 @@ def run(argv: list[str] | None = None, environ: dict[str, str] | None = None) ->
     if args.rig and not rig_path.is_file():
         parser.error(f"--rig {rig_path.name} does not exist")
 
-    if args.only is not None:
-        picked = [s.strip() for s in args.only.split(",") if s.strip()]
-        if not picked:
-            parser.error("--only requires at least one skill")
-        # Uninstall removes only the named skills (including ones removed from the repo).
-        if args.uninstall:
-            names = sorted(set(picked))
-        else:
-            names = resolve(picked, with_deps=not args.no_deps)
-            added = sorted(set(names) - set(picked))
-            if added:
-                print(f"adding dependencies: {', '.join(added)}")
-    else:
-        names = available_skills()
-
-    rc = 0
+    ctx = Ctx(args, home, env, pick_names(parser, args), bundle)
     chosen = choose(home, args.client, env)
     skill_chosen = [c for c in chosen if c in SKILL_CLIENTS]
     plugin_chosen = [c for c in chosen if c in PLUGIN_CLIENTS]
+    rc = 0
     # Slot rendering. With no rig file, nothing here runs and installs stay stock.
-    renders: dict[str, Path] = {}
-    reasons: dict[str, str] = {}
-    rig: dict | None = None
-    rig_dig = ""
     if rig_path.is_file() and not args.uninstall:
-        rig = load_rig(rig_path)
-        rig_dig = rig_digest(rig)
-    if rig is not None and skill_chosen:
-        for name in names:
-            if not has_slot(name):
-                continue
-            why = render_state(name, rig_dig, render_root)
-            if why and not args.check:
-                try:
-                    render_skill(name, rig, rig_dig, render_root)
-                    why = None
-                except ValueError as exc:
-                    print(f"{name}: not rendered, {exc}; installing stock", file=sys.stderr)
-                    rc = 1
-                    continue
-            renders[name] = render_root / name
-            if why:
-                reasons[name] = why
-
+        ctx.rig = load_rig(rig_path)
+        ctx.rig_dig = rig_digest(ctx.rig)
+        if skill_chosen:
+            rc |= render_slots(ctx, ctx.rig, render_root)
     if plugin_chosen and args.only is None:
-        rc |= run_plugins(args, home, env, plugin_chosen, bundle, rig, rig_dig)
+        rc |= run_plugins(ctx, plugin_chosen)
     elif plugin_chosen:
         print("plugin clients install the whole bundle; --only applies to codex and opencode", file=sys.stderr)
+    action = SKILL_ACTIONS["reconcile" if args.reconcile else "uninstall" if args.uninstall else "install"]
     for target in (t for c in skill_chosen for t in targets(home, c, env)):
-        label = f"{target.client}: {target.path}"
-        if args.reconcile:
-            for name in names:
-                entry = target.path / name
-                if not (entry.exists() or entry.is_symlink()) or not owns_link(entry):
-                    continue
-                mode = "symlink" if entry.is_symlink() else "copy"
-                state = status(entry, name, mode, renders.get(name))
-                if state == "ok":
-                    continue
-                if state in ("conflict", "modified"):
-                    print(f"{label}/{name}: skipped, {state}", file=sys.stderr)
-                    rc = 1
-                    continue
-                remove(entry)
-                place(entry, name, mode, renders.get(name))
-                print(f"{label}/{name}: reconciled ({mode})")
-            continue
-        if args.uninstall:
-            if not target.path.is_dir():
-                continue
-            for entry in sorted(target.path.iterdir()):
-                if args.only is not None and entry.name not in names:
-                    continue
-                if owns_link(entry):
-                    if is_modified_copy(entry):
-                        print(f"{label}/{entry.name}: skipped, modified locally; remove it manually", file=sys.stderr)
-                        rc = 1
-                        continue
-                    remove(entry)
-                    print(f"{label}/{entry.name}: removed")
-            continue
-        for name in names:
-            entry = target.path / name
-            state = status(entry, name, args.mode, renders.get(name))
-            if state == "ok" and name in reasons:
-                state = "drift"
-            if args.check:
-                print(f"{label}/{name}: {state}" + (f" ({reasons[name]})" if state == "drift" else ""))
-                rc |= state != "ok"
-                continue
-            if state in ("conflict", "modified"):
-                reason = "modified locally; remove it first to replace" if state == "modified" else "not installed by jstack"
-                print(f"{label}/{name}: skipped, {reason}", file=sys.stderr)
-                rc = 1
-                continue
-            if state == "ok":
-                print(f"{label}/{name}: ok")
-                continue
-            try:
-                target.path.mkdir(parents=True, exist_ok=True)
-            except (FileExistsError, NotADirectoryError):
-                print(f"{label}: skills path is not a directory", file=sys.stderr)
-                rc = 1
-                break
-            if state != "missing":
-                remove(entry)
-            place(entry, name, args.mode, renders.get(name))
-            print(f"{label}/{name}: installed ({args.mode}{', rendered' if name in renders else ''})")
+        rc |= action(ctx, target)
     if args.install_hook:
-        reconcile_args: list[str] = []
-        if args.client != "all":
-            reconcile_args += ["--client", args.client]
-        if args.mode != "symlink":
-            reconcile_args += ["--mode", args.mode]
-        if args.home:
-            reconcile_args += ["--home", str(home)]
-        if args.rig:
-            reconcile_args += ["--rig", str(args.rig.expanduser().resolve())]
-        if args.render_dir:
-            reconcile_args += ["--render-dir", str(args.render_dir.expanduser().resolve())]
-        if args.bundle_dir:
-            reconcile_args += ["--bundle-dir", str(args.bundle_dir.expanduser().resolve())]
-        if args.claude_bin:
-            reconcile_args += ["--claude-bin", args.claude_bin]
-        rc |= install_hooks(hooks_dir(args.hooks_dir), reconcile_args)
+        rc |= install_hooks(hooks_dir(args.hooks_dir), hook_args(args, home))
     return rc
 
 

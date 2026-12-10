@@ -53,55 +53,28 @@ def pct(values, q):
     return round(values[min(len(values) - 1, int(q * len(values)))])
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("repo")
-    p.add_argument("--runs", type=int, default=50)
-    p.add_argument("--branch")
-    p.add_argument("--event", help="pull_request, push, schedule ...")
-    p.add_argument("--steps", action="store_true", help="also print p50/p90 per step")
-    p.add_argument("--json", action="store_true", help="print one JSON row per job")
-    a = p.parse_args()
+def job_row(run, job, steps):
+    """One summary row for a finished job; records each step's duration in steps."""
+    queue = secs(ts(job["created_at"]), ts(job["started_at"]))
+    setup = run_s = 0.0
+    for step in job.get("steps") or []:
+        d = secs(ts(step.get("started_at")), ts(step.get("completed_at")))
+        steps[(run["name"], job["name"], step["number"], step["name"])].append(d)
+        if SETUP.match(step["name"]):
+            setup += d
+        else:
+            run_s += d
+    total = queue + secs(ts(job["started_at"]), ts(job["completed_at"]))
+    return {
+        "run": run["id"], "event": run["event"], "branch": run["head_branch"],
+        "workflow": run["name"], "job": job["name"], "runner": job.get("runner_name"),
+        "labels": job.get("labels"), "conclusion": job.get("conclusion"),
+        "queue": round(queue), "setup": round(setup), "run_s": round(run_s),
+        "total": round(total),
+    }
 
-    query = f"repos/{a.repo}/actions/runs?status=completed&per_page={min(a.runs, 100)}"
-    if a.branch:
-        query += f"&branch={a.branch}"
-    if a.event:
-        query += f"&event={a.event}"
-    runs = gh(query)["workflow_runs"][: a.runs]
 
-    rows, critical, steps = [], defaultdict(list), defaultdict(list)
-    for run in runs:
-        jobs = gh(f"repos/{a.repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        slowest = 0.0
-        for job in jobs:
-            if job.get("conclusion") == "skipped" or not job.get("started_at"):
-                continue
-            queue = secs(ts(job["created_at"]), ts(job["started_at"]))
-            setup = run_s = 0.0
-            for step in job.get("steps") or []:
-                d = secs(ts(step.get("started_at")), ts(step.get("completed_at")))
-                steps[(run["name"], job["name"], step["number"], step["name"])].append(d)
-                if SETUP.match(step["name"]):
-                    setup += d
-                else:
-                    run_s += d
-            total = queue + secs(ts(job["started_at"]), ts(job["completed_at"]))
-            slowest = max(slowest, total)
-            rows.append({
-                "run": run["id"], "event": run["event"], "branch": run["head_branch"],
-                "workflow": run["name"], "job": job["name"], "runner": job.get("runner_name"),
-                "labels": job.get("labels"), "conclusion": job.get("conclusion"),
-                "queue": round(queue), "setup": round(setup), "run_s": round(run_s),
-                "total": round(total),
-            })
-        critical[run["name"]].append(secs(ts(run["created_at"]), ts(run["updated_at"])))
-
-    if a.json:
-        for row in rows:
-            print(json.dumps(row))
-        return
-
+def print_summary(a, runs, rows, critical, steps):
     groups = defaultdict(list)
     for row in rows:
         groups[(row["workflow"], row["job"])].append(row)
@@ -125,6 +98,36 @@ def main():
     for wf, values in sorted(critical.items()):
         print(f"  {wf[:46]:46} p50 {pct(values, .5):>5}s  p90 {pct(values, .9):>5}s  "
               f"mean {round(statistics.mean(values)):>5}s  n={len(values)}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("repo")
+    p.add_argument("--runs", type=int, default=50)
+    p.add_argument("--branch")
+    p.add_argument("--event", help="pull_request, push, schedule ...")
+    p.add_argument("--steps", action="store_true", help="also print p50/p90 per step")
+    p.add_argument("--json", action="store_true", help="print one JSON row per job")
+    a = p.parse_args()
+
+    query = f"repos/{a.repo}/actions/runs?status=completed&per_page={min(a.runs, 100)}"
+    if a.branch:
+        query += f"&branch={a.branch}"
+    if a.event:
+        query += f"&event={a.event}"
+    runs = gh(query)["workflow_runs"][: a.runs]
+
+    rows, critical, steps = [], defaultdict(list), defaultdict(list)
+    for run in runs:
+        jobs = gh(f"repos/{a.repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+        rows += [job_row(run, job, steps) for job in jobs if job.get("conclusion") != "skipped" and job.get("started_at")]
+        critical[run["name"]].append(secs(ts(run["created_at"]), ts(run["updated_at"])))
+
+    if a.json:
+        for row in rows:
+            print(json.dumps(row))
+        return
+    print_summary(a, runs, rows, critical, steps)
 
 
 if __name__ == "__main__":

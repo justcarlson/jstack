@@ -158,45 +158,57 @@ def _is_static_instruction_reminder(block: object) -> bool:
     )
 
 
+def _is_agents_md_item(kind: object, meta: object) -> bool:
+    return (
+        kind == "agents_md.instructions"
+        and isinstance(meta, dict)
+        and isinstance(meta.get("provenance"), dict)
+        and meta["provenance"].get("type") == "agents_md"
+    )
+
+
+def _strip_claude_request(obj: dict) -> dict:
+    msg = obj.get("message")
+    if not isinstance(msg, dict) or msg.get("role") != "user" or not isinstance(msg.get("content"), list):
+        return obj
+    return {**obj, "message": {**msg, "content": [b for b in msg["content"] if not _is_static_instruction_reminder(b)]}}
+
+
+def _strip_world_state(obj: dict) -> dict:
+    payload = obj.get("payload")
+    state = payload.get("state") if isinstance(payload, dict) else None
+    if not isinstance(state, dict):
+        return obj
+    kept_state = {k: v for k, v in state.items() if k not in CODEX_WORLD_STATE_STATIC_KEYS}
+    return {**obj, "payload": {**payload, "state": kept_state}}
+
+
+def _strip_codex_user_message(obj: dict) -> dict:
+    payload = obj.get("payload")
+    if not isinstance(payload, dict) or payload.get("type") != "message" or payload.get("role") != "user":
+        return obj
+    content = payload.get("content")
+    meta = payload.get("internal_chat_message_metadata_passthrough")
+    kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
+    imeta = meta.get("content_item_metadata") if isinstance(meta, dict) else None
+    if not (isinstance(content, list) and isinstance(kinds, list) and isinstance(imeta, list) and len(content) == len(kinds) == len(imeta)):
+        return obj
+    kept = [b for b, kind, m in zip(content, kinds, imeta, strict=False) if not _is_agents_md_item(kind, m)]
+    return {**obj, "payload": {**payload, "content": kept}}
+
+
+STATIC_STRIPPERS = {
+    "api-request-blob": _strip_claude_request,
+    "world_state": _strip_world_state,
+    "response_item": _strip_codex_user_message,
+}
+
+
 def _strip_static_blocks(obj: dict) -> object:
     """Strip only harness-injected static instruction blocks from mixed-content records."""
     etype = obj.get("type")
-    if etype == "api-request-blob":
-        msg = obj.get("message")
-        if not isinstance(msg, dict) or msg.get("role") != "user" or not isinstance(msg.get("content"), list):
-            return obj
-        return {**obj, "message": {**msg, "content": [b for b in msg["content"] if not _is_static_instruction_reminder(b)]}}
-    if etype == "world_state":
-        payload = obj.get("payload")
-        state = payload.get("state") if isinstance(payload, dict) else None
-        if not isinstance(state, dict):
-            return obj
-        kept_state = {k: v for k, v in state.items() if k not in CODEX_WORLD_STATE_STATIC_KEYS}
-        return {**obj, "payload": {**payload, "state": kept_state}}
-    if etype == "response_item":
-        payload = obj.get("payload")
-        if not isinstance(payload, dict) or payload.get("type") != "message" or payload.get("role") != "user":
-            return obj
-        content = payload.get("content")
-        meta = payload.get("internal_chat_message_metadata_passthrough")
-        kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
-        imeta = meta.get("content_item_metadata") if isinstance(meta, dict) else None
-        if not (isinstance(content, list) and isinstance(kinds, list) and isinstance(imeta, list)):
-            return obj
-        if not (len(content) == len(kinds) == len(imeta)):
-            return obj
-        kept = [
-            b
-            for b, kind, m in zip(content, kinds, imeta, strict=False)
-            if not (
-                kind == "agents_md.instructions"
-                and isinstance(m, dict)
-                and isinstance(m.get("provenance"), dict)
-                and m["provenance"].get("type") == "agents_md"
-            )
-        ]
-        return {**obj, "payload": {**payload, "content": kept}}
-    return obj
+    strip = STATIC_STRIPPERS.get(etype) if isinstance(etype, str) else None
+    return strip(obj) if strip else obj
 
 
 def _is_static_instruction_envelope(obj: object) -> bool:
