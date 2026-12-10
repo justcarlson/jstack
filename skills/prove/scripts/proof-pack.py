@@ -298,9 +298,11 @@ def snapshot_tree(repo: Path, pack_dir: Path) -> str:
     """A tree object of the working tree, built in a temporary index so .git/index never changes."""
     top = Path(git_out(repo, "rev-parse", "--show-toplevel").strip())
     skip = [f":(top,exclude,glob)**/{name}/**" for name in sorted(SKIP_DIRS)]
-    if pack_dir.name not in SKIP_DIRS:  # git add errors on an exclude that names an ignored path
-        with contextlib.suppress(ValueError):  # the packet may live outside the checkout
-            skip.append(f":(top,exclude){pack_dir.resolve().relative_to(top.resolve())}")
+    with contextlib.suppress(ValueError):  # the packet may live outside the checkout
+        rel = pack_dir.resolve().relative_to(top.resolve())
+        ignored = subprocess.run(["git", "check-ignore", "-q", "--", rel.as_posix()], cwd=top, check=False).returncode == 0
+        if not SKIP_DIRS.intersection(rel.parts) and not ignored:
+            skip.append(f":(top,exclude){rel.as_posix()}")
     with tempfile.TemporaryDirectory(prefix="proof-index-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         git_out(top, "read-tree", "HEAD", env=env)
