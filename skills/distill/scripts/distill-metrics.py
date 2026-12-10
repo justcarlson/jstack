@@ -205,7 +205,7 @@ def strip_code(text: str, syntax: Syntax) -> str:
         if syntax.block_comment and text.startswith(syntax.block_comment[0], i):
             end = text.find(syntax.block_comment[1], i + 2)
             stop = n if end < 0 else end + 2
-            out.append("\n" * text.count("\n", i + 2, stop))
+            out.extend("\n" * text.count("\n", i + 2, stop))
             i = stop
             continue
         if syntax.regex_literals and text[i] == "/" and text[i + 1 : i + 2] not in ("", "\n") and _can_start_regex(out):
