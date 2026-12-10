@@ -76,8 +76,11 @@ message. Never post or say "still waiting".
 ### Merge
 
 When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
-for the live head. A push voids proof: prove again. In a repo you own, merge
-with `gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub.
+for the live head. A push voids proof: prove again. With merge authority (the
+user asked, or you own the repo and `rules/AGENTS.md` allows it), merge with
+`gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub. Callers
+without merge authority, such as `full-stop` and Layer-2 workers, never merge:
+report the PR ready.
 
 In T3 Code, `pull_request_merge` also merges. Pass `method: "squash"` and
 `expectedHeadSha`, the head you proved. For a stack, pass `stack: true` to
@@ -121,17 +124,13 @@ If an overlapping PR makes this one obsolete, stop monitoring, report it to the
 user, and ask before closing the PR unless closure was explicitly authorized.
 
 Stop when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the
-latest head. Merge only when the user explicitly requested it; otherwise report
-that the PR is ready. Right before a merge, run `git fetch` and check the PR
-again. Never merge when it is BEHIND or DIRTY, or when base commits that landed
+latest head. Without merge authority (see Merge), report that the PR is ready.
+Right before a merge, run `git fetch` and check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits that landed
 after the last green run touch this PR's files. Rebase, push, and wait for green
 again.
-
-In T3 Code, never settle or archive your own thread. Leave it open for the user.
 
 ## Layer-2 worker
 
 When an `epic` Orchestrator runs you as a Layer-2 worker, stay in your
-worktree and scope, start no subagents, and do not settle the parent or manage
-merge order. Where native watches are not allowed, wait with `pr-wait`. Return
-the PR state, head SHA and open findings to the Orchestrator.
+worktree and scope, start no subagents, and do not manage merge order. Return the PR state, head SHA and open findings to
+the Orchestrator.

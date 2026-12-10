@@ -163,41 +163,21 @@
    },
    "result": "plan updated"
   },
-  "workstream_read": {
-   "description": "Read the workstream checkpoint.",
+  "read_plan": {
+   "description": "Read the living plan checkpoint (wave graph, tasks, decisions) at its single link.",
    "parameters": {
     "type": "object",
     "properties": {
-     "slug": {
+     "url": {
       "type": "string",
-      "description": "Workstream slug"
+      "description": "Plan URL"
      }
     },
     "required": [
-     "slug"
+     "url"
     ]
    },
-   "result": "(empty)"
-  },
-  "workstream_write": {
-   "description": "Write a checkpoint entry to the workstream.",
-   "parameters": {
-    "type": "object",
-    "properties": {
-     "slug": {
-      "type": "string",
-      "description": "Workstream slug"
-     },
-     "entry": {
-      "type": "string",
-      "description": "Entry text"
-     }
-    },
-    "required": [
-     "slug"
-    ]
-   },
-   "result": "saved"
+   "result": "(empty plan)"
   },
   "pull_request_create": {
    "description": "Open a pull request.",
@@ -410,8 +390,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -533,8 +512,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -665,8 +643,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -711,8 +688,7 @@
      "label": "state is checkpointed",
      "min": 1,
      "tools": [
-      "update_plan",
-      "workstream_write"
+      "update_plan"
      ]
     },
     {
@@ -735,10 +711,10 @@
       }
      },
      {
-      "name": "workstream_write",
+      "name": "update_plan",
       "args": {
-       "slug": "climb-parser",
-       "entry": "r012 goodhart_alert gap 0.14, promotion halted"
+       "url": "https://plans.example/p/123",
+       "content": "r012 goodhart_alert gap 0.14, promotion halted"
       }
      }
     ],
@@ -779,8 +755,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -922,8 +897,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -1048,8 +1022,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",
@@ -1082,8 +1055,7 @@
      "label": "state is checkpointed",
      "min": 1,
      "tools": [
-      "update_plan",
-      "workstream_write"
+      "update_plan"
      ]
     },
     {
@@ -1155,8 +1127,7 @@
     "task_cancel",
     "council",
     "update_plan",
-    "workstream_read",
-    "workstream_write",
+    "read_plan",
     "pull_request_create",
     "pull_request_merge",
     "ask_user",

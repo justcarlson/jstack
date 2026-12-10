@@ -170,12 +170,10 @@ def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
         if caps.get(metric) != want:
             errors.append(f"{BUDGET_FILE}: caps.{metric} must be {want}")
     grand = budget.get("grandfathered", {})
-    for name in sorted(set(grand) - set(sizes)):
-        errors.append(f"{BUDGET_FILE}: grandfathered skill {name} does not exist")
+    errors.extend(f"{BUDGET_FILE}: grandfathered skill {name} does not exist" for name in sorted(set(grand) - set(sizes)))
     for name, size in sorted(sizes.items()):
         ceilings = grand.get(name, {})
-        for metric in sorted(set(ceilings) - set(METRICS)):
-            errors.append(f"{BUDGET_FILE}: {name}.{metric} is not a known metric")
+        errors.extend(f"{BUDGET_FILE}: {name}.{metric} is not a known metric" for metric in sorted(set(ceilings) - set(METRICS)))
         for metric in METRICS:
             cap = caps.get(metric, 0)
             actual = size[metric]
@@ -303,10 +301,8 @@ def check_versions(root: Path) -> list[str]:
     off = {k: v for k, v in versions.items() if v != reference}
     if not off:
         return errors
-    return errors + [
-        f"manifest versions must all equal {reference} (plugin.json); differing: "
-        + ", ".join(f"{k}={v or '<missing>'}" for k, v in off.items())
-    ]
+    differing = ", ".join(f"{k}={v or '<missing>'}" for k, v in off.items())
+    return [*errors, f"manifest versions must all equal {reference} (plugin.json); differing: {differing}"]
 
 
 def check_hooks(root: Path) -> list[str]:
@@ -322,16 +318,16 @@ def check_hooks(root: Path) -> list[str]:
         scripts = sorted(set(re.findall(r"hooks/([\w.-]+\.py)", text)))
         if not scripts:
             errors.append(f"{rel}: no hook script referenced")
-        for name in scripts:
-            if not (root / "hooks" / name).is_file():
-                errors.append(f"{rel}: hooks/{name} does not exist")
+        errors.extend(f"{rel}: hooks/{name} does not exist" for name in scripts if not (root / "hooks" / name).is_file())
     antigravity = (root / "hooks.json")
     try:
         data = json.loads(antigravity.read_text())
-        for hook_name, spec in data.items():
-            for handler in spec.get("Stop", []):
-                if "hooks" in handler or "command" not in handler:
-                    errors.append(f"hooks.json: {hook_name}.Stop must be flat handler objects with a command")
+        errors.extend(
+            f"hooks.json: {hook_name}.Stop must be flat handler objects with a command"
+            for hook_name, spec in data.items()
+            for handler in spec.get("Stop", [])
+            if "hooks" in handler or "command" not in handler
+        )
     except (OSError, ValueError, AttributeError):
         pass
     if not (root / "rules" / "AGENTS.md").is_file():
@@ -396,17 +392,13 @@ def check_manifests(root: Path) -> list[str]:
 def validate(root: Path) -> list[str]:
     errors: list[str] = []
     skills = root / "skills"
-    for path in sorted(skills.rglob("*")):
-        if path.is_symlink():
-            errors.append(f"{path.relative_to(root)}: symlinks are not allowed under skills/")
+    errors.extend(f"{path.relative_to(root)}: symlinks are not allowed under skills/" for path in sorted(skills.rglob("*")) if path.is_symlink())
     deps = sibling_deps()
     skill_names = {d.name for d in skill_dirs(root)}
     for owner, needed in deps.items():
         if owner not in skill_names:
             errors.append(f"scripts/install.py: DEPS key {owner!r} has no folder under skills/")
-        for dep in needed:
-            if dep not in skill_names:
-                errors.append(f"scripts/install.py: DEPS[{owner!r}] references unknown skill {dep!r}")
+        errors.extend(f"scripts/install.py: DEPS[{owner!r}] references unknown skill {dep!r}" for dep in needed if dep not in skill_names)
     readme = (root / "README.md").read_text(encoding="utf-8") if (root / "README.md").is_file() else ""
     for d in skill_dirs(root):
         rel = f"skills/{d.name}/SKILL.md"

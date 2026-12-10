@@ -139,26 +139,20 @@ diff --git c/skills/file-pr/SKILL.md w/skills/file-pr/SKILL.md
 index 7429aa8..776a4d5 100644
 --- c/skills/file-pr/SKILL.md
 +++ w/skills/file-pr/SKILL.md
-@@ -41,13 +41,12 @@ If model identity is unavailable, name the harness without guessing a model.
+@@ -41,6 +41,13 @@ If model identity is unavailable, name the harness without guessing a model.
  Before submission, check the title, description, quotes, and attachments for
  secrets and private details.
  
--Before `gh pr create` or `pull_request_create`, check the body shape locally.
--It must start at `## Summary` (with a visual), then `## Evidence` (filled
--**Before:** and **After:**), then `## Merge Danger` (**Door:** and
--**Blast Radius:**), in that order, with no template placeholders. CI rejects a
--body that misses this. To run the exact CI check, extract the `python3`
--heredoc from `skills/pr/templates/pr-body.yml` and run it with the body in
--`PR_BODY`.
 +Before `gh pr create`, `gh pr edit` or `pull_request_create`, write the body to a
 +file and run the `pr` skill's `scripts/check-pr-body.py <file>` (add
 +`--require-new-tests` when the diff adds tests). It checks `## Summary` with a
 +visual, `## Evidence` with **Before:** and **After:**, `## Merge Danger` with
 +**Door:** and **Blast Radius:**, and no placeholders. On exit 1, fix the body
 +and rerun; do not file. CI runs the same script and does not re-run on edits.
- 
++
  Open a real PR rather than a draft so review bots run. If `gh pr create` fails
  because the GraphQL rate limit is used up, open it through REST with
+ `gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>`. If the user also asked
 diff --git c/skills/full-send/SKILL.md w/skills/full-send/SKILL.md
 index 46d3dfa..9afd9e7 100644
 --- c/skills/full-send/SKILL.md

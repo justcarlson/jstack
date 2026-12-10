@@ -511,9 +511,11 @@ def ast_findings(rel: str, added: set[int], rev: str | None = None) -> list[tupl
         elif isinstance(node, ast.Call) and ast.unparse(node.func) in STACK_CALLS:
             out.append((node.lineno, "stack_inspection"))
         elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "time" and target.attr in CLOCK_NAMES:
-                    out.append((node.lineno, "clock_patch"))
+            out.extend(
+                (node.lineno, "clock_patch")
+                for target in node.targets
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "time" and target.attr in CLOCK_NAMES
+            )
     return out
 
 
@@ -613,7 +615,7 @@ def cmd_eval(args) -> tuple[int, dict]:
         base, cand = json_arg(args.baseline, "--baseline"), json_arg(args.candidate, "--candidate")
     if not (isinstance(base, list) and isinstance(cand, list) and len(base) == len(cand) and base and all(is_number(v) for v in base + cand)):
         raise ClimbError("stochastic mode needs equal-length non-empty lists of numbers")
-    diffs = [sign * (c - b) for b, c in zip(base, cand)]
+    diffs = [sign * (c - b) for b, c in zip(base, cand, strict=False)]
     n, mean = len(diffs), statistics.fmean(diffs)
     med = statistics.median(diffs)
     sigma = max(statistics.stdev(diffs) if n > 1 else 0.0, 1.4826 * statistics.median(abs(x - med) for x in diffs), 0.5 * args.min_delta)
@@ -706,7 +708,8 @@ def cmd_select(args) -> tuple[int, dict]:
 
 
 def render_digest(charter: dict, state: dict, ledger: list[dict], ranked: list[dict], wins: int, grave: int, trim: int) -> str:
-    cut = lambda s: (s[:trim] + "…") if trim and len(s) > trim else (s if trim else "")
+    def cut(s):
+        return (s[:trim] + "…") if trim and len(s) > trim else (s if trim else "")
     rungs = rung_records(ledger)
     by_id = {r["rung_id"]: r for r in rungs}
     objs = ", ".join(f"{n} ({o['direction']}, min_delta {o['min_delta']})" for n, o in charter["objectives"].items())
@@ -1009,7 +1012,8 @@ def cmd_self_test(args) -> tuple[int, dict]:
         expect("few pairs continue", (code, out.get("decision")), (REJECTED, "continue"))
 
         # ledger, parents, stall and infra isolation
-        m = lambda a, b: json.dumps({"a": a, "b": b})
+        def m(a, b):
+            return json.dumps({"a": a, "b": b})
         expect("record r001", rec("kept", "r001", "structural", metrics=m(1.0, 5.0), reason="first win"), OK)
         expect("record r002", rec("kept", "r002", "systems", metrics=m(2.0, 6.0), reason="second win"), OK)
         expect("record r003", rec("reverted", "r003", "structural", parent="r001", reason="no gain", hyp="graveyard-idea"), OK)
@@ -1133,7 +1137,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--outcome", required=True, choices=OUTCOMES)
     sp.add_argument("--rung-id")
     sp.add_argument("--parent-id", default="base")
-    sp.add_argument("--lane", default="", choices=("",) + LANES)
+    sp.add_argument("--lane", default="", choices=("", *LANES))
     sp.add_argument("--hypothesis", default="")
     sp.add_argument("--commit-sha", default="")
     sp.add_argument("--ref", default="")

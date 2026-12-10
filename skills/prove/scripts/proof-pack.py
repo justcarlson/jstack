@@ -26,6 +26,7 @@ of the command it ran.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -220,10 +221,8 @@ class Pack:
                 fh.write("\n")
             os.replace(tmp, self.file)
         except BaseException:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
             raise
 
     def next_id(self, prefix: str, key: str) -> str:
@@ -299,10 +298,8 @@ def snapshot_tree(repo: Path, pack_dir: Path) -> str:
     """A tree object of the working tree, built in a temporary index so .git/index never changes."""
     top = Path(git_out(repo, "rev-parse", "--show-toplevel").strip())
     skip = [f":(top,exclude,glob)**/{name}/**" for name in sorted(SKIP_DIRS)]
-    try:
+    with contextlib.suppress(ValueError):  # the packet may live outside the checkout
         skip.append(f":(top,exclude){pack_dir.resolve().relative_to(top.resolve())}")
-    except ValueError:
-        pass  # the packet lives outside the checkout
     with tempfile.TemporaryDirectory(prefix="proof-index-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         git_out(top, "read-tree", "HEAD", env=env)
@@ -437,9 +434,11 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
             net += 1 if added else -1
         if not added:
             continue
-        for match in MINIMUM_FLOOR.finditer(text):
-            if int(match.group(1)) > 1:
-                failures.append(f"test bar: {path}: --minimum {match.group(1)} count floor; delete the floor")
+        failures.extend(
+            f"test bar: {path}: --minimum {match.group(1)} count floor; delete the floor"
+            for match in MINIMUM_FLOOR.finditer(text)
+            if int(match.group(1)) > 1
+        )
         if is_test and SOURCE_READ.search(text):
             failures.append(f"test bar: {path}: reads a repo source file to grep it: {text.strip()[:80]}")
     if net > TEST_LOC_LIMIT and not (justification or "").strip():
@@ -733,8 +732,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         stale("block", block)
         if block.get("class") not in GATE_CLASSES:
             lanes = rig_lanes(args.rig, block.get("surface", ""))
-            for gap in exhaustion_gaps(block.get("surface", ""), block.get("tried", {}), lanes):
-                failures.append(f"block {block['id']}: {gap}")
+            failures.extend(f"block {block['id']}: {gap}" for gap in exhaustion_gaps(block.get("surface", ""), block.get("tried", {}), lanes))
         blocked.append(block)
         if not allow_blocked:
             failures.append(f"block {block['id']}: {block['surface']} is blocked ({block.get('class')}): {block.get('reason')}")

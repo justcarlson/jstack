@@ -21,6 +21,7 @@ Exit codes: 0 ok, 1 check found a problem, 2 usage or validation error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -94,10 +95,7 @@ def looks_secret(value: str) -> bool:
     """True when a string resembles a token, password or credential URL."""
     if any(p.search(value) for p in SECRET_PATTERNS):
         return True
-    for chunk in LONG_TOKEN.findall(value):
-        if re.search(r"[A-Za-z]", chunk) and re.search(r"\d", chunk):
-            return True
-    return False
+    return any(re.search(r"[A-Za-z]", chunk) and re.search(r"\d", chunk) for chunk in LONG_TOKEN.findall(value))
 
 
 def _check(label: str, value: object, pattern: re.Pattern[str], errors: list[str]) -> None:
@@ -257,10 +255,8 @@ def atomic_write(path: Path, text: str) -> None:
             os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
     os.chmod(path, 0o600)
 
@@ -379,9 +375,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     errors.extend(validate(rig))
     lanes = rig.get("lanes") if isinstance(rig.get("lanes"), dict) else {}
     for lane, tools in sorted(lanes.items()):
-        for tool in tools if isinstance(tools, list) else []:
-            if isinstance(tool, str) and not tool.startswith("<") and not which(tool, env):
-                warnings.append(f"lanes.{lane}: {tool} is not on PATH")
+        warnings.extend(
+            f"lanes.{lane}: {tool} is not on PATH"
+            for tool in (tools if isinstance(tools, list) else [])
+            if isinstance(tool, str) and not tool.startswith("<") and not which(tool, env)
+        )
     if "fallback" not in rig:
         warnings.append("fallback: not set; a refused or avoided task will be reported as blocked")
     if "media_uploader" not in rig:

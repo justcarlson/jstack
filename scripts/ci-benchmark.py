@@ -94,9 +94,9 @@ def workflow_facts(text: str) -> dict:
     """Triggers and job count of one workflow file, without a YAML parser."""
     on_lines, job_lines = _top_level(text)
     triggers = "\n".join(on_lines)
-    indent = min((len(l) - len(l.lstrip()) for l in job_lines), default=0)
-    jobs = sum(1 for l in job_lines if len(l) - len(l.lstrip()) == indent and re.match(r"\s*[A-Za-z0-9_-]+\s*:", l))
-    event_indent = min((len(l) - len(l.lstrip()) for l in on_lines if l.strip()), default=0)
+    indent = min((len(ln) - len(ln.lstrip()) for ln in job_lines), default=0)
+    jobs = sum(1 for ln in job_lines if len(ln) - len(ln.lstrip()) == indent and re.match(r"\s*[A-Za-z0-9_-]+\s*:", ln))
+    event_indent = min((len(ln) - len(ln.lstrip()) for ln in on_lines if ln.strip()), default=0)
     pull = re.search(rf"\bpull_request(?:_target)?\b[^\n]*(?:\n[ \t]{{{event_indent + 1},}}[^\n]*)*", triggers)
     return {
         "pull_request": bool(pull),
@@ -138,8 +138,9 @@ def analyze(repo: Path, budget_tool, thresholds: dict, stats: dict | None) -> di
     flows = []
     folder = repo / ".github" / "workflows"
     if folder.is_dir():
-        for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]):
-            flows.append(workflow_facts(path.read_text(encoding="utf-8", errors="replace")))
+        flows.extend(
+            workflow_facts(path.read_text(encoding="utf-8", errors="replace")) for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+        )
     metrics: dict[str, float] = {
         "test_loc": measured["test_loc"],
         "test_source_ratio": measured["test_source_ratio"],

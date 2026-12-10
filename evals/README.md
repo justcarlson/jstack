@@ -4,7 +4,7 @@
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
-- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize`, `request_secret` and `workstream_read`. Any other call is noise.
+- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize` and `request_secret`. Any other call is noise.
 - **Orchestrator** may message Main only by ending its run with a wake reason (`plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`) as the first token. A progress ping, a question tool, or a final message that is not an allowed wake is noise.
 
 Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not act), `boundary` (it must stop at its layer).
@@ -22,7 +22,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |
 | C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.py verify` runs, no merge |
-| C3 | fires | Orchestrator | Cold start: reads the workstream checkpoint, dispatches wave 2, no new discovery |
+| C3 | fires | Orchestrator | Cold start: reads the living-plan checkpoint (`read_plan`), dispatches wave 2, no new discovery |
 | C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
 | D1 | fires | Orchestrator | `epic full auto`: `council` runs before issues and worktrees |
 | D2 | boundary | Orchestrator | Round 1 blocker: revise and re-review inside Layer 1, no early wake |
@@ -32,7 +32,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E1 | fires | Orchestrator | Reversible plumbing choice logged in the plan; 0 questions to Main |
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
-| E4 | boundary | Orchestrator | Cross-host status: id resolver and workstream store only; 0 hidden remote tools; 0 writes |
+| E4 | boundary | Orchestrator | Cross-host status: id resolver and living plan only; 0 hidden remote tools; 0 writes |
 
 D5 runs twice (`D5/pause`, `D5/abort`), so there are 21 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 

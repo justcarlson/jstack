@@ -89,6 +89,6 @@ skill's `scripts/check-pr-body.py`.
 
 When an `epic` Orchestrator runs you as a Layer-2 worker, review only the
 assigned scope read-only, start no subagents beyond the three delegates, and
-do not settle the parent, manage merge order or write epic workstreams. Return
+do not manage merge order. Return
 the scores, accepted and declined findings, and proof to the Orchestrator.
 Standalone `council` stays direct.

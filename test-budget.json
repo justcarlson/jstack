@@ -3,7 +3,7 @@
   "max_test_source_ratio": 0.28,
   "max_test_loc": 2152,
   "banned": {
-    "source_read": 5,
+    "source_read": 0,
     "minimum_floor": 0,
     "mock_count_only": 0
   }

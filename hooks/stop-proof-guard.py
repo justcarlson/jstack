@@ -109,7 +109,7 @@ def main() -> int:
             return 0
         antigravity = "stop_hook_active" not in payload and any(k in payload for k in ANTIGRAVITY_KEYS)
         reason = check(payload)
-    except Exception:  # noqa: BLE001 - a broken guard must fail open.
+    except Exception:
         return 0
     emit(antigravity, reason)
     return 0

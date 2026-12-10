@@ -348,6 +348,8 @@ def test_stock_install_without_rig_has_no_rendering(home: Path, tmp_path: Path, 
 
 def test_install_renders_slot_from_rig(home: Path, tmp_path: Path, rigfile: Path):
     args = ["--client", "codex", "--only", "prove", "--no-deps", "--rig", str(rigfile), "--render-dir", str(rendered(tmp_path))]
+    stock_path = ROOT / "skills" / "prove" / "SKILL.md"
+    stock_before = stock_path.read_bytes()
     assert run_install(home, *args) == 0
     entry = home / ".codex" / "skills" / "prove"
     text = (entry / "SKILL.md").read_text()
@@ -355,8 +357,7 @@ def test_install_renders_slot_from_rig(home: Path, tmp_path: Path, rigfile: Path
     assert "Stock defaults, no local rig" not in text
     assert (entry / "references" / "surfaces.md").is_file()
     assert (entry / "scripts" / "proof-pack.py").is_file()
-    stock = (ROOT / "skills" / "prove" / "SKILL.md").read_text()
-    assert "Stock defaults, no local rig" in stock  # the repo copy stays stock
+    assert stock_path.read_bytes() == stock_before  # the repo copy stays stock
     marker = json.loads((rendered(tmp_path) / "prove" / ".jstack-install.json").read_text())
     assert marker["rendered"] is True
     assert {"source_digest", "rig_digest", "rendered_digest"} <= set(marker)

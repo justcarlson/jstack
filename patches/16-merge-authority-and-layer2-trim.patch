@@ -1,0 +1,249 @@
+Reconcile Merge authority and trim Layer-2 boilerplate (local jstack patch,
+applies on top of patches/01..15; no upstream PR). Wave 1 of jstack v2.2.0
+(#66): `babysit-pr` merges only on explicit request and keeps non-merging
+callers; `sol-loop`, `council`, `full-send` defer Layer-2 and no-self-settle
+rules to `rules/AGENTS.md`; stale Engram workstream references are removed.
+
+diff --git c/skills/babysit-pr/SKILL.md w/skills/babysit-pr/SKILL.md
+index e4310a6..c5b4093 100644
+--- c/skills/babysit-pr/SKILL.md
++++ w/skills/babysit-pr/SKILL.md
+@@ -5,9 +5,6 @@ description: Monitor a pull request through review and CI. Use when the user ask
+ 
+ # Babysit PR
+ 
+-Many repos have AI review bots. They're helpful, even if they are not always
+-right.
+-
+ ## Waiting
+ 
+ Never write your own watcher, polling loop, or `sleep` loop. Use one watcher
+@@ -30,15 +27,22 @@ branch conflicts.
+   the user's inbox. When you stop (ready, blocked, or asking the user a question),
+   call `unwatch_pull_request` first. A merge or close ends the watch on its
+   own.
+-- **"Stopped watching, could not read it"** usually means GitHub's rate limit
+-  is used up. Run `gh api rate_limit --jq .resources.graphql` before you
+-  watch again. If `remaining` is near 0, wait for `reset` with one background
+-  command, then watch again. Never watch again in a tight loop.
++- **"Stopped watching, could not read it"** usually means the GitHub rate
++  limit is used up. Run `gh api rate_limit --jq .resources.graphql`. If
++  `remaining` is near 0, wait for `reset` with one background command, then
++  watch again. Never retry in a tight loop.
++
++### Optional: T3 Durable Workflow
++
++For a crash-safe, unattended babysit, put a workflow in `~/.t3/workflows/*.ts`
++and start it by hand: `t3 workflow start <name> --key <key> --input ...`. Check
++with `t3 workflow show <run>`. It replaces the watcher. NEVER run a global
++`pullRequests.opened` trigger while a watcher is active on the PR.
+ 
+ ### Everywhere else: `pr-wait`
+ 
+ Wait with `scripts/pr-wait` from this skill's directory (use its absolute
+-path).
++path). Delegated children use it too, where native watches are not allowed.
+ 
+ ```bash
+ pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
+@@ -69,12 +73,27 @@ Kill the old one only if its events do not reach you.
+ With either watcher: when an event needs no action, end your turn without a
+ message. Never post or say "still waiting".
+ 
++### Merge
++
++When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
++for the live head. A push voids proof: prove again. With merge authority (the
++user asked, or you own the repo and `rules/AGENTS.md` allows it), merge with
++`gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub. Callers
++without merge authority, such as `full-stop` and Layer-2 workers, never merge:
++report the PR ready.
++
++In T3 Code, `pull_request_merge` also merges. Pass `method: "squash"` and
++`expectedHeadSha`, the head you proved. For a stack, pass `stack: true` to
++merge the PR and every layer below it: prove each layer's head first.
++`auto: true` merges on green checks, including after a later push. It does not
++run `proof-pack.py verify`: prove again after every push, and do not set `auto`
++until you have.
++
+ ## GitHub rate limits
+ 
+-`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When GraphQL is
+-used up, the REST limit is separate and usually still has room. Use
+-`gh api repos/<owner>/<repo>/pulls/<n>` to read a PR, and
+-`gh api repos/<owner>/<repo>/commits/<sha>/check-runs` for checks.
++`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When it is used
++up, use REST (separate limit): `gh api repos/<owner>/<repo>/pulls/<n>` and
++`.../commits/<sha>/check-runs`.
+ 
+ ## Reviews
+ 
+@@ -88,13 +107,12 @@ is a **decline** — never fix or bundle it, even while editing the same file.
+ Prefer fixes that delete or narrow code over adding new state, helpers, or
+ options.
+ 
+-Distinguish repository failures from infrastructure flakes. If the repo has
++If the repo has
+ `.macroscope/check-run-agents/*.md`, read those rules before replying to
+ Macroscope. CodeRabbit is advisory: never wait for it or hold a merge for it.
+ 
+ When declining a finding, reply with a one-line written reason (via
+-`leaving-pr-comments`) and resolve the thread. Attach screenshots or video when
+-helpful and an uploader is configured.
++`leaving-pr-comments`) and resolve the thread.
+ 
+ ## Base branch and merging
+ 
+@@ -105,20 +123,14 @@ before you call the PR ready.
+ If an overlapping PR makes this one obsolete, stop monitoring, report it to the
+ user, and ask before closing the PR unless closure was explicitly authorized.
+ 
+-If nothing has changed, stay quiet rather than posting filler comments. Stop
+-when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the latest
+-head. Merge only when the user explicitly requested it;
+-otherwise report that the PR is ready. Right before a merge, run `git fetch` and
+-check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
+-that landed after the last green run touch this PR's files. Rebase, push, and
+-wait for green again.
+-
+-In T3 Code, never settle or archive your own thread. Leave it open for the user.
++Stop when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the
++latest head. Without merge authority (see Merge), report that the PR is ready.
++Right before a merge, run `git fetch` and check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits that landed
++after the last green run touch this PR's files. Rebase, push, and wait for green
++again.
+ 
+ ## Layer-2 worker
+ 
+-When an `epic` Orchestrator runs you as a Layer-2 worker, watch only the PR it
+-assigned, stay in its worktree and scope, start no subagents, and do not
+-settle the parent, manage merge order or write epic workstreams. Where native
+-watches are unavailable or disallowed, wait with `pr-wait`. Return the PR
+-state, head SHA and open findings to the Orchestrator.
++When an `epic` Orchestrator runs you as a Layer-2 worker, stay in your
++worktree and scope, start no subagents, and do not manage merge order. Return the PR state, head SHA and open findings to
++the Orchestrator.
+diff --git c/skills/council/SKILL.md w/skills/council/SKILL.md
+index 3fb5fb4..9ce83c0 100644
+--- c/skills/council/SKILL.md
++++ w/skills/council/SKILL.md
+@@ -51,6 +51,9 @@ and elsewhere a new subagent. Brief the new delegate as in round 1, with the
+ current diff. Do not send earlier findings or your replies to them. Check the
+ earlier findings against the code yourself.
+ 
++Use a reviewer from another model family than the author. Record each verdict
++in the PR body `## Review ledger`. `check-pr-body.py` reads it.
++
+ If the work ends in a pull request, put the results in the PR description.
+ Put this section before the model and harness line at the end:
+ 
+@@ -86,6 +89,6 @@ skill's `scripts/check-pr-body.py`.
+ 
+ When an `epic` Orchestrator runs you as a Layer-2 worker, review only the
+ assigned scope read-only, start no subagents beyond the three delegates, and
+-do not settle the parent, manage merge order or write epic workstreams. Return
++do not manage merge order. Return
+ the scores, accepted and declined findings, and proof to the Orchestrator.
+ Standalone `council` stays direct.
+diff --git c/skills/full-send/SKILL.md w/skills/full-send/SKILL.md
+index f572b89..5d3825b 100644
+--- c/skills/full-send/SKILL.md
++++ w/skills/full-send/SKILL.md
+@@ -44,8 +44,7 @@ system approval prompts.
+    user.
+ 
+ Stay active from step 1 to step 7 using `babysit-pr`'s watcher
+-(`watch_pull_request` in T3 Code). In T3 Code, never settle or archive your own
+-thread; leave it open for the user. If stopping before merge, call
++(`watch_pull_request` in T3 Code). If stopping before merge, call
+ `unwatch_pull_request`.
+ 
+ ## Proof
+@@ -71,7 +70,9 @@ Full confidence means all of these are true on the latest commit:
+ 
+ Merge with the method the repo uses. Check the allowed methods and recent merged
+ PRs. If the repo uses a merge queue or auto-merge, stay until GitHub reports the
+-PR as merged. Merge through branch protection as configured. Never use `--admin`
++PR as merged. In a repo you own, merge with `gh pr merge --squash` after
++`proof-pack.py verify` passes for the live head. Merge through branch protection
++as configured. Never use `--admin`
+ or other bypasses. You can ignore automated reviews that request "needs human
+ review" if you have high confidence in your changes.
+ 
+@@ -115,7 +116,6 @@ question.
+ ## Layer-2 worker
+ 
+ When an `epic` Orchestrator runs you as a Layer-2 worker, stay in the assigned
+-worktree and file scope, start no subagents, and do not settle the parent,
+-manage merge order or write epic workstreams. Merge only if the brief hands
+-you the merge. Return the PR link, head SHA and proof packet to the
++worktree and file scope, start no subagents, and do not manage merge order.
++Merge only if the brief hands you the merge. Return the PR link, head SHA and proof packet to the
+ Orchestrator. A standalone single-PR `full send` stays direct.
+diff --git c/skills/full-stop/SKILL.md w/skills/full-stop/SKILL.md
+index 19e98c7..c4905cd 100644
+--- c/skills/full-stop/SKILL.md
++++ w/skills/full-stop/SKILL.md
+@@ -22,6 +22,8 @@ Disable existing auto-merge and remove the PR from any merge queue before
+ work begins; check again before each push. Report these changes. If you
+ cannot prevent automatic merging, report the blocker before proceeding.
+ 
++Never run `gh pr merge` while stopped.
++
+ ## Stop at the gate
+ 
+ Use full-send's merge gate as the readiness check. Replace its merge and
+diff --git c/skills/sol-loop/SKILL.md w/skills/sol-loop/SKILL.md
+index ef17972..40a6e19 100644
+--- c/skills/sol-loop/SKILL.md
++++ w/skills/sol-loop/SKILL.md
+@@ -36,7 +36,7 @@ find the base:
+ The change is base to working tree in those paths, with untracked files; use
+ one diff command all rounds. State intent and out-of-scope in 1-2 sentences.
+ Run covering checks; send no broken code. Before round 1 run
+-`proof-pack.py baseline --base <symbolic-ref>` (e.g. `origin/main`).
++`proof-pack.py baseline --base <ref>` (e.g. `origin/main`).
+ 
+ ## 2. Start Sol
+ 
+@@ -45,6 +45,8 @@ user named; never hardcode an ID) and run each round with a fresh `delegate_task
+ (`role: "review"`, `mode: "async"`, new `clientRequestId`), never
+ `t3_thread_send`, `create_threads`, or `t3_thread_launch`. Outside T3, use a
+ native Sol subagent. If no route runs Sol, report the blocker; never substitute.
++Record the verdict in the PR body `## Review ledger`, which `check-pr-body.py`
++reads.
+ 
+ Do not edit scoped files while review runs; wait without polling. Timeout,
+ error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify
+@@ -109,23 +111,22 @@ open ids and changes: `resolved` or `still open: <reason>`.
+ 
+ Agreed: APPROVE on the current behavior diff, no verified blocker or should
+ open. Stuck: disputed after two replies or budget ends (not approval): show both
+-sides in 2-3 lines so the user decides. Diverging (more bugs of a fixed class):
+-stop patching; offer a design that handles only exact matches.
++sides in 2-3 lines. Diverging (more bugs of a fixed class): stop patching;
++offer a design that handles only exact matches.
+ 
+-Push only after agreement, if asked. Before
+-`gh pr create` or a `gh pr edit` that updates `## Review ledger`, run the `pr`
+-skill's `scripts/check-pr-body.py`. Add above the model blurb:
++Push only after agreement, if asked. Before `gh pr create` or a `gh pr edit`
++that updates `## Review ledger`, run the `pr` skill's `scripts/check-pr-body.py`.
++Add above the model blurb:
+ 
+ `Reviewed with sol-loop: <N> rounds with <model>. Sol verdict: approved at <short sha>`.
+ 
+ Add `plus <M> narrow confirmation(s)` after `rounds` if any ran; `on <effort>`
+ only if verified.
+ 
+-Report: rounds, narrow confirms, model, diff size before/after, findings fixed
+-and declined with reasons, usage, pushed or not.
++Report: rounds, narrow confirms, model, diff size, findings fixed and declined
++with reasons, usage, pushed or not.
+ 
+ ## Layer-2 worker
+ 
+ Under an `epic` Orchestrator: stay in scope, start no subagents beyond the
+-reviewer, do not settle the parent, set merge order or write epic workstreams;
+-return the verdict and ledger.
++reviewer or set merge order; return the verdict and ledger.

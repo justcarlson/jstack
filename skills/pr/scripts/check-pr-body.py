@@ -228,7 +228,7 @@ def net_test_lines(base: str) -> int:
         return 0
     total = 0
     for line in proc.stdout.splitlines():
-        added, removed, path = (line.split("\t", 2) + ["", "", ""])[:3]
+        added, removed, path = ([*line.split("\t", 2), "", "", ""])[:3]
         if added.isdigit() and removed.isdigit() and TEST_PATH.search(path):
             total += int(added) - int(removed)
     return max(total, 0)

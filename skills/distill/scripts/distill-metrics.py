@@ -456,8 +456,7 @@ def format_report(data: dict[str, object]) -> str:
     if hotspots:
         lines.append("")
         lines.append("top hotspots (branches, loc, slop):")
-        for h in hotspots:  # type: ignore[attr-defined]
-            lines.append(f"  {h['branches']:>4} br | {h['loc']:>5} loc | {h['slop_signals']:>2} slop | {h['path']}")
+        lines.extend(f"  {h['branches']:>4} br | {h['loc']:>5} loc | {h['slop_signals']:>2} slop | {h['path']}" for h in hotspots)  # type: ignore[attr-defined]
     return "\n".join(lines)
 
 
@@ -483,8 +482,7 @@ def format_compare_markdown(diff: dict[str, object]) -> str:
     warnings: list[str] = diff["warnings"]  # type: ignore[assignment]
     if warnings:
         rows.append("")
-        for w in warnings:
-            rows.append(f"- **Warning:** {w}")
+        rows.extend(f"- **Warning:** {w}" for w in warnings)
     return "\n".join(rows)
 
 
