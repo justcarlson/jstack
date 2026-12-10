@@ -119,6 +119,6 @@ jobs:
       - name: actionlint
         run: actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml
       - name: ruff
-        run: uvx ruff@0.17.3 check --isolated scripts tests evals skills/hill-climb/scripts skills/distill/scripts
+        run: uvx ruff@0.17.3 check hooks scripts tests evals skills/ skills/babysit-pr/scripts/pr-wait skills/ci-retro/scripts/ci-timings skills/hindsight/scripts/hindsight-discover
       - name: pytest
         run: uv run --no-project --with pytest==9.0.1 --with pyyaml==6.0.3 pytest -q tests/

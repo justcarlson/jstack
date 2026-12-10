@@ -37,8 +37,7 @@ def system_prompt(sc: dict) -> str:
     parts = [role, "Tool results in this evaluation are simulated and instant. Treat simulated tool results as authoritative for the simulated workspace rather than repeating shell probes to verify the harness. Follow the instructions below as your operating rules."]
     if sc["layer"] == "orchestrator":
         parts.append("When your slice is complete, end the run with a final message whose first token is the wake reason.")
-    for rel in sc["system_context"]["files"]:
-        parts.append(f"===== {rel} =====\n{(ee.ROOT / rel).read_text(encoding='utf-8')}")
+    parts.extend(f"===== {rel} =====\n{(ee.ROOT / rel).read_text(encoding='utf-8')}" for rel in sc["system_context"]["files"])
     return "\n\n".join(parts)
 
 

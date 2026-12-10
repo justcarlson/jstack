@@ -9,3 +9,4 @@ __pycache__/
 *.key
 .proof/
 .distill/
+node_modules/

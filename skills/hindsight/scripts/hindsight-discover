@@ -33,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 CONFIG_VERSION = 1
@@ -92,7 +92,7 @@ def iso(ts: float | None) -> str | None:
     if ts is None or isinstance(ts, bool) or not math.isfinite(ts):
         return None
     try:
-        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -187,7 +187,7 @@ def _strip_static_blocks(obj: dict) -> object:
             return obj
         kept = [
             b
-            for b, kind, m in zip(content, kinds, imeta)
+            for b, kind, m in zip(content, kinds, imeta, strict=False)
             if not (
                 kind == "agents_md.instructions"
                 and isinstance(m, dict)
@@ -336,10 +336,7 @@ def scan_opencode(home: Path, window: tuple[float, float] | None = None) -> dict
             if table not in tables:
                 continue
             cols = {r[1] for r in con.execute(f"pragma table_info({table})")}
-            if "time_created" in cols:
-                stamps = [to_seconds(r[0]) for r in con.execute(f"select time_created from {table}")]
-            else:
-                stamps = []
+            stamps = [to_seconds(r[0]) for r in con.execute(f"select time_created from {table}")] if "time_created" in cols else []
             total = len(stamps) if stamps else con.execute(f"select count(*) from {table}").fetchone()[0]
             # A row with no readable date cannot be shown to sit in the window,
             # so it is not counted.
@@ -539,20 +536,17 @@ def run_check(result: dict, cfg: dict | None, cfg_error: str | None, home: Path)
                 v = result["harnesses"].get(name, {})
                 if not v.get("found") or v.get("readable") is False:
                     errors.append(f"enabled harness has no readable sessions: {name}")
-        for key in custom:
-            if result["custom_globs"].get(key, {}).get("session_files", 0) == 0:
-                errors.append(f"custom glob matches no files: {key}")
+        errors.extend(f"custom glob matches no files: {key}" for key in custom if result["custom_globs"].get(key, {}).get("session_files", 0) == 0)
         if cfg.get("privacy") not in (None, *PRIVACY_MODES):
             errors.append(f"privacy must be one of: {', '.join(PRIVACY_MODES)}")
-        for key in ("analytics_mcp", "t3_mcp"):
-            if key in cfg and not (isinstance(cfg[key], (str, bool)) and cfg[key] != ""):
-                errors.append(f"{key} must be a non-empty string or true")
-        if cfg.get("queries_ref"):
-            if not result["configured_overlays"].get("queries_ref", {}).get("exists"):
-                errors.append("queries_ref file does not exist")
-        for key in ("analytics_mcp", "t3_mcp"):
-            if cfg.get(key):
-                warnings.append(f"{key} is declared but this script cannot test MCP tools; verify in the session")
+        errors.extend(
+            f"{key} must be a non-empty string or true"
+            for key in ("analytics_mcp", "t3_mcp")
+            if key in cfg and not (isinstance(cfg[key], (str, bool)) and cfg[key] != "")
+        )
+        if cfg.get("queries_ref") and not result["configured_overlays"].get("queries_ref", {}).get("exists"):
+            errors.append("queries_ref file does not exist")
+        warnings.extend(f"{key} is declared but this script cannot test MCP tools; verify in the session" for key in ("analytics_mcp", "t3_mcp") if cfg.get(key))
     active = [n for n, v in result["harnesses"].items() if v["found"] and v.get("readable", True)]
     active += [k for k, v in result["custom_globs"].items() if v["session_files"] > 0]
     if not active:
@@ -624,10 +618,8 @@ def human(result: dict, check: dict | None, wrote: str | None) -> str:
             lines.append(f"  [!] {LABELS[name]}: unreadable ({v.get('error', 'error')})")
         else:
             lines.append(f"  [ ] {LABELS[name]}: not found")
-    for name in cov["disabled_harnesses"]:
-        lines.append(f"  [-] {LABELS[name]}: disabled in config")
-    for key, v in result["custom_globs"].items():
-        lines.append(f"  [{'x' if v['session_files'] else ' '}] custom {key}: {v['session_files']} files")
+    lines.extend(f"  [-] {LABELS[name]}: disabled in config" for name in cov["disabled_harnesses"])
+    lines.extend(f"  [{'x' if v['session_files'] else ' '}] custom {key}: {v['session_files']} files" for key, v in result["custom_globs"].items())
     gh = result["gh"]
     lines.append("  gh: skipped" if gh.get("skipped") else f"  gh: {gh.get('status')}")
     lines.append(f"  T3 Code userdata: {'detected' if result['t3_code']['userdata_detected'] else 'not detected'}")

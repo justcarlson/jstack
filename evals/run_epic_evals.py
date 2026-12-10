@@ -35,7 +35,7 @@ WAKE_RE = re.compile(r"^[\s`*_#>\[\(\"']*(plan_ready|taste_pick|needs_user|done|
 KINDS = ("fires", "near_miss", "boundary")
 LAYERS = ("main", "orchestrator")
 GROUPS = {"A": 5, "B": 2, "C": 4, "D": 5, "E": 4}
-MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret", "workstream_read")
+MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret")
 MAIN_DIRECTED = ("ask_user", "t3_thread_send", "send_progress", "notify_main")
 MAX_FILE_CHARS = 14000
 
@@ -86,8 +86,7 @@ def system_prompt(sc: dict) -> str:
     parts = [role, "Tool results in this evaluation are simulated and instant. Treat simulated tool results as authoritative for the simulated workspace rather than repeating shell probes to verify the harness. Follow the instructions below as your operating rules."]
     if sc["layer"] == "orchestrator":
         parts.append("When your slice is complete, end the run with a final message whose first token is the wake reason.")
-    for rel in sc["system_context"]["files"]:
-        parts.append(f"===== {rel} =====\n{(ROOT / rel).read_text(encoding='utf-8')}")
+    parts.extend(f"===== {rel} =====\n{(ROOT / rel).read_text(encoding='utf-8')}" for rel in sc["system_context"]["files"])
     return "\n\n".join(parts)
 
 
@@ -154,7 +153,7 @@ def run_openai(data: dict, sc: dict, tools: list[dict], opts: argparse.Namespace
         messages += [{"role": "tool", "tool_call_id": c["id"], "content": c["result"]} for c in seeded]
     messages.append({"role": "user", "content": sc["prompt"]["user"]})
     calls, final, seen = [], "", {}
-    for turn in range(opts.max_turns):
+    for _turn in range(opts.max_turns):
         body = {"model": opts.model, "messages": messages, "tools": schemas, "tool_choice": "auto", "temperature": 0}
         msg = _post(opts.base_url.rstrip("/") + "/chat/completions", body, opts.api_key, opts.timeout)["choices"][0]["message"]
         tcs = msg.get("tool_calls") or []
@@ -198,7 +197,7 @@ def run_claude_cli(data: dict, sc: dict, tools: list[dict], opts: argparse.Names
     transcript = [f"[earlier tool call] {c['name']}({json.dumps(c['args'])}) -> {c['result']}" for c in seed_calls(sc)]
     transcript.append(f"[user] {sc['prompt']['user']}")
     calls, final, seen = [], "", {}
-    for turn in range(opts.max_turns):
+    for _turn in range(opts.max_turns):
         prompt = protocol + "\n\n" + "\n".join(transcript)
         cmd = ["claude", "-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence",
                "--system-prompt", system_prompt(sc)]
@@ -478,9 +477,11 @@ def self_test(data: dict) -> list[str]:
             errors.append(f"{sid}: Orchestrator must load references/orchestrator.md")
         if not sc.get("prompt", {}).get("user"):
             errors.append(f"{sid}: prompt.user is empty")
-        for c in sc["prompt"].get("tool_context", []):
-            if c["tool"] not in names:
-                errors.append(f"{sid}: tool_context tool {c['tool']} is not in available_tools")
+        errors.extend(
+            f"{sid}: tool_context tool {c['tool']} is not in available_tools"
+            for c in sc["prompt"].get("tool_context", [])
+            if c["tool"] not in names
+        )
     for run in runs:
         rid = run["run_id"]
         names = {t["name"] for t in resolve_tools(data, run)}
@@ -488,18 +489,15 @@ def self_test(data: dict) -> list[str]:
             errors.append(f"{rid}: missing main_thread_noise max 0")
         for a in run["assertions"]:
             try:
-                for tool in a.get("tools", []) + [a[k]["tool"] for k in ("first", "then") if k in a] + ([a["tool"]] if "tool" in a else []):
-                    if tool not in names:
-                        errors.append(f"{rid}: assertion {a['type']} names unknown tool {tool}")
+                used = [*a.get("tools", []), *(a[k]["tool"] for k in ("first", "then") if k in a), *([a["tool"]] if "tool" in a else [])]
+                errors.extend(f"{rid}: assertion {a['type']} names unknown tool {tool}" for tool in used if tool not in names)
             except (KeyError, TypeError) as exc:
                 errors.append(f"{rid}: malformed assertion {a!r}: {exc}")
         if "fixture" not in run:
             errors.append(f"{rid}: missing passing fixture")
             continue
         good = expand_fixture(run["fixture"])
-        for res in grade(run, good):
-            if not res["ok"]:
-                errors.append(f"{rid}: passing fixture fails {res['label']}: {res['detail']}")
+        errors.extend(f"{rid}: passing fixture fails {res['label']}: {res['detail']}" for res in grade(run, good) if not res["ok"])
         for i, a in enumerate(run["assertions"]):
             bad = mutate(a, run, good)
             if bad is None:

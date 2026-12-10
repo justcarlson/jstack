@@ -41,7 +41,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 ## Multi-day resilience
 
 - **Fresh workers.** Launch a fresh isolated worker per wave, fix round, retry or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume a worker only when costly uncommitted state or a live process cannot move safely.
-- **Durable checkpoints.** Any session can die. Push branches early and after each finished unit. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan, the GitHub issues and the epic workstream if the host has one. Keep no critical state only in chat.
+- **Durable checkpoints.** Any session can die. Push branches early and after each finished unit. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan and the GitHub issues. Keep no critical state only in chat.
 - **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
 - **Durable Workflows.** For a repeatable unattended pipeline, write a T3 Durable Workflow in `~/.t3/workflows/*.ts`. Start it with `t3 workflow start <name> --key <key>` and inspect it with `t3 workflow show <run>`. It survives a dead session. Use `T3.ask(...)` only at a hard gate.
 - **Stacked merge.** `pull_request_merge` with `method: "squash"`, `expectedHeadSha` and `stack: true` merges a stack at once. Run `proof-pack.py verify` on every layer's head first. `auto: true` never skips it.

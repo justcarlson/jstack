@@ -192,18 +192,20 @@ def test_ci_must_run_pr_body_script(repo: Path):
 # size budget --------------------------------------------------------------
 
 
-def test_budget_lists_only_skills_over_a_cap():
-    sizes = vs.measure(ROOT)
-    grand = json.loads((ROOT / "size-budget.json").read_text())["grandfathered"]
+def test_budget_lists_only_skills_over_a_cap(repo: Path):
+    sizes = vs.measure(repo)
+    grand = json.loads((repo / "size-budget.json").read_text())["grandfathered"]
     for name, size in sizes.items():
         over = {m for m in vs.METRICS if size[m] > {"description_bytes": 250, "body_bytes": 6144}[m]}
         assert set(grand.get(name, {})) == over, name
 
 
 def test_shrink_requires_ratchet(repo: Path):
-    p = repo / "skills/omarchy-dev/SKILL.md"
+    p = repo / "skills/pr/SKILL.md"
+    p.write_text(p.read_text() + "\n" + "filler line to pass the body cap\n" * 200)  # synthetic over-cap skill
+    assert vs.main(["--root", str(repo), "--write-budget"]) == 0
     p.write_text(p.read_text()[:-10])
-    assert any("omarchy-dev.body_bytes shrank" in e for e in errors(repo))
+    assert any("pr.body_bytes shrank" in e for e in errors(repo))
     assert vs.main(["--root", str(repo), "--write-budget"]) == 0
     assert errors(repo) == []
 
@@ -332,10 +334,12 @@ def test_this_repo_is_clean():
 def test_codex_marketplace_and_empty_version_validated(repo: Path):
     p = repo / ".agents/plugins/marketplace.json"
     data = json.loads(p.read_text())
+    good_path = data["plugins"][0]["source"]["path"]
     data["plugins"][0]["source"]["path"] = "./missing"
     p.write_text(json.dumps(data))
     assert any("source.path" in e for e in errors(repo))
-    p.write_text((ROOT / ".agents/plugins/marketplace.json").read_text())
+    data["plugins"][0]["source"]["path"] = good_path
+    p.write_text(json.dumps(data))
     for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         m = json.loads((repo / rel).read_text())
         m["version"] = ""

@@ -44,8 +44,7 @@ system approval prompts.
    user.
 
 Stay active from step 1 to step 7 using `babysit-pr`'s watcher
-(`watch_pull_request` in T3 Code). In T3 Code, never settle or archive your own
-thread; leave it open for the user. If stopping before merge, call
+(`watch_pull_request` in T3 Code). If stopping before merge, call
 `unwatch_pull_request`.
 
 ## Proof
@@ -117,7 +116,6 @@ question.
 ## Layer-2 worker
 
 When an `epic` Orchestrator runs you as a Layer-2 worker, stay in the assigned
-worktree and file scope, start no subagents, and do not settle the parent,
-manage merge order or write epic workstreams. Merge only if the brief hands
-you the merge. Return the PR link, head SHA and proof packet to the
+worktree and file scope, start no subagents, and do not manage merge order.
+Merge only if the brief hands you the merge. Return the PR link, head SHA and proof packet to the
 Orchestrator. A standalone single-PR `full send` stays direct.

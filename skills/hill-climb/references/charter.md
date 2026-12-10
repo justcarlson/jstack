@@ -84,4 +84,4 @@ max_wall_hours = 24
 
 ## Budget cap
 
-When `climb.py status` or `select-parents` reports `budget_exceeded`, the Orchestrator stops dispatching, checkpoints state (the living plan and workstream), and wakes Main with `budget_cap` and a recommendation: extend the budget in a new run, graduate the best rung, or stop.
+When `climb.py status` or `select-parents` reports `budget_exceeded`, the Orchestrator stops dispatching, checkpoints state (the living plan and issues), and wakes Main with `budget_cap` and a recommendation: extend the budget in a new run, graduate the best rung, or stop.

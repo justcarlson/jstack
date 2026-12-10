@@ -617,9 +617,8 @@ def scan_string(key: str, text: str, cwd: str | None) -> str | None:
         return scan_code(text, cwd) or (scan_command(text, cwd) if "\n" not in text.strip() else None)
     if key in NAME_KEYS or (key == "path" and TOOL_PATH.match(text)):
         return check_tool_name(text)
-    if key in ("query", "mutation"):
-        if RULESET_MUTATION.search(text):
-            return RULESET_REASON
+    if key in ("query", "mutation") and RULESET_MUTATION.search(text):
+        return RULESET_REASON
     return None
 
 
@@ -679,7 +678,7 @@ def main() -> int:
             return 0
         contract, tool, args, cwd = parse(payload)
         reason = None if os.environ.get("JSTACK_HUMAN_BREAK_GLASS") == "1" else evaluate(tool, args, cwd)
-    except Exception:  # noqa: BLE001 - a broken guard must fail open, as both harnesses expect.
+    except Exception:
         return 0
     emit(contract, reason)
     return 0

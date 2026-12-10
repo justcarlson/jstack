@@ -512,9 +512,7 @@ def plugin_dirs(home: Path) -> list[Path]:
     dirs = [home / ".gemini" / "config" / "plugins"]
     t3 = home / ".t3" / "userdata" / "providers" / "antigravity"
     if t3.is_dir():
-        for provider in sorted(t3.iterdir()):
-            if (provider / "config").is_dir():
-                dirs.append(provider / "config" / "plugins")
+        dirs.extend(provider / "config" / "plugins" for provider in sorted(t3.iterdir()) if (provider / "config").is_dir())
     seen: set[Path] = set()
     out: list[Path] = []
     for d in dirs:

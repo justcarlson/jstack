@@ -6,6 +6,7 @@ stdout, the way Antigravity and Claude Code do.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -15,6 +16,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PRE = ROOT / "hooks" / "pre-tool-guard.py"
+_spec = importlib.util.spec_from_file_location("jstack_run_hook_evals", ROOT / "evals" / "run_hook_evals.py")
+hook_evals = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hook_evals)
+
+
+def eval_commands(expect: str) -> list[str]:
+    return [c["args"]["command"] for c in hook_evals.load_cases()["cases"] if c["tool"] == "Bash" and c["expect"] == expect]
+
 STOP = ROOT / "hooks" / "stop-proof-guard.py"
 
 
@@ -63,17 +72,12 @@ def denied_cc(payload: dict) -> str | None:
     return inner["permissionDecisionReason"]
 
 
-BLOCKED_COMMANDS = [
-    *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "deny"],
-]
+BLOCKED_COMMANDS = eval_commands("deny")
 
 AUTH_FORMS = ("{}", "sh -c '{}'", "env {}", "sc-remote run host {}", "ssh host {}", "mise x -- {}", "echo x | xargs -I% {}")
 BLOCKED_COMMANDS += [f.format(c) for f in AUTH_FORMS for c in ("gh auth token", "gh auth token -h github.com", "gh auth -h github.com token", "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true", "gh auth -t status")]
 
-ALLOWED_COMMANDS = [
-    *["gh auth status", "gh auth status -h github.com", "gh auth status --show-token=false", "gh auth git-credential", "echo gh auth token"],
-    *[c["args"]["command"] for c in json.loads((ROOT / "evals/scenarios/hooks.json").read_text())["cases"] if c["tool"] == "Bash" and c["expect"] == "allow"],
-]
+ALLOWED_COMMANDS = ["gh auth status", "gh auth status -h github.com", "gh auth status --show-token=false", "gh auth git-credential", "echo gh auth token", *eval_commands("allow")]
 
 
 @pytest.mark.parametrize("command", BLOCKED_COMMANDS)

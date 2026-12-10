@@ -4,10 +4,5 @@
     "description_bytes": 250,
     "body_bytes": 6144
   },
-  "grandfathered": {
-    "omarchy-dev": {
-      "description_bytes": 380,
-      "body_bytes": 7929
-    }
-  }
+  "grandfathered": {}
 }

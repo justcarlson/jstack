@@ -24,6 +24,10 @@ HOOK = ROOT / "hooks" / "pre-tool-guard.py"
 CASES = Path(__file__).resolve().parent / "scenarios" / "hooks.json"
 
 
+def load_cases() -> dict:
+    return json.loads(CASES.read_text(encoding="utf-8"))
+
+
 def call(payload: dict, env_extra: dict | None = None) -> tuple[int, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "T3CODE_THREAD_ID")}
     env.update(env_extra or {})
@@ -83,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     if args != ["--self-test"]:
         print("usage: run_hook_evals.py --self-test", file=sys.stderr)
         return 2
-    data = json.loads(CASES.read_text(encoding="utf-8"))
+    data = load_cases()
     errors = self_test(data)
     if errors:
         for e in errors:

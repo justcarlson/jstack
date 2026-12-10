@@ -129,5 +129,4 @@ with reasons, usage, pushed or not.
 ## Layer-2 worker
 
 Under an `epic` Orchestrator: stay in scope, start no subagents beyond the
-reviewer, do not settle the parent, set merge order or write epic workstreams;
-return the verdict and ledger.
+reviewer or set merge order; return the verdict and ledger.
