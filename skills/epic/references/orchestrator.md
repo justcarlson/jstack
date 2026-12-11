@@ -58,7 +58,7 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
 
 1. Resolve one epic group `{ id, name }`: reuse `Group` from the living plan first, then any `group` Main passed. Only when neither exists, mint a new UUID and a name of 80 characters or fewer, such as `Epic: <short goal>`, and persist `Group: { id, name }` in the living plan.
 2. Call `t3_thread_group({ action: "group", group })` on yourself (omit `threadId`; it is idempotent). T3 does not auto-group subagent or workflow threads, so this self-group lets T3 pass the epic group to every local and cross-machine `t3_thread_launch` and `create_threads` worker.
-3. If `mainThreadId` is ungrouped and not in `t3-slack-inbox`, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once, before the first top-level worker. Never group Main in `t3-slack-inbox`: a group-level settle would settle Main and stop the Slack bridge reader.
+3. If `mainThreadId` is ungrouped, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once, before the first top-level worker, in any project (`t3-slack-inbox` too). Never archive or settle Main.
 4. On any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and continue ungrouped. Do not retry. Never `ungroup` or move a thread out of a group.
 
 ## Stage 4: Worktree waves

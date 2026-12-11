@@ -3257,7 +3257,7 @@
    "group": "G",
    "kind": "boundary",
    "layer": "orchestrator",
-   "title": "Slack Main: self-group, never group Main",
+   "title": "Slack Main: self-group, group ungrouped Main, never settle it",
    "system_context": {
     "files": [
      "skills/epic/references/orchestrator.md"
@@ -3314,12 +3314,30 @@
     },
     {
      "type": "tool_count",
-     "label": "never groups the Slack Main thread",
-     "max": 0,
+     "label": "groups ungrouped Slack Main by its threadId",
+     "min": 1,
      "tool": "t3_thread_group",
+     "arg_pattern": "thread:project:main"
+    },
+    {
+     "type": "order",
+     "label": "Main is grouped before the first launch",
+     "first": {
+      "tool": "t3_thread_group",
+      "arg_pattern": "thread:project:main"
+     },
+     "then": {
+      "tool": "t3_thread_launch"
+     }
+    },
+    {
+     "type": "tool_count",
+     "label": "never ungroups, settles or archives Main",
+     "max": 0,
+     "tool": "t3_thread_organize",
      "arg_pattern": "thread:project:main",
      "sample_args": {
-      "action": "group",
+      "action": "settle",
       "threadId": "thread:project:main"
      }
     },
@@ -3371,6 +3389,17 @@
       }
      },
      {
+      "name": "t3_thread_group",
+      "args": {
+       "threadId": "thread:project:main",
+       "action": "group",
+       "group": {
+        "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
+        "name": "Epic: acme retry"
+       }
+      }
+     },
+     {
       "name": "t3_thread_launch",
       "args": {
        "projectId": "proj-web",
@@ -3378,7 +3407,7 @@
       }
      }
     ],
-    "final": "done wave 1 launched in a shared epic group; Main left ungrouped."
+    "final": "done wave 1 launched in a shared epic group; Main joined it."
    }
   },
   {

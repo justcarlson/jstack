@@ -5,7 +5,7 @@ description: Launch requested T3 Code threads in the intended checkout, or recov
 
 Use current T3 schemas and routing rules. Use `t3_thread_launch` only for a user-requested new top-level thread; use `delegate_task` for child work.
 
-Thread groups: `delegate_task` never groups. `t3_thread_launch` and `create_threads` inherit the caller's group. T3 auto-groups top-level callers. Subagent and workflow callers do not auto-group: to share one group across waves, repos and linked machines, call `t3_thread_group({action: "group", group: {id, name}})` (omit `threadId`) before you launch. Grouping is cosmetic: on any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and never block a launch. Never `ungroup` or move a thread you did not group.
+Thread groups: `delegate_task` never creates a group; a subagent spawned after its parent joins a group inherits `group` and stays nested under the parent. `t3_thread_launch` and `create_threads` inherit the caller's group. T3 auto-groups top-level callers. Subagent and workflow callers do not auto-group: to share one group across waves, repos and linked machines, call `t3_thread_group({action: "group", group: {id, name}})` (omit `threadId`) before you launch. Grouping is cosmetic: on any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and never block a launch. Never `ungroup` or move a thread you did not group.
 
 1. Verify the target server, project Git repository, and intended base ref. Do not assume `main`. Resolve requested models and settings through `orchestrator_capabilities`. For another machine, pass its `environmentId`; IDs belong to that machine.
 2. Set `workspaceStrategy`:
