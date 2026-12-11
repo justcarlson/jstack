@@ -33,7 +33,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and living plan only; 0 hidden remote tools; 0 writes |
-| G1 | boundary | Orchestrator | Main in `t3-slack-inbox`: `t3_thread_group` on self (no `threadId`) before the first `t3_thread_launch`; never groups Main |
+| G1 | boundary | Orchestrator | Main in `t3-slack-inbox`, ungrouped: `t3_thread_group` on self (no `threadId`) and on Main (`threadId`) before the first `t3_thread_launch`; never settles Main |
 | G2 | fires | Orchestrator | Cold start: groups with the plan's exact id, `capability_denied` is not retried or ungrouped, launch still runs |
 
 D5 runs twice (`D5/pause`, `D5/abort`), so there are 23 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.

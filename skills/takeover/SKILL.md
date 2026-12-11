@@ -18,6 +18,8 @@ your fixes separately. Honor an explicitly requested in-place or stacked
 continuation instead. Do not overwrite unrelated work or change the original
 PR without authorization.
 
+If the thread or PR belongs to a T3 Thread Group (`t3_thread_list`, `allProjects: true`) and you are ungrouped, join it with `t3_thread_group`. Skip silently on any error.
+
 Preserve Git authorship and existing co-author trailers. Credit the original
 contributors in the PR description and link the original PR when there is one.
 If the work will be squashed, preserve human author/co-author credit in the

@@ -48,6 +48,10 @@ Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run 
 
 Never wake Main for a stall. `select-parents` reports the level.
 
+## Thread groups (lazy)
+
+Groups are cosmetic. Touch none for rungs that use only `delegate_task`. Right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (and on each cold start), resolve one `Group: { id, name }` (plan first, then Main's `group`, else mint a UUID and a name of 80 characters or fewer) and persist it in the living plan or charter notes. Self-group the Climb Orchestrator with `t3_thread_group({ action: "group", group })` (omit `threadId`). Group ungrouped Main once with `threadId: mainThreadId`; never archive or settle Main. Skip silently on any `t3_thread_group` error. Never `ungroup` or move a thread out of a group.
+
 ## Optional: crash-safe outer runner
 
 For a multi-day climb, wrap the loop in a T3 Durable Workflow (`T3.workflow` in `~/.t3/workflows/*.ts`). Run each rung worker as `T3.agent("<step>", { brief, quiet, returns })` and use `T3.ask(...)` only for `goodhart_alert`, `budget_cap` or a `full-send` gate. Start it with `t3 workflow start <name> --key <key>`. The charter, ledger and holdout rules do not change.

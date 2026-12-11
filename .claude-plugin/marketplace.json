@@ -9,7 +9,7 @@
       "name": "jstack",
       "source": "./",
       "description": "A pure cross-harness plugin of 23 skills, guard hooks and proof gates for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "author": {
         "name": "justcarlson"
       },
