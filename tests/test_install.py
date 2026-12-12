@@ -343,15 +343,6 @@ def test_claude_missing_cli_reports_manual_commands(plugin_home: Path, capsys: p
     assert "claude plugin install jstack@jstack" in capsys.readouterr().err
 
 
-def test_antigravity_global_plugin_link_points_at_bundle(plugin_home: Path):
-    assert run(plugin_home, "--client", "antigravity") == 0
-    link = plugin_home / ".gemini" / "config" / "plugins" / "jstack"
-    assert link.is_symlink()
-    assert link.resolve() == bundle_of(plugin_home).resolve()
-    assert (link / "plugin.json").is_file()
-    assert (link / "skills" / "epic" / "SKILL.md").is_file()
-
-
 def test_install_prunes_legacy_skill_links_but_keeps_foreign_ones(plugin_home: Path, capsys: pytest.CaptureFixture[str]):
     legacy = plugin_home / ".gemini" / "config" / "skills"
     legacy.mkdir(parents=True)
@@ -413,11 +404,9 @@ def test_uninstall_removes_plugin_links_claude_and_bundle(plugin_home: Path, tmp
     claude = fake_claude(tmp_path)
     assert run(plugin_home, "--claude-bin", claude) == 0
     link = plugin_home / ".gemini" / "config" / "plugins" / "jstack"
-    assert run(plugin_home, "--client", "claude", "--uninstall", "--claude-bin", claude) == 0
-    assert (link / "plugin.json").is_file()
+    assert link.is_symlink() and link.resolve() == bundle_of(plugin_home).resolve() and (link / "skills" / "epic" / "SKILL.md").is_file()
+    assert run(plugin_home, "--client", "claude", "--uninstall", "--claude-bin", claude) == 0 and (link / "plugin.json").is_file()
     assert run(plugin_home, "--uninstall", "--claude-bin", claude) == 0
-    assert not link.is_symlink()
-    assert not bundle_of(plugin_home).exists()
-    assert not install.claude_registered(plugin_home)
+    assert not link.is_symlink() and not bundle_of(plugin_home).exists() and not install.claude_registered(plugin_home)
 
 

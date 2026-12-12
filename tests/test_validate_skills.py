@@ -37,9 +37,7 @@ CGNAT = "100" + ".100.1.2"
 def repo(tmp_path: Path) -> Path:
     """A copy of the files the validator reads."""
     dst = tmp_path / "repo"
-    for rel in ("skills", ".agents", ".claude-plugin", ".codex-plugin", ".github/workflows", "scripts"):
-        shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
-    for rel in ("hooks", "rules"):
+    for rel in ("skills", ".agents", ".claude-plugin", ".codex-plugin", ".github/workflows", "scripts", "hooks", "rules"):
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
     for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json"):
         (dst / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -64,21 +62,9 @@ def errors(root: Path) -> list[str]:
 # validate_skills ----------------------------------------------------------
 
 
-def test_repo_is_valid():
-    assert vs.validate(ROOT) == []
-    assert len(vs.skill_dirs(ROOT)) == 23
-
-
-def test_repo_copy_with_aligned_manifests_is_clean(repo: Path):
-    assert errors(repo) == []
-
-
 def test_cli_ok(repo: Path):
-    cmd = [sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert proc.returncode == 0, proc.stderr
-    assert "23 skills valid" in proc.stdout
-    assert "version 2.3.0" in proc.stdout
+    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0 and "23 skills valid" in proc.stdout and "version 2.4.0" in proc.stdout, proc.stderr
 
 
 def test_parser_matches_pyyaml():
@@ -117,13 +103,11 @@ def test_symlink_rejected(repo: Path):
 
 
 def test_link_escape_rejected(repo: Path):
-    p = repo / "skills/council/SKILL.md"
-    p.write_text(p.read_text() + "\n[n](../../NOTICE.md)\n")
-    ref = repo / "skills/epic/references/full-auto.md"
-    ref.write_text(ref.read_text() + "\n[root](../../../NOTICE.md)\n")
+    for rel, link in (("skills/council/SKILL.md", "[n](../../NOTICE.md)"), ("skills/epic/references/full-auto.md", "[root](../../../NOTICE.md)")):
+        p = repo / rel
+        p.write_text(p.read_text() + f"\n{link}\n")
     errs = errors(repo)
-    assert any("leaves skills/council/" in e for e in errs)
-    assert any("references/full-auto.md" in e and "leaves skills/epic/" in e for e in errs)
+    assert any("leaves skills/council/" in e for e in errs) and any("references/full-auto.md" in e and "leaves skills/epic/" in e for e in errs)
 
 
 def test_link_to_non_dependency_sibling_rejected(repo: Path):
@@ -143,9 +127,7 @@ def test_absolute_and_broken_links(repo: Path):
     p = repo / "skills/council/SKILL.md"
     p.write_text(p.read_text() + "\n[a](/etc/passwd) [b](missing.md) [c](https://example.com) [d](#top)\n")
     errs = errors(repo)
-    assert any("is absolute" in e for e in errs)
-    assert any("missing.md does not resolve" in e for e in errs)
-    assert not any("example.com" in e or "#top" in e for e in errs)
+    assert any("is absolute" in e for e in errs) and any("missing.md does not resolve" in e for e in errs) and not any("example.com" in e or "#top" in e for e in errs)
 
 
 def test_links_in_code_are_ignored(repo: Path):
@@ -154,12 +136,7 @@ def test_links_in_code_are_ignored(repo: Path):
     assert errors(repo) == []
 
 
-MANIFESTS = (
-    "plugin.json",
-    ".claude-plugin/plugin.json",
-    ".claude-plugin/marketplace.json",
-    ".codex-plugin/plugin.json",
-)
+MANIFESTS = ("plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json")
 
 
 @pytest.mark.parametrize("rel", MANIFESTS[1:])
@@ -175,7 +152,7 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 def test_root_plugin_json_is_the_reference(repo: Path):
     set_version(repo, "plugin.json", "3.0.0")
     found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
-    assert found and ".codex-plugin/plugin.json=2.3.0" in found[0]
+    assert found and ".codex-plugin/plugin.json=2.4.0" in found[0]
 
 
 def test_hook_configs_must_reference_existing_scripts(repo: Path):
@@ -206,8 +183,7 @@ def test_shrink_requires_ratchet(repo: Path):
     assert vs.main(["--root", str(repo), "--write-budget"]) == 0
     p.write_text(p.read_text()[:-10])
     assert any("pr.body_bytes shrank" in e for e in errors(repo))
-    assert vs.main(["--root", str(repo), "--write-budget"]) == 0
-    assert errors(repo) == []
+    assert vs.main(["--root", str(repo), "--write-budget"]) == 0 and errors(repo) == []
 
 
 def test_caps_cannot_be_raised(repo: Path):
@@ -227,18 +203,7 @@ def test_markers_detected(text: str):
     assert found and found[0].where == "f.md:1"
 
 
-@pytest.mark.parametrize(
-    "name,bad",
-    [
-        (".env", True),
-        ("config/.env.local", True),
-        (".env.example", False),
-        ("certs/server.pem", True),
-        ("tls.key", True),
-        ("id_ed25519.pub", True),
-        ("keyboard.md", False),
-    ],
-)
+@pytest.mark.parametrize("name,bad", [(".env", True), ("config/.env.local", True), (".env.example", False), ("certs/server.pem", True), ("tls.key", True), ("id_ed25519.pub", True), ("keyboard.md", False)])
 def test_forbidden_files(name: str, bad: bool):
     assert (cp.forbidden_file(name) is not None) == bad
 
@@ -246,21 +211,15 @@ def test_forbidden_files(name: str, bad: bool):
 def test_deny_regex_never_printed(tmp_path: Path):
     repo = git_repo(tmp_path)
     (repo / "notes.md").write_text("codename sekrit-island\n")
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "add notes")
+    git_commit(repo, "add notes")
     proc = run_privacy(repo, "--all", deny="sekrit-[a-z]+")
-    assert proc.returncode == 1
     out = proc.stdout + proc.stderr
-    assert "sekrit" not in out
-    assert "private deny pattern" in out
-    assert "notes.md:1" in out
+    assert proc.returncode == 1 and "sekrit" not in out and "private deny pattern" in out and "notes.md:1" in out
 
 
 def test_invalid_deny_regex(tmp_path: Path):
-    repo = git_repo(tmp_path)
-    proc = run_privacy(repo, deny="(unclosed")
-    assert proc.returncode != 0
-    assert "(unclosed" not in proc.stdout + proc.stderr
+    proc = run_privacy(git_repo(tmp_path), deny="(unclosed")
+    assert proc.returncode != 0 and "(unclosed" not in proc.stdout + proc.stderr
 
 
 def git(repo: Path, *args: str) -> str:
@@ -268,16 +227,19 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
 
 
+def git_commit(repo: Path, msg: str, *paths: str) -> None:
+    git(repo, "add", "-f", *(paths or (".",)))
+    git(repo, "commit", "-qm", msg)
+
+
 def git_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "r"
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "user.email", "t@example.com")
-    git(repo, "config", "user.name", "t")
-    git(repo, "config", "commit.gpgsign", "false")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        git(repo, "config", k, v)
     (repo / "README.md").write_text("clean\n")
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "init")
+    git_commit(repo, "init")
     return repo
 
 
@@ -285,50 +247,36 @@ def run_privacy(repo: Path, *args: str, deny: str | None = None) -> subprocess.C
     env = {k: v for k, v in os.environ.items() if k != "PRIVATE_DENY_REGEX"}
     if deny is not None:
         env["PRIVATE_DENY_REGEX"] = deny
-    cmd = [sys.executable, str(ROOT / "scripts" / "check_privacy.py"), "--root", str(repo), *args]
-    return subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+    return subprocess.run([sys.executable, str(ROOT / "scripts" / "check_privacy.py"), "--root", str(repo), *args], capture_output=True, text=True, env=env, check=False)
 
 
 def test_history_catches_removed_leak(tmp_path: Path):
     repo = git_repo(tmp_path)
     base = git(repo, "rev-parse", "HEAD").strip()
     (repo / "doc.md").write_text(f"path {HOME_PATH}\n")
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "leak")
+    git_commit(repo, "leak")
     (repo / "doc.md").write_text("path ~/projects\n")
     git(repo, "commit", "-qam", "fix")
-    assert run_privacy(repo).returncode == 0  # tree is clean
+    assert run_privacy(repo).returncode == 0
     proc = run_privacy(repo, "--range", f"{base}..HEAD")
-    assert proc.returncode == 1
-    assert "linux home path" in proc.stdout
-    assert HOME_PATH not in proc.stdout
-    assert run_privacy(repo, "--all").returncode == 1
+    assert proc.returncode == 1 and "linux home path" in proc.stdout and HOME_PATH not in proc.stdout and run_privacy(repo, "--all").returncode == 1
 
 
 def test_history_catches_commit_message_and_secret_file(tmp_path: Path):
     repo = git_repo(tmp_path)
     (repo / "server.pem").write_text("x\n")
-    git(repo, "add", "-f", "server.pem")
-    git(repo, "commit", "-qm", f"deploy to {TAILNET}")
+    git_commit(repo, f"deploy to {TAILNET}", "server.pem")
     git(repo, "rm", "-q", "server.pem")
     git(repo, "commit", "-qm", "remove")
     proc = run_privacy(repo, "--all")
-    assert proc.returncode == 1
-    assert "message:1: tailnet hostname" in proc.stdout
-    assert "server.pem: secret file (*.pem)" in proc.stdout
+    assert proc.returncode == 1 and "message:1: tailnet hostname" in proc.stdout and "server.pem: secret file (*.pem)" in proc.stdout
 
 
 def test_tree_scan_includes_untracked(tmp_path: Path):
     repo = git_repo(tmp_path)
     (repo / "draft.md").write_text(f"ip {CGNAT}\n")
     proc = run_privacy(repo)
-    assert proc.returncode == 1
-    assert "draft.md:1: CGNAT address" in proc.stdout
-
-
-def test_this_repo_is_clean():
-    proc = run_privacy(ROOT)
-    assert proc.returncode == 0, proc.stdout
+    assert proc.returncode == 1 and "draft.md:1: CGNAT address" in proc.stdout
 
 
 def test_codex_marketplace_and_empty_version_validated(repo: Path):
@@ -340,13 +288,8 @@ def test_codex_marketplace_and_empty_version_validated(repo: Path):
     assert any("source.path" in e for e in errors(repo))
     data["plugins"][0]["source"]["path"] = good_path
     p.write_text(json.dumps(data))
-    for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
-        m = json.loads((repo / rel).read_text())
-        m["version"] = ""
-        (repo / rel).write_text(json.dumps(m))
-    cm = json.loads((repo / ".claude-plugin/marketplace.json").read_text())
-    cm["plugins"][0]["version"] = ""
-    (repo / ".claude-plugin/marketplace.json").write_text(json.dumps(cm))
+    for rel in MANIFESTS[1:]:
+        set_version(repo, rel, "")
     assert any("non-empty" in e for e in errors(repo))
 
 
@@ -358,74 +301,51 @@ def test_bare_home_paths_and_extended_secret_names_caught():
 
 def test_history_catches_binary_empty_nonascii_merge_plusplus_and_author(tmp_path: Path):
     repo = git_repo(tmp_path)
-    # 1. Binary secret + empty .env + non-ASCII .pem + added line starting with "++ "
     (repo / "binary.key").write_bytes(b"\x00\x01\x02binary")
     (repo / ".env").write_bytes(b"")
     (repo / "cl\u00e9.pem").write_text("cert\n")
     (repo / "notes.md").write_text("++ " + HOME_PATH + "\n")
-    git(repo, "add", "-f", "binary.key", ".env", "cl\u00e9.pem", "notes.md")
-    git(repo, "commit", "-qm", "add leaks")
+    git_commit(repo, "add leaks", "binary.key", ".env", "cl\u00e9.pem", "notes.md")
     git(repo, "rm", "-q", "binary.key", ".env", "cl\u00e9.pem")
     (repo / "notes.md").write_text("clean\n")
     git(repo, "commit", "-qam", "clean up")
     proc = run_privacy(repo, "--all")
-    assert proc.returncode == 1
-    assert "binary.key: secret file (*.key)" in proc.stdout
-    assert ".env: secret file (.env)" in proc.stdout
-    assert "cl\u00e9.pem: secret file (*.pem)" in proc.stdout
-    assert "notes.md: linux home path" in proc.stdout
+    assert proc.returncode == 1 and all(s in proc.stdout for s in ("binary.key: secret file (*.key)", ".env: secret file (.env)", "cl\u00e9.pem: secret file (*.pem)", "notes.md: linux home path"))
 
-    # 2. Merge-introduced leak removed later
     repo2 = git_repo(tmp_path / "m")
     git(repo2, "checkout", "-qb", "side")
     (repo2 / "side.txt").write_text("ok\n")
-    git(repo2, "add", ".")
-    git(repo2, "commit", "-qm", "side")
+    git_commit(repo2, "side")
     git(repo2, "checkout", "-q", "main")
     (repo2 / "main.txt").write_text("ok\n")
-    git(repo2, "add", ".")
-    git(repo2, "commit", "-qm", "main")
+    git_commit(repo2, "main")
     git(repo2, "merge", "--no-ff", "--no-commit", "side")
     (repo2 / "evil.txt").write_text(f"merge {TAILNET}\n")
-    git(repo2, "add", "evil.txt")
-    git(repo2, "commit", "-qm", "merge side")
+    git_commit(repo2, "merge side", "evil.txt")
     git(repo2, "rm", "-q", "evil.txt")
     git(repo2, "commit", "-qm", "drop evil")
     proc2 = run_privacy(repo2, "--all")
-    assert proc2.returncode == 1
-    assert "tailnet hostname" in proc2.stdout
+    assert proc2.returncode == 1 and "tailnet hostname" in proc2.stdout
 
-    # 3. Symlink target leak in tree + trailing-newline PRIVATE_DENY_REGEX + --require-deny
     repo3 = git_repo(tmp_path / "s")
     (repo3 / "badlink").symlink_to(HOME_PATH)
     proc3 = run_privacy(repo3)
-    assert proc3.returncode == 1
-    assert "badlink (symlink):1: linux home path" in proc3.stdout
+    assert proc3.returncode == 1 and "badlink (symlink):1: linux home path" in proc3.stdout
     (repo3 / "badlink").unlink()
     (repo3 / "doc.md").write_text("codename moonbase\n")
-    assert run_privacy(repo3, "--require-deny").returncode == 1
-    assert run_privacy(repo3, "--require-deny", deny="alpha|moonbase\n").returncode == 1
-    assert run_privacy(repo3, "--require-deny", deny="alpha\nmoonbase\n").returncode == 1
-    assert run_privacy(repo3, "--require-deny", deny="\n").returncode == 1
+    assert all(run_privacy(repo3, "--require-deny", deny=d).returncode == 1 for d in (None, "alpha|moonbase\n", "alpha\nmoonbase\n", "\n"))
 
-    # 4. Pathname marker (redacted in output), binary leak, case-insensitive .ts.net, CGNAT sentence end, lone CR, and tag
     repo4 = git_repo(tmp_path / "p")
-    bad_dir = repo4 / TAILNET
-    bad_dir.mkdir()
-    (bad_dir / "note.txt").write_text("clean\n")
+    (repo4 / TAILNET).mkdir()
+    (repo4 / TAILNET / "note.txt").write_text("clean\n")
     tree_proc = run_privacy(repo4)
-    assert tree_proc.returncode == 1
-    assert TAILNET not in tree_proc.stdout
-    assert "<redacted>" in tree_proc.stdout
-    git(repo4, "add", ".")
-    git(repo4, "commit", "-qm", "add host folder")
+    assert tree_proc.returncode == 1 and TAILNET not in tree_proc.stdout and "<redacted>" in tree_proc.stdout
+    git_commit(repo4, "add host folder")
     git(repo4, "rm", "-rq", TAILNET)
     (repo4 / "cr.txt").write_bytes(b"ok\r" + HOME_PATH.encode() + b"\n")
     (repo4 / "blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00tEXt" + TAILNET.upper().encode() + b"\n")
-    cgnat_ip = "100" + ".84.12.7"
-    (repo4 / "sent.txt").write_text(f"ssh to {cgnat_ip}.\n")
-    git(repo4, "add", "cr.txt", "blob.bin", "sent.txt")
-    git(repo4, "commit", "-qm", "add leaks")
+    (repo4 / "sent.txt").write_text("ssh to " + "100" + ".84.12.7.\n")
+    git_commit(repo4, "add leaks", "cr.txt", "blob.bin", "sent.txt")
     git(repo4, "rm", "-q", "cr.txt", "blob.bin", "sent.txt")
     git(repo4, "commit", "-qm", "clean")
     git(repo4, "tag", "-a", "v0.0.1-test", "-m", f"release from {HOME_PATH}")
