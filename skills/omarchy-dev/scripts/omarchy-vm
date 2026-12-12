@@ -6,7 +6,11 @@
 # Copyright (c) 2026 Anton Hvornum (omacom/omarchy-iso). Stock: it holds no host,
 # account or personal setting, so it can be copied into any repository.
 #
-#   omarchy-vm fetch [stable|edge]      download and verify the nightly VM image
+#   omarchy-vm fetch [stable|edge]      download and verify the nightly VM image,
+#                                       then prune every other cached version
+#   omarchy-vm check [--refresh] [--no-kvm] [stable|edge]
+#                                       verify the host, upstream CI's channel and
+#                                       the cached image; --refresh fetches first
 #   omarchy-vm path [stable|edge]       print the image folder (for test/ci-vm)
 #   omarchy-vm run [options] -- <cmd>   boot a fresh overlay, copy files in,
 #                                       run <cmd> in the desktop session, copy
@@ -27,16 +31,27 @@
 # VM. The image is never written: vm-boot runs it on a copy-on-write overlay
 # and deletes it on exit.
 #
+# run, path and shell first compare the cached image with the site's
+# latest.json and fetch a newer one. With no network they warn and use the
+# cached image.
+#
 # Env: OMARCHY_VM_CACHE (~/.cache/omarchy-vm), SMP (4), MEM (8G), and the
-# vm-boot variables (VM_STATE_DIR, QEMU_EXTRA, APPEND).
+# vm-boot variables (VM_STATE_DIR, QEMU_EXTRA, APPEND). OMARCHY_VM_OFFLINE=1
+# skips the freshness check; OMARCHY_VM_STRICT=1 fails when it cannot run.
+# OMARCHY_VM_SITE and OMARCHY_UPSTREAM_TEST_YML replace the image site and the
+# upstream workflow URL.
 set -euo pipefail
 
 cache=${OMARCHY_VM_CACHE:-$HOME/.cache/omarchy-vm}
-site=https://nightly.omarchy.org
+site=${OMARCHY_VM_SITE:-https://nightly.omarchy.org}
+upstream_yml=${OMARCHY_UPSTREAM_TEST_YML:-https://raw.githubusercontent.com/omacom/omarchy/quattro/.github/workflows/test.yml}
 
-usage() { sed -n '2,31p' "$0" >&2; exit 2; }
+usage() { sed -n '2,42p' "$0" >&2; exit 2; }
 
 channel_ok() { [[ $1 == "stable" || $1 == "edge" ]] || { echo "omarchy-vm: channel is stable or edge, not $1" >&2; exit 2; }; }
+
+# Cached versions of a channel other than $2: stale or partial downloads.
+stray_dirs() { find "$cache/$1" -mindepth 1 -maxdepth 1 ! -name "$2" ! -name current; }
 
 disk_ok() { (cd "$1" && echo "$(jq -r .vm.sha256 latest.json)  base.qcow2" | sha256sum -c --quiet - 2>/dev/null); }
 
@@ -66,13 +81,87 @@ fetch() {
   fi
   chmod +x "$dir/vm-boot"
   ln -sfn "$version" "$cache/$channel/current"
+  stray_dirs "$channel" "$version" | xargs -r -d '\n' rm -rf --
   echo "omarchy-vm: $channel $version (Omarchy $(jq -r .omarchy_version "$dir/latest.json")) ready in $dir" >&2
 }
 
-image_dir() {
+# The cached image is current when its version and disk sum match the site's.
+image_current() {
   local dir=$cache/$1/current
+  [[ -s $dir/latest.json && -s $dir/base.qcow2 ]] &&
+    [[ $(jq -r '.version, .vm.sha256' "$dir/latest.json") == "$(jq -r '.version, .vm.sha256' <<<"$2")" ]]
+}
+
+image_dir() {
+  local dir=$cache/$1/current remote
+  if [[ ${OMARCHY_VM_OFFLINE:-} != 1 ]]; then
+    if remote=$(curl -fsS --connect-timeout 5 --max-time 10 "$site/$1/latest.json") &&
+        jq -e '.version and .vm.sha256' >/dev/null <<<"$remote"; then
+      image_current "$1" "$remote" || fetch "$1"
+    elif [[ ${OMARCHY_VM_STRICT:-} == 1 || ! -s $dir/base.qcow2 ]]; then
+      echo "omarchy-vm: cannot check $site/$1/latest.json" >&2
+      exit 1
+    else
+      echo "omarchy-vm: warning: cannot check $site; using the cached $1 image" >&2
+    fi
+  fi
   [[ -s $dir/base.qcow2 ]] || { echo "omarchy-vm: no $1 image; run: omarchy-vm fetch $1" >&2; exit 1; }
   realpath "$dir"
+}
+
+# Host and image meet what upstream's PR CI needs. Prints one problem per line.
+check() {
+  local refresh=0 kvm=1 channel=stable tool yml refs remote dir ci=stable
+  local -a problems=() missing=()
+  while (( $# )); do
+    case $1 in
+      --refresh) refresh=1 ;;
+      --no-kvm) kvm=0 ;;
+      stable|edge) channel=$1 ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  (( ! kvm )) || [[ -r /dev/kvm && -w /dev/kvm ]] || missing+=("/dev/kvm (read and write)")
+  for tool in qemu-system-x86_64 qemu-img ssh jq curl; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+  done
+  (( ! ${#missing[@]} )) || { echo "omarchy-vm: check failed: missing ${missing[*]}" >&2; exit 1; }
+
+  yml=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 "$upstream_yml") ||
+    { echo "omarchy-vm: check failed: cannot fetch $upstream_yml" >&2; exit 1; }
+  refs=$(grep -oE '/(stable|edge)/latest\.json' <<<"$yml" | sort -u | tr '
+' ' ') || true
+  [[ $refs == "/$ci/latest.json " ]] ||
+    { echo "omarchy-vm: check failed: upstream CI fetches '${refs:-no channel}', expected /$ci/latest.json; update this skill" >&2; exit 1; }
+  if ! remote=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 "$site/$channel/latest.json") ||
+      ! jq -e '.version and .vm.sha256' >/dev/null <<<"$remote"; then
+    echo "omarchy-vm: check failed: cannot read $site/$channel/latest.json" >&2
+    exit 1
+  fi
+
+  dir=$cache/$channel/current
+  probe() {
+    problems=()
+    if image_current "$channel" "$remote"; then
+      (cd "$dir" && sha256sum -c --quiet SHA256SUMS) >/dev/null 2>&1 || problems+=("SHA256SUMS does not match")
+      disk_ok "$dir" || problems+=("base.qcow2 does not match its sha256")
+    else
+      problems+=("cached $channel image is missing or is not upstream's $(jq -r .version <<<"$remote")")
+    fi
+    [[ -z $(stray_dirs "$channel" "$(jq -r .version <<<"$remote")") ]] || problems+=("unpruned versions in $cache/$channel")
+  }
+  probe
+  if (( refresh && ${#problems[@]} )); then
+    fetch "$channel"
+    probe
+  fi
+  if (( ${#problems[@]} )); then
+    printf 'omarchy-vm: check failed: %s
+' "${problems[@]}" >&2
+    exit 1
+  fi
+  echo "omarchy-vm: check ok: upstream CI uses $ci; $channel $(jq -r .version <<<"$remote") verified in $cache$( ((kvm)) || echo '; /dev/kvm skipped')" >&2
 }
 
 # Runs inside the VM over ssh. stdin is the tar of --copy paths; stdout is
@@ -135,6 +224,7 @@ run() {
 
 case ${1:-} in
   fetch) shift; fetch "$@" ;;
+  check) shift; check "$@" ;;
   path) shift; channel_ok "${1:-stable}"; image_dir "${1:-stable}" ;;
   run) shift; run "$@" ;;
   shell)

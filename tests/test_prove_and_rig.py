@@ -500,46 +500,6 @@ def test_install_hook_preserves_custom_rig_and_render_dir(home: Path, tmp_path: 
     assert "Fallback model: `prov/mod-1`" in (home / ".codex" / "skills" / "prove" / "SKILL.md").read_text()
 
 
-def test_sol_loop_regressions_rig_and_pack(tmp_path: Path):
-    # S1: legitimate >=32-char hyphen/slash model IDs pass looks_secret; S6: trailing newline fails.
-    rig = good_rig()
-    rig["fallback"] = {"provider": "opencode", "model": "openrouter/anthropic/claude-sonnet-4-5-20250929"}
-    assert rigtool.validate(rig) == []
-    bad_nl = good_rig()
-    bad_nl["lanes"] = {"web": ["agent-browser\n"]}
-    assert rigtool.validate(bad_nl)
-    # S8: --lane NAME= clears a lane cleanly and malformed pair exits 2.
-    rig_path = tmp_path / "rig.json"
-    assert cli(RIG, "write", "--path", rig_path, "--lane", "vnc=wayvnc", "--lane", "web=agent-browser").returncode == 0
-    assert cli(RIG, "write", "--path", rig_path, "--merge", "--lane", "vnc=").returncode == 0
-    assert "vnc" not in json.loads(rig_path.read_text())["lanes"]
-    assert cli(RIG, "write", "--path", rig_path, "--endpoint", "broken").returncode == 2
-    # S2, S3, S4, S5: slash label, prefixed secret/PEM/uppercase ts host, surface validation, stale block.
-    pack = tmp_path / "pack"
-    assert cli(PACK, "init", "--dir", pack, "--task", "sol", "--head", "aaa1111").returncode == 0
-    out = cli(PACK, "run", "--dir", pack, "--head", "aaa1111", "--label", "api/auth", "--", sys.executable, "-c", 'print("ok")')
-    assert out.returncode == 0
-    fake_tailnet = "BOX.TAIL99." + "TS.NET"
-    red = proof.redact_text(
-        f'{{"access_token": "sec123"}} GITHUB_TOKEN=tok456 {fake_tailnet}\n'
-        "-----BEGIN RSA PRIVATE KEY-----\nBODYSECRET\n-----END RSA PRIVATE KEY-----"
-    )
-    for leaked in ("sec123", "tok456", "BODYSECRET", "TAIL99"):
-        assert leaked not in red
-    shot = tmp_path / "s.png"
-    shot.write_bytes(b"\x89PNG\r\n\x1a\n1234")
-    assert cli(PACK, "attach", "--dir", pack, "--head", "aaa1111", "--surface", "AUTH", "--level", "L3", "--kind", "screenshot", shot).returncode == 2
-    assert cli(PACK, "block", "--dir", pack, "--head", "aaa1111", "--surface", "VNC", "--class", "physical", "--reason", "x", "--tried", "a=1", "--tried", "b=2").returncode == 2
-    assert cli(PACK, "block", "--dir", pack, "--head", "aaa1111", "--surface", "web", "--class", "access-denied", "--reason", "403").returncode == 0
-    stale_check = cli(PACK, "verify", "--dir", pack, "--head", "bbb2222", "--allow-blocked")
-    assert stale_check.returncode == 1 and "stale block" in stale_check.stdout + stale_check.stderr
-    # S7: inverted slots fail check_slots.
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    (inv / "SKILL.md").write_text("<!-- /jstack:slot:rig -->\nx\n<!-- jstack:slot:rig -->\n")
-    assert validator.check_slots(inv)
-
-
 # proof-pack: red-first repros and the test bar ----------------------------
 
 

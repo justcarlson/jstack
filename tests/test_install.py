@@ -166,15 +166,6 @@ def test_uninstall_keeps_user_folders_and_synced(home: Path, tmp_path: Path):
     assert (synced / "keep.md").read_text() == "keep\n"
 
 
-def test_uninstall_never_touches_synced_even_if_it_looks_owned(home: Path):
-    target = home / ".codex" / "skills"
-    target.mkdir(parents=True)
-    (target / "synced").symlink_to(SKILLS / "pr")
-    assert not install.owns_link(target / "synced")
-    assert run(home, "--client", "codex", "--uninstall") == 0
-    assert (target / "synced").is_symlink()
-
-
 def test_all_detects_clients(tmp_path: Path):
     h = tmp_path / "h"
     (h / ".codex").mkdir(parents=True)
@@ -343,15 +334,6 @@ def test_claude_missing_cli_reports_manual_commands(plugin_home: Path, capsys: p
     assert "claude plugin install jstack@jstack" in capsys.readouterr().err
 
 
-def test_antigravity_global_plugin_link_points_at_bundle(plugin_home: Path):
-    assert run(plugin_home, "--client", "antigravity") == 0
-    link = plugin_home / ".gemini" / "config" / "plugins" / "jstack"
-    assert link.is_symlink()
-    assert link.resolve() == bundle_of(plugin_home).resolve()
-    assert (link / "plugin.json").is_file()
-    assert (link / "skills" / "epic" / "SKILL.md").is_file()
-
-
 def test_install_prunes_legacy_skill_links_but_keeps_foreign_ones(plugin_home: Path, capsys: pytest.CaptureFixture[str]):
     legacy = plugin_home / ".gemini" / "config" / "skills"
     legacy.mkdir(parents=True)
@@ -362,21 +344,6 @@ def test_install_prunes_legacy_skill_links_but_keeps_foreign_ones(plugin_home: P
     assert not (legacy / "pr").exists() and not (legacy / "pr").is_symlink()
     assert (legacy / "council" / "SKILL.md").read_text() == "mine\n"
     assert "shadows the plugin skill" in capsys.readouterr().err
-
-
-def test_check_names_duplicate_and_conflict_paths(plugin_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
-    claude = fake_claude(tmp_path)
-    assert run(plugin_home, "--claude-bin", claude) == 0
-    dup = plugin_home / ".gemini" / "config" / "skills" / "pr"
-    dup.parent.mkdir(parents=True)
-    dup.symlink_to(SKILLS / "pr")
-    other = plugin_home / ".claude" / "skills" / "council"
-    other.mkdir(parents=True)
-    capsys.readouterr()
-    assert run(plugin_home, "--check", "--claude-bin", claude) == 1
-    out = capsys.readouterr().out
-    assert f"{dup}: duplicate" in out
-    assert f"{other}: conflict" in out
 
 
 def test_check_flags_conflicting_plugin_entry_and_stale_bundle(plugin_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):

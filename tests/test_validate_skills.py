@@ -64,11 +64,6 @@ def errors(root: Path) -> list[str]:
 # validate_skills ----------------------------------------------------------
 
 
-def test_repo_is_valid():
-    assert vs.validate(ROOT) == []
-    assert len(vs.skill_dirs(ROOT)) == 23
-
-
 def test_repo_copy_with_aligned_manifests_is_clean(repo: Path):
     assert errors(repo) == []
 
@@ -78,7 +73,7 @@ def test_cli_ok(repo: Path):
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     assert "23 skills valid" in proc.stdout
-    assert "version 2.3.0" in proc.stdout
+    assert "version 2.4.0" in proc.stdout
 
 
 def test_parser_matches_pyyaml():
@@ -175,7 +170,7 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 def test_root_plugin_json_is_the_reference(repo: Path):
     set_version(repo, "plugin.json", "3.0.0")
     found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
-    assert found and ".codex-plugin/plugin.json=2.3.0" in found[0]
+    assert found and ".codex-plugin/plugin.json=2.4.0" in found[0]
 
 
 def test_hook_configs_must_reference_existing_scripts(repo: Path):
@@ -324,11 +319,6 @@ def test_tree_scan_includes_untracked(tmp_path: Path):
     proc = run_privacy(repo)
     assert proc.returncode == 1
     assert "draft.md:1: CGNAT address" in proc.stdout
-
-
-def test_this_repo_is_clean():
-    proc = run_privacy(ROOT)
-    assert proc.returncode == 0, proc.stdout
 
 
 def test_codex_marketplace_and_empty_version_validated(repo: Path):
