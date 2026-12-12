@@ -51,7 +51,7 @@ usage() { sed -n '2,42p' "$0" >&2; exit 2; }
 channel_ok() { [[ $1 == "stable" || $1 == "edge" ]] || { echo "omarchy-vm: channel is stable or edge, not $1" >&2; exit 2; }; }
 
 # Cached versions of a channel other than $2: stale or partial downloads.
-stray_dirs() { find "$cache/$1" -mindepth 1 -maxdepth 1 ! -name "$2" ! -name current; }
+stray_dirs() { [[ -d $cache/$1 ]] || return 0; find "$cache/$1" -mindepth 1 -maxdepth 1 ! -name "$2" ! -name current; }
 
 disk_ok() { (cd "$1" && echo "$(jq -r .vm.sha256 latest.json)  base.qcow2" | sha256sum -c --quiet - 2>/dev/null); }
 
@@ -89,7 +89,7 @@ fetch() {
 image_current() {
   local dir=$cache/$1/current
   [[ -s $dir/latest.json && -s $dir/base.qcow2 ]] &&
-    [[ $(jq -r '.version, .vm.sha256' "$dir/latest.json") == "$(jq -r '.version, .vm.sha256' <<<"$2")" ]]
+    [[ $(jq -r '.version, .vm.sha256' "$dir/latest.json" 2>/dev/null) == "$(jq -r '.version, .vm.sha256' <<<"$2")" ]]
 }
 
 image_dir() {
@@ -130,7 +130,7 @@ check() {
 
   yml=$(curl -fsS --retry 2 --connect-timeout 5 --max-time 20 "$upstream_yml") ||
     { echo "omarchy-vm: check failed: cannot fetch $upstream_yml" >&2; exit 1; }
-  refs=$(grep -oE '/(stable|edge)/latest\.json' <<<"$yml" | sort -u | tr '
+  refs=$(grep -v '^[[:space:]]*#' <<<"$yml" | grep -oE '/(stable|edge)/latest\.json' | sort -u | tr '
 ' ' ') || true
   [[ $refs == "/$ci/latest.json " ]] ||
     { echo "omarchy-vm: check failed: upstream CI fetches '${refs:-no channel}', expected /$ci/latest.json; update this skill" >&2; exit 1; }

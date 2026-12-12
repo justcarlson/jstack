@@ -19,13 +19,11 @@ sha = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args) -> None:
-        pass
+    log_message = lambda self, *args: None  # noqa: E731
 
 
 @pytest.fixture
 def env(tmp_path: Path):
-    """Yields (publish, vm, stable cache, site root); `vm(*args, **env)` runs the script."""
     root, bin_dir = tmp_path / "site", tmp_path / "bin"
     root.mkdir()
     bin_dir.mkdir()
@@ -35,22 +33,21 @@ def env(tmp_path: Path):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
-    (root / "test.yml").write_text('run: curl "$SITE/stable/latest.json"\n')
+    (root / "test.yml").write_text('# note: not /edge/latest.json\nrun: curl "$SITE/stable/latest.json"\n')
 
     def publish(version: str, disk_sha: str | None = None) -> None:
         folder = root / "stable" / version
         (folder / "unpacked").mkdir(parents=True, exist_ok=True)
-        (folder / "base.qcow2").write_bytes(f"disk {version}".encode())
+        disk = f"disk {version}".encode()
+        (folder / "base.qcow2").write_bytes(disk)
         for name, data in FILES.items():
             (folder / "unpacked" / name).write_bytes(data)
         (folder / "unpacked" / "SHA256SUMS").write_text("".join(f"{sha(d)}  {n}\n" for n, d in FILES.items()))
-        vm = {"url": f"{url}/stable/{version}/base.qcow2", "unpacked": f"{url}/stable/{version}/unpacked/",
-              "sha256": disk_sha or sha(f"disk {version}".encode()), "unpacked_files": [*FILES, "SHA256SUMS"]}
-        (root / "stable" / "latest.json").write_text(json.dumps({"version": version, "omarchy_version": version, "vm": vm}))
+        vm_meta = {"url": f"{url}/stable/{version}/base.qcow2", "unpacked": f"{url}/stable/{version}/unpacked/", "sha256": disk_sha or sha(disk), "unpacked_files": [*FILES, "SHA256SUMS"]}
+        (root / "stable" / "latest.json").write_text(json.dumps({"version": version, "omarchy_version": version, "vm": vm_meta}))
 
     base = {k: v for k, v in os.environ.items() if not k.startswith("OMARCHY_")}
-    base.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", OMARCHY_VM_CACHE=str(tmp_path / "cache"),
-                OMARCHY_VM_SITE=url, OMARCHY_UPSTREAM_TEST_YML=f"{url}/test.yml")
+    base.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", OMARCHY_VM_CACHE=str(tmp_path / "cache"), OMARCHY_VM_SITE=url, OMARCHY_UPSTREAM_TEST_YML=f"{url}/test.yml")
 
     def vm(*args: str, **extra: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(VM), *args], env={**base, **extra}, capture_output=True, text=True, check=False)
@@ -85,10 +82,11 @@ def test_path_fetches_newer_image_and_survives_outage(env):
     assert vm("path", OMARCHY_VM_OFFLINE="1", **down).stderr == ""
 
 
-def test_check_passes_fails_and_refreshes(env):
-    publish, vm, stable, _ = env
+def test_check_enforces_cache_and_upstream_channel(env):
+    publish, vm, stable, root = env
     publish("1.0")
-    assert vm("check", "--no-kvm").returncode == 1  # nothing cached yet
+    missing = vm("check", "--no-kvm")
+    assert missing.returncode == 1 and "find:" not in missing.stderr
     assert vm("check", "--no-kvm", "--refresh").returncode == 0 and vm("check", "--no-kvm").returncode == 0
     (stable / "old").mkdir()
     assert "unpruned" in vm("check", "--no-kvm").stderr
@@ -97,11 +95,6 @@ def test_check_passes_fails_and_refreshes(env):
     stale = vm("check", "--no-kvm")
     assert stale.returncode == 1 and "1.1" in stale.stderr
     assert vm("check", "--no-kvm", "--refresh").returncode == 0 and os.readlink(stable / "current") == "1.1"
-
-
-def test_check_fails_when_upstream_ci_changes_channel(env):
-    publish, vm, _, root = env
-    publish("1.0")
     (root / "test.yml").write_text('run: curl "$SITE/edge/latest.json"\n')
     switched = vm("check", "--no-kvm", "--refresh")
     assert switched.returncode == 1 and "/edge/latest.json" in switched.stderr

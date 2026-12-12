@@ -166,6 +166,15 @@ def test_uninstall_keeps_user_folders_and_synced(home: Path, tmp_path: Path):
     assert (synced / "keep.md").read_text() == "keep\n"
 
 
+def test_uninstall_never_touches_synced_even_if_it_looks_owned(home: Path):
+    target = home / ".codex" / "skills"
+    target.mkdir(parents=True)
+    (target / "synced").symlink_to(SKILLS / "pr")
+    assert not install.owns_link(target / "synced")
+    assert run(home, "--client", "codex", "--uninstall") == 0
+    assert (target / "synced").is_symlink()
+
+
 def test_all_detects_clients(tmp_path: Path):
     h = tmp_path / "h"
     (h / ".codex").mkdir(parents=True)
@@ -346,6 +355,21 @@ def test_install_prunes_legacy_skill_links_but_keeps_foreign_ones(plugin_home: P
     assert "shadows the plugin skill" in capsys.readouterr().err
 
 
+def test_check_names_duplicate_and_conflict_paths(plugin_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    claude = fake_claude(tmp_path)
+    assert run(plugin_home, "--claude-bin", claude) == 0
+    dup = plugin_home / ".gemini" / "config" / "skills" / "pr"
+    dup.parent.mkdir(parents=True)
+    dup.symlink_to(SKILLS / "pr")
+    other = plugin_home / ".claude" / "skills" / "council"
+    other.mkdir(parents=True)
+    capsys.readouterr()
+    assert run(plugin_home, "--check", "--claude-bin", claude) == 1
+    out = capsys.readouterr().out
+    assert f"{dup}: duplicate" in out
+    assert f"{other}: conflict" in out
+
+
 def test_check_flags_conflicting_plugin_entry_and_stale_bundle(plugin_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     claude = fake_claude(tmp_path)
     foreign = plugin_home / ".gemini" / "config" / "plugins" / "jstack"
@@ -380,11 +404,9 @@ def test_uninstall_removes_plugin_links_claude_and_bundle(plugin_home: Path, tmp
     claude = fake_claude(tmp_path)
     assert run(plugin_home, "--claude-bin", claude) == 0
     link = plugin_home / ".gemini" / "config" / "plugins" / "jstack"
-    assert run(plugin_home, "--client", "claude", "--uninstall", "--claude-bin", claude) == 0
-    assert (link / "plugin.json").is_file()
+    assert link.is_symlink() and link.resolve() == bundle_of(plugin_home).resolve() and (link / "skills" / "epic" / "SKILL.md").is_file()
+    assert run(plugin_home, "--client", "claude", "--uninstall", "--claude-bin", claude) == 0 and (link / "plugin.json").is_file()
     assert run(plugin_home, "--uninstall", "--claude-bin", claude) == 0
-    assert not link.is_symlink()
-    assert not bundle_of(plugin_home).exists()
-    assert not install.claude_registered(plugin_home)
+    assert not link.is_symlink() and not bundle_of(plugin_home).exists() and not install.claude_registered(plugin_home)
 
 
