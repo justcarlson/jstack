@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,7 @@ def repo(tmp_path: Path) -> Path:
     dst = tmp_path / "repo"
     for rel in ("skills", ".agents", ".claude-plugin", ".codex-plugin", ".github/workflows", "scripts", "hooks", "rules"):
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
-    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json"):
+    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json", "ENFORCEMENT.md"):
         (dst / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst / rel)
     return dst
@@ -64,7 +65,7 @@ def errors(root: Path) -> list[str]:
 
 def test_cli_ok(repo: Path):
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)], capture_output=True, text=True, check=False)
-    assert proc.returncode == 0 and "23 skills valid" in proc.stdout and "version 2.4.0" in proc.stdout, proc.stderr
+    assert proc.returncode == 0 and "25 skills valid" in proc.stdout and "version 2.5.0" in proc.stdout, proc.stderr
 
 
 def test_parser_matches_pyyaml():
@@ -80,26 +81,35 @@ def test_parser_rejects(fm: str):
         vs.parse_frontmatter(fm)
 
 
-def test_missing_frontmatter(repo: Path):
-    (repo / "skills/pr/SKILL.md").write_text("# no frontmatter\n")
-    assert any("frontmatter" in e for e in errors(repo))
+def rewrite(fn):
+    return lambda p: p.write_text(fn(p.read_text() if p.exists() else ""))
 
 
-def test_name_must_match_folder(repo: Path):
-    p = repo / "skills/pr/SKILL.md"
-    p.write_text(p.read_text().replace("name: pr", "name: prs", 1))
-    assert any("must equal folder" in e for e in errors(repo))
+CARD = "skills/principles/references/smallest-change.md"
+BROKEN = [
+    ("skills/pr/SKILL.md", rewrite(lambda t: "# no frontmatter\n"), "frontmatter"),
+    ("skills/pr/SKILL.md", rewrite(lambda t: t.replace("name: pr", "name: prs", 1)), "must equal folder"),
+    ("skills/council/SKILL.md", rewrite(lambda t: '---\nname: council\ndescription: ""\n---\nbody\n'), "non-empty"),
+    ("skills/pr/alias.md", lambda p: p.symlink_to(p.parent / "SKILL.md"), "symlinks are not allowed"),
+    ("skills/council/SKILL.md", rewrite(lambda t: t + "\nSee [pr](../pr/SKILL.md).\n"), "leaves skills/council/"),
+    ("hooks/stop-proof-guard.py", Path.unlink, "stop-proof-guard.py"),
+    (".github/workflows/ci.yml", rewrite(lambda t: t.replace("skills/pr/scripts/check-pr-body.py", "elsewhere.py")), "PR-body lint"),
+    ("size-budget.json", rewrite(lambda t: t.replace('"body_bytes": 6144', '"body_bytes": 99999')), "caps.body_bytes must be 6144"),
+    ("size-budget.json", rewrite(lambda t: re.sub(r'"total_description_bytes": \d+', '"total_description_bytes": 100', t)), "> ratchet 100"),
+    ("size-budget.json", rewrite(lambda t: re.sub(r'"total_description_bytes": \d+', '"total_description_bytes": 99999', t)), "total_description_bytes shrank"),
+    (CARD, rewrite(lambda t: t + "- one more line\n" * 12), "a card is at most 20"),
+    (CARD, rewrite(lambda t: t.replace("Counter-signal:", "Except:")), "missing ['Counter-signal:']"),
+    ("skills/principles/references/orphan.md", rewrite(lambda t: "# O\nApply when: x\nCheck: y\nCounter-signal: z\n"), "links it 0 times"),
+    ("rules/AGENTS.md", rewrite(lambda t: t + "- Always hum.\n"), "'Always hum.' has 0 rows"),
+    ("ENFORCEMENT.md", rewrite(lambda t: t.replace("hooks/stop-proof-guard.py", "hooks/gone.py")), "hooks/gone.py, which does not exist"),
+    ("ENFORCEMENT.md", rewrite(lambda t: t + "| Stale rule | judgment | x |\n"), "'Stale rule' matches no"),
+]
 
 
-def test_empty_description(repo: Path):
-    p = repo / "skills/council/SKILL.md"
-    p.write_text("---\nname: council\ndescription: \"\"\n---\nbody\n")
-    assert any("non-empty" in e for e in errors(repo))
-
-
-def test_symlink_rejected(repo: Path):
-    (repo / "skills/pr/alias.md").symlink_to(repo / "skills/pr/SKILL.md")
-    assert any("symlinks are not allowed" in e for e in errors(repo))
+@pytest.mark.parametrize(("rel", "mutate", "message"), BROKEN)
+def test_validator_rejects(repo: Path, rel: str, mutate, message: str):
+    mutate(repo / rel)
+    assert any(message in e for e in errors(repo)), errors(repo)
 
 
 def test_link_escape_rejected(repo: Path):
@@ -108,12 +118,6 @@ def test_link_escape_rejected(repo: Path):
         p.write_text(p.read_text() + f"\n{link}\n")
     errs = errors(repo)
     assert any("leaves skills/council/" in e for e in errs) and any("references/full-auto.md" in e and "leaves skills/epic/" in e for e in errs)
-
-
-def test_link_to_non_dependency_sibling_rejected(repo: Path):
-    p = repo / "skills/council/SKILL.md"
-    p.write_text(p.read_text() + "\nSee [pr](../pr/SKILL.md).\n")
-    assert any("leaves skills/council/" in e for e in errors(repo))
 
 
 def test_link_to_declared_dependency_allowed():
@@ -152,18 +156,7 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 def test_root_plugin_json_is_the_reference(repo: Path):
     set_version(repo, "plugin.json", "3.0.0")
     found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
-    assert found and ".codex-plugin/plugin.json=2.4.0" in found[0]
-
-
-def test_hook_configs_must_reference_existing_scripts(repo: Path):
-    (repo / "hooks" / "stop-proof-guard.py").unlink()
-    assert any("stop-proof-guard.py" in e for e in errors(repo))
-
-
-def test_ci_must_run_pr_body_script(repo: Path):
-    p = repo / ".github/workflows/ci.yml"
-    p.write_text(p.read_text().replace("skills/pr/scripts/check-pr-body.py", "elsewhere.py"))
-    assert any("PR-body lint" in e for e in errors(repo))
+    assert found and ".codex-plugin/plugin.json=2.5.0" in found[0]
 
 
 # size budget --------------------------------------------------------------
@@ -184,14 +177,6 @@ def test_shrink_requires_ratchet(repo: Path):
     p.write_text(p.read_text()[:-10])
     assert any("pr.body_bytes shrank" in e for e in errors(repo))
     assert vs.main(["--root", str(repo), "--write-budget"]) == 0 and errors(repo) == []
-
-
-def test_caps_cannot_be_raised(repo: Path):
-    p = repo / "size-budget.json"
-    data = json.loads(p.read_text())
-    data["caps"]["body_bytes"] = 99999
-    p.write_text(json.dumps(data))
-    assert any("caps.body_bytes must be 6144" in e for e in errors(repo))
 
 
 # check_privacy ------------------------------------------------------------
