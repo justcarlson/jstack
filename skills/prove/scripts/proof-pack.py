@@ -574,7 +574,8 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
             dest = tree / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(args.repo / rel, dest)
-        missing = [a for a in argv[1:] if not a.startswith("-") and in_repo(args.repo, a) and not (tree / a).exists()]
+        paths = [a.partition("::")[0] for a in argv[1:] if not a.startswith("-")]
+        missing = [p for p in paths if in_repo(args.repo, p) and not (tree / p).exists()]
         if missing:
             print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
             return 2
@@ -717,7 +718,7 @@ def order_key(rec: dict) -> tuple[int, str]:
 def step_problems(pack: Pack, step: dict) -> list[str]:
     problems: list[str] = []
     if step.get("expect_fail"):
-        if step.get("exit_code") in (0, None) or step.get("timed_out") or step.get("error"):
+        if not failed_for_real(step):
             problems.append(f"step {step['id']} ({step['label']}): expected a failure but exit was {step.get('exit_code')}")
     elif step.get("exit_code") != 0:
         problems.append(f"step {step['id']} ({step['label']}) exited {step.get('exit_code')}")

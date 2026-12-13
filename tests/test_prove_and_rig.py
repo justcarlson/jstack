@@ -531,6 +531,8 @@ def test_expect_fail_run_passes_only_when_the_command_fails(work: Path):
     assert fixed.returncode != 0
     ver = pp(work, "verify")
     assert ver.returncode == 1 and "expected a failure" in ver.stderr
+    assert pp(work, "run", "--expect-fail", "--label", "gone", "--", "sh", "-c", "no-such-cmd-xyz").returncode != 0
+    assert "(gone): expected a failure but exit was 127" in pp(work, "verify").stderr
 
 
 def test_replay_guard_needs_a_past_failure_and_a_head_pass(work: Path):
@@ -543,7 +545,7 @@ def test_replay_guard_needs_a_past_failure_and_a_head_pass(work: Path):
     head, check = head_of(work), [sys.executable, "check.py"]
     pp(work, "init", "--task", "guard", "--level", "L1", "--visibility", "public", "--guard", head=head)
     assert "guard: a new check" in pp(work, "verify", head=head).stderr
-    assert "lacks check.py" in pp(work, "replay", "--commit", "HEAD~1", "--", *check, head=head).stderr
+    assert "lacks check.py" in pp(work, "replay", "--commit", "HEAD~1", "--", sys.executable, "check.py::t", head=head).stderr
     assert pp(work, "replay", "--commit", "HEAD~1", "--overlay", "check.py", "--", *check, head=head).returncode == 0
     pp(work, "run", "--label", "check", "--", *check, head=head)
     assert pp(work, "verify", head=head).returncode == 0
