@@ -64,7 +64,7 @@ def test_resolve_is_transitive():
     assert install.resolve(["file-pr"]) == ["babysit-pr", "file-pr", "leaving-pr-comments"]
     assert install.resolve(["babysit-pr"]) == ["babysit-pr", "leaving-pr-comments"]
     assert install.resolve(["modernize"]) == ["leaving-pr-comments", "modernize"]
-    assert install.resolve(["hindsight-setup"]) == ["hindsight", "hindsight-setup", "principles"]
+    assert install.resolve(["hindsight-setup"]) == ["hindsight", "hindsight-setup", "principles", "prove"]
     assert install.resolve(["full-stop"], with_deps=False) == ["full-stop"]
     epic = install.resolve(["epic"])
     assert {"full-send", "prove", "council", "hindsight", "t3-launch-worktrees", "pr"} <= set(epic)

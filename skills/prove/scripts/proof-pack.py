@@ -487,8 +487,8 @@ def execute(pack: Pack, argv: list[str], cwd: Path | None, timeout: int, log_nam
 
 
 def failed_for_real(rec: dict) -> bool:
-    """A non-zero exit that is not a timeout, a missing command or a missing git history."""
-    return rec.get("exit_code") not in (0, None) and not rec.get("timed_out") and not rec.get("error") and not rec.get("needs_git")
+    """A non-zero exit that is not a timeout, a missing command (126, 127) or a missing git history."""
+    return rec.get("exit_code") not in (0, None, 126, 127) and not rec.get("timed_out") and not rec.get("error") and not rec.get("needs_git")
 
 
 def command_argv(raw: list[str], name: str) -> list[str] | None:
@@ -536,6 +536,13 @@ def overlay_path(repo: Path, rel: str) -> Path | None:
     return path if not Path(rel).is_absolute() and top in path.parents and path.is_file() else None
 
 
+def in_repo(repo: Path, arg: str) -> bool:
+    try:
+        return overlay_path(repo, arg) is not None
+    except (OSError, ValueError):
+        return False
+
+
 def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
     data = pack.load()
     argv = command_argv(args.cmd, "replay")
@@ -567,6 +574,10 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
             dest = tree / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(args.repo / rel, dest)
+        missing = [a for a in argv[1:] if not a.startswith("-") and in_repo(args.repo, a) and not (tree / a).exists()]
+        if missing:
+            print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
+            return 2
         seq = len(data.setdefault("replays", [])) + 1
         rec, text = execute(pack, argv, tree, args.timeout, f"r{seq:03d}-replay-{commit[:12]}", git_head(args.repo, args.head))
     if NEEDS_GIT.search(text):

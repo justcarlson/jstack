@@ -68,7 +68,7 @@ DEPS: dict[str, tuple[str, ...]] = {
     ),
     "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send", "distill"),
     "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
-    "hindsight": ("principles",),
+    "hindsight": ("principles", "prove"),
     "hindsight-setup": ("hindsight",),
     "no-prose": ("principles", "prove", "council"),
     "jstack-setup": ("prove",),
