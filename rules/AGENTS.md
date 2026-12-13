@@ -2,6 +2,7 @@
 
 Always on while the jstack plugin is enabled.
 
+- When the user says to ship a change, carry it through proof, review and merge. Reuse prior approvals. Ask only for a missing decision or permission that blocks the next step. A failed check calls for a fix and a rerun.
 - Merge a ready PR in a repo you own with `gh pr merge --squash`, only after required CI (`ci-ok`), `proof-pack.py verify`, `check-pr-body.py` and a cross-family review pass.
 - Never push to `main` or `master`. Push a feature branch and open a PR.
 - Never edit GitHub rulesets or branch protection from an agent session.
