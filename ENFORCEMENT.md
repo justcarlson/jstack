@@ -3,6 +3,7 @@
 Maps each bullet in `rules/AGENTS.md` to the code that enforces it.
 `scripts/validate_skills.py` fails when a bullet has no row, a row matches no
 bullet, or an enforcer path does not exist.
+It lives outside `rules/` so plugin clients do not load it as an always-on rule.
 
 Claude Code and Antigravity load the jstack hooks. Codex and OpenCode get only
 the skill links, so a hook rule stays in prose too: `hook + prose`.

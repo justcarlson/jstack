@@ -40,7 +40,7 @@ def repo(tmp_path: Path) -> Path:
     dst = tmp_path / "repo"
     for rel in ("skills", ".agents", ".claude-plugin", ".codex-plugin", ".github/workflows", "scripts", "hooks", "rules"):
         shutil.copytree(ROOT / rel, dst / rel, symlinks=True)
-    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json"):
+    for rel in ("README.md", "size-budget.json", "plugin.json", "hooks.json", "ENFORCEMENT.md"):
         (dst / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst / rel)
     return dst
@@ -101,8 +101,8 @@ BROKEN = [
     (CARD, rewrite(lambda t: t.replace("Counter-signal:", "Except:")), "missing ['Counter-signal:']"),
     ("skills/principles/references/orphan.md", rewrite(lambda t: "# O\nApply when: x\nCheck: y\nCounter-signal: z\n"), "links it 0 times"),
     ("rules/AGENTS.md", rewrite(lambda t: t + "- Always hum.\n"), "'Always hum.' has 0 rows"),
-    ("rules/ENFORCEMENT.md", rewrite(lambda t: t.replace("hooks/stop-proof-guard.py", "hooks/gone.py")), "hooks/gone.py, which does not exist"),
-    ("rules/ENFORCEMENT.md", rewrite(lambda t: t + "| Stale rule | judgment | x |\n"), "'Stale rule' matches no"),
+    ("ENFORCEMENT.md", rewrite(lambda t: t.replace("hooks/stop-proof-guard.py", "hooks/gone.py")), "hooks/gone.py, which does not exist"),
+    ("ENFORCEMENT.md", rewrite(lambda t: t + "| Stale rule | judgment | x |\n"), "'Stale rule' matches no"),
 ]
 
 

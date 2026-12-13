@@ -4,7 +4,7 @@ Use this only for judgment prose that survived step 3. It is manual and live. Ne
 
 ## Pre-register
 
-Write the prune rule before any run, in the proof packet (`proof-pack.py note`). For example: "Delete the section if arm C scores within one point of arm A on every scenario." Do not change the rule after you see results.
+Write the prune rule to a file before any run and add it to the proof packet with `proof-pack.py attach`. For example: "Delete the section if arm C scores within one point of arm A on every scenario." Do not change the rule after you see results.
 
 ## Arms
 

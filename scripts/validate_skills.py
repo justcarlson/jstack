@@ -16,7 +16,7 @@ Checks:
 - description and body sizes stay within size-budget.json, and the total of all
   descriptions stays at its ratchet;
 - each principles card stays small, keeps its shape and is linked once from the index;
-- every rules/AGENTS.md bullet has a row in rules/ENFORCEMENT.md that names an
+- every rules/AGENTS.md bullet has a row in ENFORCEMENT.md that names an
   enforcer path that exists, or says `judgment`.
 
 Run with --write-budget to regenerate size-budget.json from the current tree.
@@ -305,7 +305,7 @@ def check_cards(root: Path) -> list[str]:
     return errors
 
 
-ENFORCEMENT = "rules/ENFORCEMENT.md"
+ENFORCEMENT = "ENFORCEMENT.md"
 BACKTICK = re.compile(r"`([^`\n]+)`")
 
 

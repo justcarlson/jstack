@@ -18,7 +18,7 @@ Each byte of always-on text costs every turn of every session. A rule in prose o
    - Delete restatements.
    - For each enforceable claim, write the enforcer. Prove it with `proof-pack.py init --guard` and `replay` on a real past commit that broke the rule (see `principles` card `encode-lessons-in-structure`). Then delete the prose.
    - Keep a security or ops guardrail in prose until its enforcer runs in **every** client that loads the prose. A hook that one client runs does not cover a client that only reads the text. Mark that row `hook + prose`.
-   - Record each claim in a rule-to-enforcer table, such as `rules/ENFORCEMENT.md`, with the enforcer path or `judgment`. Make the validator fail when a rule has no row or a row names a missing path.
+   - Record each claim in a rule-to-enforcer table, such as `ENFORCEMENT.md`, with the enforcer path or `judgment`. Make the validator fail when a rule has no row or a row names a missing path.
 4. **Ablate what survives.** Only if judgment prose is still large, test whether it changes behavior. Follow [ablation](references/ablation.md). Keep text that wins; delete text that does not.
 5. **Report.** Give bytes before and after for each file, the rule-to-enforcer table, the replay ids from the proof packet, and each claim you kept with its reason.
 
