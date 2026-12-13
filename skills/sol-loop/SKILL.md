@@ -5,7 +5,7 @@ description: Use when the user says "sol loop".
 
 # sol-loop
 
-Review code in a loop with OpenAI's GPT Sol, before or after a PR.
+Review code before or after a PR with a reviewer from another model family.
 Decline feedback by default: fix only verified bugs on the intended path.
 
 ## Budget
@@ -38,40 +38,26 @@ one diff command all rounds. State intent and out-of-scope in 1-2 sentences.
 Run covering checks; send no broken code. Before round 1 run
 `proof-pack.py baseline --base <ref>` (e.g. `origin/main`).
 
-## 2. Start Sol
+## 2. Start a reviewer
 
-In T3, resolve the latest Sol via `orchestrator_capabilities` (or the one the
-user named; never hardcode an ID) and run each round with a fresh `delegate_task`
+Honor the requested reviewer and local routing rules. In T3 resolve exact IDs
+with `orchestrator_capabilities`. For clean commits, use the
+[brief builder](../prove/scripts/review-context/README.md) with `--mode sol-loop`
+to prepare `target` and `task`. Pass those fields to a fresh `delegate_task` per round
 (`role: "review"`, `mode: "async"`, new `clientRequestId`), never
-`t3_thread_send`, `create_threads`, or `t3_thread_launch`. Outside T3, use a
-native Sol subagent. If no route runs Sol, report the blocker; never substitute.
+`t3_thread_send`, `create_threads` or `t3_thread_launch`. Outside T3 use a
+native reviewer. Report an unavailable model. Never silently substitute.
 Record the verdict in the PR body `## Review ledger`, which `check-pr-body.py`
 reads.
 
 Do not edit scoped files while review runs; wait without polling. Timeout,
 error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify
-stop, restart with the ledger. On a missing verdict after Sol awaited a check,
+stop, restart with the ledger. On a missing verdict after the reviewer awaited a check,
 run it and send the unused narrow confirm; else start the next round or stop.
 
-Round 1 brief (T3 children get no history):
-
-```
-Review only. Do not edit, commit, push, comment on PRs, or start subagents.
-Repo: <abs path> Base: <sha> Scratch: <dir outside repo> Intent: <intent> Out of scope: <scope> Checks: <results>
-Proof: <packet path>
-See: git diff <base> [-- <paths>]; git status --short (read untracked).
-Read surrounding code for real bugs, broken callers, and intent mismatch.
-Emit ONLY [blocker] or [should]; zero nit, minor, low, optional, or
-post-APPROVE lines (emitting any nit or inflating style/guard bait to [should]
-is a review failure). Flag code intent does not need.
-Missing, stale, or mocked proof of testable behavior: blocker. Added tests that
-fail prove's test bar (references/test-bar.md): should, or blocker if they stand
-in for proof. Save any repro script in Scratch (the only writable dir) and give
-its path. blocker = intended case wrong. should = real bug callers hit here.
-Reply:
-VERDICT: APPROVE or CHANGES
-S1 [blocker|should] <file>:<line> <claim>. Fix: <suggestion>. Repro: <path or none> (stable ids)
-```
+For dirty trees or when the helper cannot run, use the
+[manual brief](references/review-brief.md). Keep untracked paths in scope.
+A failed proof or a model mismatch still blocks the review.
 
 ## 3. Answer findings
 
@@ -102,10 +88,11 @@ to pass a ledger check.
 ## 4. Next round
 
 Start one only if budget remains and a verified blocker or should is open,
-behavior code changed, or approval misses the current behavior diff. Send the
-round 1 brief, the ledger (`fixed:` / `disagree:` / `declined:` + evidence and
-repro paths), the same base diff, and the change since last round. Sol checks
-open ids and changes: `resolved` or `still open: <reason>`.
+behavior code changed, or approval misses the current behavior diff. Send the same stable review rules, the base and previous head IDs, the
+current head, a pointer to the verified proof packet, and the ledger path.
+Use `--previous` and `--ledger` with the builder. Reviewers read the delta and
+open findings first, then the base comparison as needed. Never paste entire
+diffs or transcripts into the handoff. Report `resolved` or `still open: <reason>`.
 
 ## 5. Stop and ship
 
@@ -118,7 +105,7 @@ Push only after agreement, if asked. Before `gh pr create` or a `gh pr edit`
 that updates `## Review ledger`, run the `pr` skill's `scripts/check-pr-body.py`.
 Add above the model blurb:
 
-`Reviewed with sol-loop: <N> rounds with <model>. Sol verdict: approved at <short sha>`.
+`Reviewed with sol-loop: <N> rounds with <model>. Reviewer verdict: approved at <short sha>`.
 
 Add `plus <M> narrow confirmation(s)` after `rounds` if any ran; `on <effort>`
 only if verified.

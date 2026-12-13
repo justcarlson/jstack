@@ -24,10 +24,13 @@ In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 the harness's subagent tools. If a selected or named member is unavailable,
 report it instead of substituting.
 
-Give each delegate the user's request as given, including any lead the user
-offers, and the context it needs: the diff or files, the intent, the scope,
-and check results. Include the `proof-pack.py` packet path and its artifacts
-when proof exists. For review or feedback, keep their work read-only. Tell
+Give each reviewer the same task and independent access to the checkout.
+Use the [brief builder](../prove/scripts/review-context/README.md) for each
+eligible cross-family code reviewer with `--mode council`. Keep the review rules first and identical.
+Append the user's exact request, scope and relevant constraints once per
+delegate. Reference local files, commit IDs and proof artifacts by path.
+Do not inline transcripts, patches or logs. When reviewers lack access, supply
+only the relevant excerpts. For review or feedback, keep their work read-only. Tell
 each delegate not to start subagents or delegates of its own. Collect their
 responses and summarize the useful findings, disagreements, and recommended
 next steps.

@@ -44,6 +44,8 @@ COPY_IGNORE = ("__pycache__", "*.py[cod]", ".DS_Store")
 
 # Sibling skills each skill calls. Resolved transitively.
 DEPS: dict[str, tuple[str, ...]] = {
+    "sol-loop": ("prove",),
+    "council": ("prove",),
     "full-send": ("sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"),
     "full-stop": ("full-send",),
     "file-pr": ("babysit-pr", "leaving-pr-comments"),
