@@ -1,0 +1,20 @@
+# jstack rule enforcement
+
+Maps each bullet in `rules/AGENTS.md` to the code that enforces it.
+`scripts/validate_skills.py` fails when a bullet has no row, a row matches no
+bullet, or an enforcer path does not exist.
+
+Claude Code and Antigravity load the jstack hooks. Codex and OpenCode get only
+the skill links, so a hook rule stays in prose too: `hook + prose`.
+
+| Rule | Enforcer | Note |
+| --- | --- | --- |
+| When the user says to ship a change | judgment | Workflow intent; no mechanical check. |
+| Merge a ready PR in a repo you own | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/proof-pack.py` | Prose for the merge order; the scripts check the body and the proof. |
+| Never push to `main` or `master` | `hooks/pre-tool-guard.py` | hook + prose |
+| Never edit GitHub rulesets | `hooks/pre-tool-guard.py` | hook + prose |
+| Never run `gh auth token` | `hooks/pre-tool-guard.py` | hook + prose |
+| For a wait of many minutes | `hooks/pre-tool-guard.py` | hook + prose; the hook blocks Antigravity's native `schedule`. |
+| Never settle or archive your own active thread | `hooks/pre-tool-guard.py` | hook + prose |
+| A push changes the head | `hooks/stop-proof-guard.py` | hook + prose |
+| Review findings go in the PR body | `skills/pr/scripts/check-pr-body.py` | Checks the ledger shape. |

@@ -39,7 +39,10 @@ mistake. Use it for questions that span many sessions or days.
 4. **Act at the lowest tier.**
    - Tier 0: an observability or logging gap. Fix the logging first.
    - Tier 1: a mechanical guard: code, a hook, a linter, settings or a sandbox
-     allowlist.
+     allowlist ([principles](../principles/SKILL.md):
+     `encode-lessons-in-structure`). Pick a commit from the incidents you
+     counted. `proof-pack.py init --guard`, then `replay` it. No real past
+     commit fails: it is not a Tier-1 fix yet.
    - Tier 2: tighten an existing skill.
    - Tier 3: a global `AGENTS.md` or `CLAUDE.md` rule, or a new skill, only when
      `>= 3` projects repeat the loop.

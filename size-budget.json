@@ -2,7 +2,8 @@
   "_comment": "Caps are UTF-8 bytes. Grandfathered ceilings are exact current sizes and only ratchet down: shrink a skill, then run scripts/validate_skills.py --write-budget.",
   "caps": {
     "description_bytes": 250,
-    "body_bytes": 6144
+    "body_bytes": 6144,
+    "total_description_bytes": 3607
   },
   "grandfathered": {}
 }

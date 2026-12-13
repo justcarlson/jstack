@@ -13,7 +13,11 @@ Checks:
 - .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
 - every skill appears in README.md;
-- description and body sizes stay within size-budget.json.
+- description and body sizes stay within size-budget.json, and the total of all
+  descriptions stays at its ratchet;
+- each principles card stays small, keeps its shape and is linked once from the index;
+- every rules/AGENTS.md bullet has a row in rules/ENFORCEMENT.md that names an
+  enforcer path that exists, or says `judgment`.
 
 Run with --write-budget to regenerate size-budget.json from the current tree.
 """
@@ -31,6 +35,10 @@ DESCRIPTION_CAP = 250
 BODY_CAP = 6144
 BUDGET_FILE = "size-budget.json"
 METRICS = ("description_bytes", "body_bytes")
+TOTAL = "total_description_bytes"
+CARD_LINES = 20
+CARD_BYTES = 1200
+CARD_FIELDS = ("Apply when:", "Check:", "Counter-signal:")
 
 
 class FrontmatterError(ValueError):
@@ -143,7 +151,7 @@ def measure(root: Path) -> dict[str, dict[str, int]]:
 
 
 def build_budget(sizes: dict[str, dict[str, int]]) -> dict:
-    caps = {"description_bytes": DESCRIPTION_CAP, "body_bytes": BODY_CAP}
+    caps = {"description_bytes": DESCRIPTION_CAP, "body_bytes": BODY_CAP, TOTAL: total_descriptions(sizes)}
     grandfathered = {}
     for name, size in sorted(sizes.items()):
         over = {m: size[m] for m in METRICS if size[m] > caps[m]}
@@ -159,6 +167,10 @@ def build_budget(sizes: dict[str, dict[str, int]]) -> dict:
     }
 
 
+def total_descriptions(sizes: dict[str, dict[str, int]]) -> int:
+    return sum(size["description_bytes"] for size in sizes.values())
+
+
 def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
     path = root / BUDGET_FILE
     if not path.is_file():
@@ -169,6 +181,11 @@ def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
     for metric, want in (("description_bytes", DESCRIPTION_CAP), ("body_bytes", BODY_CAP)):
         if caps.get(metric) != want:
             errors.append(f"{BUDGET_FILE}: caps.{metric} must be {want}")
+    total, ceiling = total_descriptions(sizes), caps.get(TOTAL)
+    if not isinstance(ceiling, int) or total > ceiling:
+        errors.append(f"skills: {TOTAL} {total} > ratchet {ceiling}; shorten descriptions")
+    elif total < ceiling:
+        errors.append(f"{BUDGET_FILE}: {TOTAL} shrank to {total}; lower the ratchet (--write-budget)")
     grand = budget.get("grandfathered", {})
     errors.extend(f"{BUDGET_FILE}: grandfathered skill {name} does not exist" for name in sorted(set(grand) - set(sizes)))
     for name, size in sorted(sizes.items()):
@@ -262,6 +279,61 @@ def check_slots(skill: Path) -> list[str]:
             opened = name
     if opened is not None:
         errors.append(f"{rel}: unclosed slot {opened!r}")
+    return errors
+
+
+def check_cards(root: Path) -> list[str]:
+    """Each principles card stays small, keeps its fields, and the index links it exactly once."""
+    skill = root / "skills" / "principles"
+    if not (skill / "SKILL.md").is_file():
+        return []
+    index = strip_code((skill / "SKILL.md").read_text(encoding="utf-8"))
+    links = [t.split("#", 1)[0] for t in LINK.findall(index)]
+    errors = []
+    for card in sorted((skill / "references").glob("*.md")):
+        rel = f"skills/principles/references/{card.name}"
+        text = card.read_text(encoding="utf-8")
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if len(lines) > CARD_LINES or len(text.encode("utf-8")) > CARD_BYTES:
+            errors.append(f"{rel}: {len(lines)} lines and {len(text.encode('utf-8'))} B; a card is at most {CARD_LINES} non-blank lines and {CARD_BYTES} B")
+        missing = [f for f in CARD_FIELDS if not any(ln.startswith(f) for ln in lines)]
+        if not text.startswith("# ") or missing:
+            errors.append(f"{rel}: a card starts with '# Title' and has {', '.join(CARD_FIELDS)} lines; missing {missing or ['# Title']}")
+        count = links.count(f"references/{card.name}")
+        if count != 1:
+            errors.append(f"{rel}: the principles index links it {count} times; link it once")
+    return errors
+
+
+ENFORCEMENT = "rules/ENFORCEMENT.md"
+BACKTICK = re.compile(r"`([^`\n]+)`")
+
+
+def check_enforcement(root: Path) -> list[str]:
+    """Every always-on bullet maps to an enforcer that exists, or to `judgment`. No stale rows."""
+    rules = root / "rules" / "AGENTS.md"
+    if not rules.is_file():
+        return []
+    bullets = [ln[2:].strip() for ln in rules.read_text(encoding="utf-8").splitlines() if ln.startswith("- ")]
+    table = root / ENFORCEMENT
+    rows = []
+    if table.is_file():
+        for line in table.read_text(encoding="utf-8").splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if line.startswith("|") and len(cells) >= 2 and cells[0] not in ("Rule", "") and not set(cells[0]) <= set("-: "):
+                rows.append(cells)
+    errors = []
+    for bullet in bullets:
+        hits = [r for r in rows if bullet.startswith(r[0])]
+        if len(hits) != 1:
+            errors.append(f"rules/AGENTS.md: bullet {bullet[:50]!r} has {len(hits)} rows in {ENFORCEMENT}; it needs exactly 1")
+    for rule, enforcer, *_ in rows:
+        if not any(b.startswith(rule) for b in bullets):
+            errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} matches no rules/AGENTS.md bullet")
+        paths = [t for t in BACKTICK.findall(enforcer) if "/" in t]
+        if not paths and not enforcer.startswith("judgment"):
+            errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} names no enforcer path; name one or write judgment")
+        errors.extend(f"{ENFORCEMENT}: row {rule[:50]!r} names {path}, which does not exist" for path in paths if not (root / path).exists())
     return errors
 
 
@@ -420,6 +492,7 @@ def validate(root: Path) -> list[str]:
     ci = root / ".github/workflows/ci.yml"
     if not ci.is_file() or "skills/pr/scripts/check-pr-body.py" not in ci.read_text():
         errors.append(".github/workflows/ci.yml must run the PR-body lint from skills/pr/scripts/check-pr-body.py")
+    errors += check_cards(root) + check_enforcement(root)
     if (root / "CLAUDE.md").exists():
         errors.append("CLAUDE.md must not exist at the repo root; keep rosters in your own config")
     if not errors:

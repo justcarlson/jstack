@@ -18,7 +18,7 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 2. **Audit every big-picture abstraction (read-only).**
    List every major layer: wrappers, base classes, managers, registries, strategies, factories, adapters, middleware chains, single-implementation interfaces, config flags with one live value, and duplicated internal guards. Apply a zero-based test to each: *if we deleted this layer today and replaced it with a direct data structure, discriminated union, or function, what breaks?* Keep a layer only when it isolates a genuine volatile boundary (external I/O, two or more live implementations, a security or trust boundary, or non-trivial logic reused across three or more distinct callers). Rank cuts by total branches and LOC removed.
 3. **Cut ruthlessly (target 2-4x fewer branches and LOC).**
-   Attack the biggest structural layers first, one cohesive commit per cut, re-running checks after each edit. Follow [patterns](references/patterns.md):
+   Attack the biggest structural layers first, one cohesive commit per cut, re-running checks after each edit. Follow [patterns](references/patterns.md) and the [principles](../principles/SKILL.md) cards `subtract-before-you-add`, `model-the-domain` and `type-system-discipline`:
    - Replace boolean soup and optional-field bags with strictly typed discriminated unions and exhaustive switching.
    - Parse untrusted input once at the boundary into strict domain types; delete repeated null and shape checks inside internal callers.
    - Inline single-use wrappers and merge pass-through layers into cohesive modules.
@@ -26,7 +26,7 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 4. **Tighten types.**
    Turn on strict compiler checks (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noFallthroughCasesInSwitch` in TypeScript; strict `mypy` or `pyright` in Python; `clippy::all` in Rust). Remove `any`, chained casts (`as unknown as`), unreasoned suppressions, and silent fallback catches.
 5. **Look up and wire AI linting rules.**
-   Inspect the repo's current linter config and read [ai-linting](references/ai-linting.md). Look up current AI linting rules for the repo's stack (for example Oxlint type-aware and anti-slop rules, Ruff complexity and typing rules, Clippy, golangci-lint, or dead-code tools like `knip`) before editing config. Wire fast, actionable rules into the repo's default lint and CI check, and fix every violation they surface.
+   Inspect the repo's current linter config and read [ai-linting](references/ai-linting.md). Look up current AI linting rules for the repo's stack (for example Oxlint type-aware and anti-slop rules, Ruff complexity and typing rules, Clippy, golangci-lint, or dead-code tools like `knip`) before editing config. Wire fast, actionable rules into the repo's default lint and CI check, and fix every violation they surface. Each new rule: `proof-pack.py replay` against the pre-cut baseline commit or a past commit that `git log -S` finds. A rule that fails on nothing real does not ship.
 6. **Compare metrics and prove.**
    Run `scripts/distill-metrics.py compare --markdown --fail-on-shell-game`. Confirm real cuts in `source_loc`, `branches`, and `slop_signals` with no shell-game warning. Re-run the full suite and `proof-pack.py verify --markdown` on the current head.
 7. **Review and ship.**

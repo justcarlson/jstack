@@ -65,7 +65,7 @@ def work(tmp_path: Path) -> Path:
 def pp(work: Path, *args: str, head: str = HEAD, rig: Path | None = None):
     extra = ["--dir", str(work / ".proof"), "--head", head, "--rig", str(rig or no_rig(work))]
     sub, rest = args[0], list(args[1:])
-    if sub == "run" and "--" in rest:
+    if sub in ("run", "replay") and "--" in rest:
         i = rest.index("--")
         return cli(PACK, sub, *rest[:i], *extra, *rest[i:], cwd=work)
     return cli(PACK, sub, *rest, *extra, cwd=work)
@@ -203,10 +203,10 @@ def test_redaction_helpers():
 
 def test_run_log_and_packet_hold_no_secrets(work: Path):
     pp(work, "init", "--task", "uses " + FAKE_TOKEN, "--level", "L1", "--visibility", "public")
-    code = f"print({FAKE_TOKEN!r}); print({FAKE_HOME!r} + '/x')"
-    pp(work, "run", "--label", "leak", "--", sys.executable, "-c", code)
-    blob = (work / ".proof" / "pack.json").read_text() + "".join(p.read_text() for p in (work / ".proof" / "logs").iterdir())
-    assert FAKE_TOKEN not in blob and FAKE_HOME not in blob
+    code = f"print({FAKE_TOKEN!r}); print({FAKE_HOME!r} + '/x'); print('{{\"password\": \"hunter2\", \"token\": \"opaque-value\"}}')"
+    out = pp(work, "run", "--label", "leak", "--", sys.executable, "-c", code)
+    blob = out.stdout + (work / ".proof" / "pack.json").read_text() + "".join(p.read_text() for p in (work / ".proof" / "logs").iterdir())
+    assert not any(s in blob for s in (FAKE_TOKEN, FAKE_HOME, "hunter2", "opaque-value")) and '"password": "[REDACTED]"' in blob
 
 
 def test_init_refuses_to_overwrite_without_force(work: Path):
@@ -247,23 +247,19 @@ def test_validate_rejects_bad_shapes(mutate):
 
 
 @pytest.mark.parametrize(
-    "field",
-    ["uploader", "tool", "endpoint", "model"],
+    "mutate",
+    [
+        lambda r: r.update(media_uploader="upload --key " + FAKE_TOKEN),
+        lambda r: r["lanes"].update(web=[FAKE_TOKEN]),
+        lambda r: r["endpoints"].update(ollama="http://user:" + "pw" + "@127.0.0.1:1"),
+        lambda r: r["fallback"].update(model=FAKE_TOKEN),
+    ],
 )
-def test_validate_rejects_secret_values_without_echoing_them(field: str):
+def test_validate_rejects_secret_values_without_echoing_them(mutate):
     rig = good_rig()
-    secret = FAKE_TOKEN
-    if field == "uploader":
-        rig["media_uploader"] = "upload --key " + secret
-    elif field == "tool":
-        rig["lanes"]["web"] = [secret]
-    elif field == "endpoint":
-        rig["endpoints"]["ollama"] = "http://user:" + "pw" + "@127.0.0.1:1"
-    else:
-        rig["fallback"]["model"] = secret
-    problems = rigtool.validate(rig)
-    assert problems
-    assert secret not in " ".join(problems) and "pw@" not in " ".join(problems)
+    mutate(rig)
+    problems = " ".join(rigtool.validate(rig))
+    assert problems and FAKE_TOKEN not in problems and "pw@" not in problems
 
 
 def test_write_creates_0600_file_and_check_passes(tmp_path: Path):
@@ -448,6 +444,7 @@ def test_validator_checks_slot_pairs(tmp_path: Path):
         "<!-- jstack:slot:rig -->\nno close\n",
         "<!-- jstack:slot:rig -->\n<!-- /jstack:slot:other -->\n",
         "<!-- /jstack:slot:rig -->\n",
+        "<!-- /jstack:slot:rig -->\nx\n<!-- jstack:slot:rig -->\n",
     ):
         bad = tmp_path / "bad"
         bad.mkdir(exist_ok=True)
@@ -458,19 +455,6 @@ def test_validator_checks_slot_pairs(tmp_path: Path):
 @pytest.mark.parametrize("name", ["rig.json", "profile.toml", "sub/dir/rig.json", "x/profile.toml"])
 def test_privacy_blocks_private_config_files(name: str):
     assert privacy.forbidden_file(name)
-
-
-def test_proof_pack_redacts_json_secrets(tmp_path: Path):
-    pack = tmp_path / "pack"
-    assert cli(PACK, "init", "--dir", pack, "--task", "json-redact", "--head", "abc1234").returncode == 0
-    code = 'print(\'{"password": "hunter2", "token": "opaque-value"}\')'
-    out = cli(PACK, "run", "--dir", pack, "--head", "abc1234", "--label", "json", "--", sys.executable, "-c", code)
-    assert out.returncode == 0
-    assert "hunter2" not in out.stdout and "opaque-value" not in out.stdout
-    data = json.loads((pack / "pack.json").read_text())
-    log = (pack / "logs" / Path(data["steps"][0]["log"]).name).read_text()
-    assert "hunter2" not in log and "opaque-value" not in log
-    assert '"password": "[REDACTED]"' in log and '"token": "[REDACTED]"' in log
 
 
 def test_later_gate_blocker_stays_active_after_earlier_artifact(tmp_path: Path):
@@ -533,11 +517,6 @@ def test_sol_loop_regressions_rig_and_pack(tmp_path: Path):
     assert cli(PACK, "block", "--dir", pack, "--head", "aaa1111", "--surface", "web", "--class", "access-denied", "--reason", "403").returncode == 0
     stale_check = cli(PACK, "verify", "--dir", pack, "--head", "bbb2222", "--allow-blocked")
     assert stale_check.returncode == 1 and "stale block" in stale_check.stdout + stale_check.stderr
-    # S7: inverted slots fail check_slots.
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    (inv / "SKILL.md").write_text("<!-- /jstack:slot:rig -->\nx\n<!-- jstack:slot:rig -->\n")
-    assert validator.check_slots(inv)
 
 
 # proof-pack: red-first repros and the test bar ----------------------------
@@ -552,6 +531,27 @@ def test_expect_fail_run_passes_only_when_the_command_fails(work: Path):
     assert fixed.returncode != 0
     ver = pp(work, "verify")
     assert ver.returncode == 1 and "expected a failure" in ver.stderr
+
+
+def test_replay_guard_needs_a_past_failure_and_a_head_pass(work: Path):
+    git(work, "init", "-q", "-b", "main")
+    for state in ("bad", "good"):
+        (work / "data.txt").write_text(state)
+        git(work, "add", "data.txt")
+        git(work, "commit", "-q", "-m", state)
+    (work / "check.py").write_text("import sys\nprint('checked')\nsys.exit('bad' in open('data.txt').read())\n")
+    head, check = head_of(work), [sys.executable, "check.py"]
+    pp(work, "init", "--task", "guard", "--level", "L1", "--visibility", "public", "--guard", head=head)
+    assert "guard: a new check" in pp(work, "verify", head=head).stderr
+    assert pp(work, "replay", "--commit", "HEAD~1", "--overlay", "check.py", "--", *check, head=head).returncode == 0
+    pp(work, "run", "--label", "check", "--", *check, head=head)
+    assert pp(work, "verify", head=head).returncode == 0
+    (work / "check.py").write_text("print('edited')\n")
+    stale = pp(work, "verify", head=head).stderr
+    assert "overlay check.py changed" in stale and "guard: a new check" in stale
+    assert pp(work, "replay", "--label", "now", "--commit", head, "--overlay", "check.py", "--", *check, head=head).returncode != 0
+    now = pp(work, "verify", head=head).stderr
+    assert "did not fail" in now and "not a past commit" in now
 
 
 def git(work: Path, *args: str) -> None:

@@ -6,9 +6,14 @@ Every record carries the git HEAD it was made at, so a packet goes stale when
 the branch moves. Secrets are redacted before anything is stored.
 
 Commands:
-  init     start a packet for a task and required level (L0-L4)
+  init     start a packet for a task and required level (L0-L4); --guard marks
+           a packet that ships a new check, so verify needs a passing replay
   run      run one command, record argv, exit code, timing, HEAD and a log hash;
            --expect-fail succeeds only if the command exits non-zero (red-first)
+  replay   run a check against a past commit: git archive the commit into a temp
+           folder, copy --overlay paths from the working tree, run the command
+           there. Succeeds only if it exits non-zero. No .git in the copy, so a
+           check that needs history cannot replay; that fails loudly.
   note     record a test justification and/or a review-growth justification
   baseline record the pre-review non-test diff against --base (run once, before review)
   attach   record an artifact file (size, sha256, surface, level)
@@ -31,8 +36,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections import Counter
@@ -255,6 +262,9 @@ def cmd_init(args: argparse.Namespace, pack: Pack) -> int:
     }
     if args.test_justification:
         pack.data["test_justification"] = redact_text(args.test_justification)
+    if args.guard:
+        pack.data["guard"] = True
+        pack.data["replays"] = []
     pack.save()
     print(f"packet started: {pack.file} (level {args.level}, repo {visibility}, head {short(pack.data['head_sha'])})")
     return 0
@@ -441,42 +451,25 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
     return failures
 
 
-def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
-    pack.load()
-    argv = list(args.cmd)
-    if argv and argv[0] == "--":
-        argv = argv[1:]
-    if not argv:
-        print("error: run needs a command after --", file=sys.stderr)
-        return 2
-    label = args.label or re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:40] or "step"
-    step_id = pack.next_id("s", "steps")
-    head = git_head(args.repo, args.head)
+def execute(pack: Pack, argv: list[str], cwd: Path | None, timeout: int, log_name: str, head: str | None) -> tuple[dict, str]:
+    """Run argv, write its redacted log, and return the common record fields and the log text."""
     started = now()
     t0 = time.monotonic()
     timed_out = False
     error = None
     try:
-        proc = subprocess.run(
-            argv, cwd=args.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=args.timeout, check=False
-        )
+        proc = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
         code, raw = proc.returncode, proc.stdout
     except subprocess.TimeoutExpired as exc:
         code, raw, timed_out = 124, exc.stdout or b"", True
     except OSError as exc:
         code, raw, error = 127, b"", exc.__class__.__name__
-    # --expect-fail wants a real failure: a timeout or a missing command is not one.
-    reproduced = bool(args.expect_fail) and code != 0 and not timed_out and not error
     text = redact_text(raw.decode("utf-8", errors="replace"))
     logs = pack.dir / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    safe_label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip(".-")[:40] or "step"
-    log_path = logs / f"{len(pack.data['steps']) + 1:03d}-{safe_label}.log"
+    log_path = logs / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', log_name).strip('.-')[:44] or 'step'}.log"
     log_path.write_text(text, encoding="utf-8")
-    step = {
-        "id": step_id,
-        "label": label,
-        "level": args.level,
+    rec = {
         "argv": redact_argv(argv),
         "exit_code": code,
         "head_sha": head,
@@ -486,25 +479,107 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
         "log": pack.rel(log_path),
         "log_sha256": sha256_file(log_path),
         "output_bytes": log_path.stat().st_size,
-        "allow_empty": bool(args.allow_empty),
         "timed_out": timed_out,
     }
+    if error:
+        rec["error"] = error
+    return rec, text
+
+
+def failed_for_real(rec: dict) -> bool:
+    """A non-zero exit that is not a timeout, a missing command or a missing git history."""
+    return rec.get("exit_code") not in (0, None) and not rec.get("timed_out") and not rec.get("error") and not rec.get("needs_git")
+
+
+def command_argv(raw: list[str], name: str) -> list[str] | None:
+    argv = raw[1:] if raw and raw[0] == "--" else list(raw)
+    if not argv:
+        print(f"error: {name} needs a command after --", file=sys.stderr)
+        return None
+    return argv
+
+
+def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
+    pack.load()
+    argv = command_argv(args.cmd, "run")
+    if argv is None:
+        return 2
+    label = args.label or re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:40] or "step"
+    step, text = execute(pack, argv, args.cwd, args.timeout, f"{len(pack.data['steps']) + 1:03d}-{label}", git_head(args.repo, args.head))
+    step = {"id": pack.next_id("s", "steps"), "label": label, "level": args.level, **step, "allow_empty": bool(args.allow_empty)}
+    head, code = step["head_sha"], step["exit_code"]
+    # --expect-fail wants a real failure: a timeout or a missing command is not one.
+    reproduced = bool(args.expect_fail) and failed_for_real(step)
     if args.expect_fail:
         step["expect_fail"] = True
-    if error:
-        step["error"] = error
     pack.data["steps"].append(step)
     if head and not args.expect_fail:
         pack.data["head_sha"] = head
     pack.save()
     sys.stdout.write(text)
     note = " (expected failure reproduced)" if reproduced else ""
-    print(f"[proof-pack] {step_id} {label}: exit {code}{note}, {step['output_bytes']} bytes logged", file=sys.stderr)
+    print(f"[proof-pack] {step['id']} {label}: exit {code}{note}, {step['output_bytes']} bytes logged", file=sys.stderr)
     if args.expect_fail:
         if reproduced:
             return 0
         return code if code != 0 else 1
     return code
+
+
+NEEDS_GIT = re.compile(r"not a git repository", re.IGNORECASE)
+
+
+def overlay_path(repo: Path, rel: str) -> Path | None:
+    """A working-tree file under the repo, or None when the path is absolute, escapes or is not a file."""
+    top = repo.resolve()
+    path = (top / rel).resolve()
+    return path if not Path(rel).is_absolute() and top in path.parents and path.is_file() else None
+
+
+def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
+    data = pack.load()
+    argv = command_argv(args.cmd, "replay")
+    if argv is None:
+        return 2
+    overlays: dict[str, str] = {}
+    for rel in args.overlay or []:
+        src = overlay_path(args.repo, rel)
+        if src is None:
+            print(f"error: --overlay {rel} must be a file inside the repo", file=sys.stderr)
+            return 2
+        overlays[Path(rel).as_posix()] = sha256_file(src)
+    try:
+        commit = git_out(args.repo, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
+        tar = Path(tmp) / "tree.tar"
+        tree = Path(tmp) / "tree"
+        try:
+            git_out(args.repo, "archive", "--format=tar", "-o", str(tar), commit)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        with tarfile.open(tar) as archive:
+            archive.extractall(tree, filter="data")
+        for rel in overlays:
+            dest = tree / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(args.repo / rel, dest)
+        seq = len(data.setdefault("replays", [])) + 1
+        rec, text = execute(pack, argv, tree, args.timeout, f"r{seq:03d}-replay-{commit[:12]}", git_head(args.repo, args.head))
+    if NEEDS_GIT.search(text):
+        rec["needs_git"] = True
+    rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
+    data["replays"].append(rec)
+    pack.save()
+    sys.stdout.write(text)
+    if rec.get("needs_git"):
+        print("error: the check needs git history, which a replay copy does not have; it cannot replay", file=sys.stderr)
+    ok = failed_for_real(rec)
+    print(f"[proof-pack] {rec['id']} replay at {short(commit)}: exit {rec['exit_code']}{' (past failure reproduced)' if ok else ''}", file=sys.stderr)
+    return 0 if ok else (rec["exit_code"] or 1)
 
 
 def cmd_attach(args: argparse.Namespace, pack: Pack) -> int:
@@ -709,6 +784,33 @@ class Audit:
                 }
             )
 
+    def replays(self) -> None:
+        """A replay must fail for real at a strict ancestor of HEAD, with its overlays unchanged on disk."""
+        good = []
+        # The last replay with a label replaces earlier ones, as for steps.
+        for rec in {r.get("label", r.get("id")): r for r in self.pack.data.get("replays", [])}.values():
+            problems = []
+            if not failed_for_real(rec):
+                problems.append(f"replay {rec['id']}: the check did not fail at {short(rec.get('commit'))} (exit {rec.get('exit_code')})")
+            if rec.get("commit") == self.head or not is_ancestor(self.args.repo, rec.get("commit"), self.head):
+                problems.append(f"replay {rec['id']}: {short(rec.get('commit'))} is not a past commit of HEAD")
+            for rel, digest in rec.get("overlays", {}).items():
+                src = overlay_path(self.args.repo, rel)
+                if src is None or sha256_file(src) != digest:
+                    problems.append(f"replay {rec['id']}: overlay {rel} changed since the replay; replay again")
+            log = self.pack.resolve(rec.get("log", ""))
+            if not log.is_file() or sha256_file(log) != rec.get("log_sha256"):
+                problems.append(f"replay {rec['id']}: log is missing or changed")
+            if self.accept(problems):
+                good.append(rec)
+            self.rows.append({"id": rec["id"], "level": "L1", "what": " ".join(rec.get("argv", [])), "ok": not problems,
+                              "result": f"exit {rec.get('exit_code')} at {short(rec.get('commit'))} (replay), overlays {len(rec.get('overlays', {}))}"})
+        if not self.pack.data.get("guard"):
+            return
+        passing = [s.get("argv") for s in self.pack.data.get("steps", []) if s.get("exit_code") == 0 and not s.get("expect_fail") and s.get("head_sha") == self.head]
+        if not any(rec.get("argv") in passing for rec in good):
+            self.failures.append("guard: a new check needs a replay that fails at a past commit and a run of the same command that passes on HEAD")
+
     def artifacts(self) -> dict[str, tuple[int, str]]:
         """Check every artifact; return the newest good artifact's order key per surface."""
         proven_after: dict[str, tuple[int, str]] = {}
@@ -784,6 +886,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     audit = Audit(pack, args, git_head(args.repo, args.head))
     required = args.level or data.get("required_level", "L1")
     audit.steps()
+    audit.replays()
     blocked = audit.blocks(audit.artifacts())
     base = getattr(args, "check_test_bar", None)
     if base:
@@ -865,6 +968,11 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     return 0 if report["ok"] else 1
 
 
+def command_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("cmd", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dir", type=Path, default=Path(os.environ.get("JSTACK_PROOF_DIR", ".proof")), help="packet folder (default: .proof)")
@@ -881,17 +989,24 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--visibility", choices=("public", "private", "auto"), default="auto", help="repo visibility; auto asks gh, unknown counts as public")
     i.add_argument("--test-justification", help="invariant any net-new permanent tests guard (see references/test-bar.md)")
     i.add_argument("--force", action="store_true")
+    i.add_argument("--guard", action="store_true", help="the change ships a new check: verify needs a replay that fails at a past commit")
     i.set_defaults(func=cmd_init)
 
     r = sub.add_parser("run", parents=[common], help="run a command and record it")
     r.add_argument("--level", choices=LEVELS, default="L1")
     r.add_argument("--label", help="step name; a later step with the same label replaces an earlier one")
-    r.add_argument("--timeout", type=int, default=900)
     r.add_argument("--cwd", type=Path)
     r.add_argument("--allow-empty", action="store_true", help="empty output is expected")
     r.add_argument("--expect-fail", action="store_true", help="succeed only if the command exits non-zero (red-first repro)")
-    r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
+    command_args(r)
     r.set_defaults(func=cmd_run)
+
+    rp = sub.add_parser("replay", parents=[common], help="run a check against a past commit with working-tree overlays")
+    rp.add_argument("--commit", required=True, help="past commit to archive and run against")
+    rp.add_argument("--overlay", action="append", metavar="PATH", help="working-tree file copied over the past tree (repeatable)")
+    rp.add_argument("--label", help="replay name; a later replay with the same label replaces an earlier one")
+    command_args(rp)
+    rp.set_defaults(func=cmd_replay)
 
     n = sub.add_parser("note", parents=[common], help="record a test or review-growth justification (at least one)")
     n.add_argument("--test-justification")

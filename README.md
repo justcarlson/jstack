@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v2.4.0.
+Current release: v2.5.0.
 
 ## Quick install
 
@@ -108,6 +108,8 @@ The core tstack workflow, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream 
 | `leaving-pr-comments` | Mark agent-written GitHub comments as agent-written |
 | `modernize` | Bring an old PR up to date, idea first and branch second |
 | `distill` | Question big-picture abstractions, cut branches and LOC by 2-4x, tighten types with discriminated unions, and wire AI linting rules |
+| `principles` | Name the engineering principle a design or change follows or breaks, from short cards with a check for each |
+| `no-prose` | Turn agent-facing rules into hooks, lints or tests proven on a past commit, and prune the prose left over |
 | `takeover` | Finish another agent's PR, branch or thread, keeping its credit |
 | `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |
 | `omarchy-dev` | Test Omarchy changes in throwaway Omarchy VMs, the way upstream does |
@@ -156,7 +158,7 @@ uv run --with pytest --with pyyaml pytest -q tests/
 
 The [epic behavioral evals](evals/README.md) grade the `epic` layers by tool-call trajectory. CI runs only their offline self-test.
 
-`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `python3 scripts/test-budget.py --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
+`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. `caps.total_description_bytes` ratchets the sum of all descriptions the same way, since every client loads them. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `python3 scripts/test-budget.py --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
 
 CI runs these checks with gitleaks, shellcheck, actionlint, ruff and the skills CLI. One `ci-ok` job gates the merge. A weekly job checks links.
 
