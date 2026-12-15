@@ -33,3 +33,10 @@ Prioritize fast, high-signal rules that catch real agent shortcuts rather than f
 - **Ignore agent folders.** Exclude `.agents/**`, `.claude/**`, `.codex/**`, `.cursor/**`, `.gemini/**`, `.opencode/**` from lint configs so rules target repo source only.
 - **Wire into the default check.** Add the new lint and dead-code check to `package.json`, `Justfile`, or `ci-ok` so future sessions cannot bypass it.
 - **Fix violations; do not silence them.** Never add blanket disable comments to make a new rule pass. If a single boundary truly requires a cast or escape hatch, document the invariant with an inline `SAFETY:` comment.
+
+## 4. Rules worth vendoring
+
+- **Anti-slop plus Effect rules.** Vendor `dmmulroy/anti-slop` and enable its Effect group: `no-service-constructor-imports`, `no-manual-tag-comparison`, `no-manual-tagged-construction`, `no-manual-effect-error-tag`, `prefer-effect-match`. Each blocks a hand-rolled shortcut that the library already types.
+- **Compiler-enforced sans-IO cores.** Build the pure core crate for `wasm32-unknown-unknown` in CI: `cargo clippy --target wasm32-unknown-unknown -- -D warnings`. An accidental OS, file, network or clock import then fails to compile, with no lint to maintain.
+- **Test the rules.** Give every custom Oxlint or `ast-grep` rule a positive fixture (must flag) and a negative fixture (must stay quiet). Run them as `test:lint-rules` in CI, so a rule cannot rot into a no-op.
+- **Cheap structure checks.** `scripts/guardrails.py` (`file-size`, `folder-shape`, `private-strings`, `all`) runs in well under a second with no build. Its exceptions file only ratchets down.

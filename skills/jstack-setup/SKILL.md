@@ -18,7 +18,8 @@ Ask short questions. Write nothing until the user confirms.
    - A fallback `provider/model` for tasks a worker refuses or avoids? Optional.
    - Any local endpoint to record (OpenCode, Ollama, llama-server)?
    - Model roles, optional: `lead`, `worker_cheap`, `worker_strong`, `review`, `council`, `design`, `fallback`. Each is `provider/model`; ask only for roles the user names.
-4. **Write the rig.** Run `scripts/jstack-rig.py write --from-discover` with the answers: `--lane NAME=tool,tool`, `--uploader CMD`, `--fallback PROVIDER/MODEL`, `--endpoint NAME=URL`, `--role ROLE=PROVIDER/MODEL` (empty value clears; extra keys `providers`, `variant`, `max_concurrent` go in `--input` JSON). Add `--dry-run` first to show the result. The file is written atomically with mode 0600. It holds names only. The script rejects any value that looks like a token, password or credential URL, and it never echoes the value. Move such a value into your secret manager.
+   - Reference clones, optional: read-only local checkouts of upstream repos the agent should grep instead of trusting memory. Each is `name=path`.
+4. **Write the rig.** Run `scripts/jstack-rig.py write --from-discover` with the answers: `--lane NAME=tool,tool`, `--uploader CMD`, `--fallback PROVIDER/MODEL`, `--endpoint NAME=URL`, `--role ROLE=PROVIDER/MODEL`, `--reference NAME=PATH` (empty value clears either; extra keys `providers`, `variant`, `max_concurrent` go in `--input` JSON). Add `--dry-run` first to show the result. The file is written atomically with mode 0600. It holds names only. The script rejects any value that looks like a token, password or credential URL, and it never echoes the value. Move such a value into your secret manager.
 5. **Render.** From the jstack checkout, run `./install.sh --reconcile`. It re-renders deployed skills from the rig and repairs only entries jstack installed. If nothing is installed yet, run `./install.sh` first. Offer `./install.sh --install-hook` so `git pull` re-renders on its own; add it only if the user says yes.
 6. **Verify.** Run `scripts/jstack-rig.py check` and `./install.sh --check`; `scripts/jstack-rig.py self-test` checks the tool itself. Both must exit 0. A `drift` line means the rig or a skill changed since the last render: run `--reconcile` again.
 7. **Chain.** Offer `hindsight-setup` next, if the user has not set up their log sources.
@@ -29,6 +30,6 @@ Ask short questions. Write nothing until the user confirms.
 - Setup reads program names, folder names and loopback ports only. It does not open transcripts, key files or credential stores.
 - Never put a secret in the rig. Keep tokens in your secret manager.
 - Do not overwrite a rig that is invalid JSON. Show the error and ask.
-- The overlay per skill is capped at 1,024 bytes. Lanes, uploader and fallback render into `prove`; roles render into `epic`. If a render is refused for size, shorten the lane or role lists.
+- The overlay per skill is capped at 1,024 bytes. Lanes, uploader and fallback render into `prove`; roles and references render into `epic`. `check` warns when a reference path is not a directory. If a render is refused for size, shorten the lane or role lists.
 - Do not edit `AGENTS.md` or `CLAUDE.md` unless the user says yes.
 - Do not copy rig values into a repository, a PR or a public message. `rig.example.json` shows the shape with placeholders.

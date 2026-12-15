@@ -22,6 +22,11 @@ Each byte of always-on text costs every turn of every session. A rule in prose o
 4. **Ablate what survives.** Only if judgment prose is still large, test whether it changes behavior. Follow [ablation](references/ablation.md). Keep text that wins; delete text that does not.
 5. **Report.** Give bytes before and after for each file, the rule-to-enforcer table, the replay ids from the proof packet, and each claim you kept with its reason.
 
+## Scope text to the subtree
+
+- Move a rule that only holds in one folder into that folder's `AGENTS.md`. It costs 0 tokens outside the subtree, and it loads when the agent works there.
+- When a skill's description alone undertriggers, add a 1-line pointer to root `AGENTS.md` (`Before X, use skill Y`). Keep it to one line; a longer pointer is prose again.
+
 ## Guardrails
 
 - Never delete a guardrail on the claim that a hook covers it without checking which clients run that hook.

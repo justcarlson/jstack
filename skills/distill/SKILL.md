@@ -47,4 +47,5 @@ Under an `epic` Orchestrator or a `hill-climb` Simplification Rung, stay inside 
 
 - [patterns](references/patterns.md): abstraction-cutting, discriminated-union, and anti-shell-game patterns.
 - [ai-linting](references/ai-linting.md): AI linting rule categories, stack defaults, and live lookup checklist.
+- `scripts/guardrails.py`: stdlib Python CLI (`file-size`, `folder-shape`, `private-strings`, `all`, `self-test`); run `all` before and after a cut.
 - `scripts/distill-metrics.py`: stdlib Python CLI (`baseline`, `report`, `compare`, `self-test`).

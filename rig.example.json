@@ -42,6 +42,9 @@
     "provider": "<provider>",
     "model": "<model>"
   },
+  "references": {
+    "upstream": "<local-readonly-clone-path>"
+  },
   "roles": {
     "lead": {
       "provider": "<provider>",

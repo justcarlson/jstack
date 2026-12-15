@@ -75,6 +75,10 @@ scrubbed line only in a private report, and only if `privacy` is
 `local-quotes`. Never paste raw prompts, home paths, hostnames or secrets into
 a PR, a public report or a chat.
 
+## Post-session `/learn`
+
+After a session that hit a non-obvious snag, extract 1-3 lines of learning. Write each into the narrowest directory `AGENTS.md` that covers it, not the root rules. Skip anything a hook, lint or test could enforce; build that instead (see `no-prose`).
+
 ## Traps
 
 - One thread that fails loudly is not a pattern. Check `N` first.
