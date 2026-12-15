@@ -65,7 +65,7 @@ def errors(root: Path) -> list[str]:
 
 def test_cli_ok(repo: Path):
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)], capture_output=True, text=True, check=False)
-    assert proc.returncode == 0 and "25 skills valid" in proc.stdout and "version 2.5.0" in proc.stdout, proc.stderr
+    assert proc.returncode == 0 and "25 skills valid" in proc.stdout and "version 2.6.0" in proc.stdout, proc.stderr
 
 
 def test_parser_matches_pyyaml():
@@ -156,7 +156,7 @@ def test_one_mismatched_manifest_is_named(repo: Path, rel: str):
 def test_root_plugin_json_is_the_reference(repo: Path):
     set_version(repo, "plugin.json", "3.0.0")
     found = [e for e in errors(repo) if "manifest versions must all equal 3.0.0" in e]
-    assert found and ".codex-plugin/plugin.json=2.5.0" in found[0]
+    assert found and ".codex-plugin/plugin.json=2.6.0" in found[0]
 
 
 # size budget --------------------------------------------------------------

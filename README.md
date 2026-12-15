@@ -6,7 +6,7 @@ jstack is an independent companion and patched distribution of Theo Browne's [t3
 
 Not affiliated with Upstash JStack or OpenJDK `jstack`.
 
-Current release: v2.5.0.
+Current release: v2.6.0.
 
 ## Quick install
 
