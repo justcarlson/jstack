@@ -19,35 +19,51 @@ const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).trimEnd();
 const commit = (ref: string) => git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
-type Model = { id: string; options: { id: string; values: unknown[] }[] };
+type Model = { id: string; options?: { id: string; values: unknown[] }[] };
 type Catalog = { providers: { providerInstanceId: string; models: Model[] }[] };
 
+// Model families by name. Matches at the start of an ID or after a vendor prefix such as `vendor/` or `z-ai-`.
+const FAMILIES = ["gpt", "claude", "gemini", "deepseek", "glm", "kimi", "qwen", "llama", "mistral"];
+const ALIASES: Record<string, string> = { moonshot: "kimi" };
+const FAMILY = new RegExp("(?:^|[/_.-])(" + [...FAMILIES, ...Object.keys(ALIASES)].join("|") + ")(?=-|\\d|$)", "i");
+
+function family(id: string) {
+  const name = FAMILY.exec(id)?.[1]?.toLowerCase();
+  return name && (ALIASES[name] ?? name);
+}
+
 function target(catalog: Catalog, spec: string, lead: string) {
+  // Split on the first slash only: model IDs may contain slashes (`opencode/vendor/model`).
   const resolve = (s: string) => {
-    const [p, id] = s.split("/");
-    const found = catalog.providers
-      .find((x) => x.providerInstanceId === p)
-      ?.models.find((x) => x.id === id);
-    if (!found || s !== p + "/" + id)
-      throw Error("Requested model unavailable. Refresh the catalog.");
-    return found;
+    const cut = s.indexOf("/");
+    const p = s.slice(0, cut),
+      id = s.slice(cut + 1);
+    const found =
+      cut > 0
+        ? catalog.providers
+            .find((x) => x.providerInstanceId === p)
+            ?.models.find((x) => x.id === id)
+        : undefined;
+    if (!found) throw Error("Requested model unavailable. Refresh the catalog.");
+    return { found, provider: p };
   };
-  const family = (id: string) => /^(gpt|claude|gemini)-/.exec(id)?.[1];
   const reviewer = resolve(spec),
     author = resolve(lead);
-  if (!family(author.id) || !family(reviewer.id) || family(author.id) === family(reviewer.id))
+  const [rf, af] = [family(reviewer.found.id), family(author.found.id)];
+  if (!rf || !af || rf === af)
     throw Error("Independent review requires a different, known model family.");
-  const effort = reviewer.options.find(
+  const effort = (reviewer.found.options ?? []).find(
     (x) =>
-      ["effort", "reasoningEffort", "thought_level"].includes(x.id) && x.values.includes("high"),
+      ["effort", "reasoningEffort", "thought_level", "variant"].includes(x.id) &&
+      x.values.includes("high"),
   );
   if (!effort) throw Error("Model does not offer high reasoning.");
-  const standard = reviewer.options.some(
+  const standard = (reviewer.found.options ?? []).some(
     (x) => x.id === "serviceTier" && x.values.includes("default"),
   );
   return {
-    providerInstanceId: spec.split("/")[0],
-    model: reviewer.id,
+    providerInstanceId: reviewer.provider,
+    model: reviewer.found.id,
     options: { [effort.id]: "high", ...(standard ? { serviceTier: "default" } : {}) },
   };
 }

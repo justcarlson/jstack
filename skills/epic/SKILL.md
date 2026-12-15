@@ -46,10 +46,17 @@ After an exploratory or steering turn, end with 3 numbered next-step directions.
 
 Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `hard abort` runs `task_cancel` on every active child at once, and writes nothing more.
 
+## Roles
+
+<!-- jstack:slot:roles -->
+Stock defaults, no local roles. Use the models named in your harness rules.
+<!-- /jstack:slot:roles -->
+
 ## References
 
 - `references/orchestrator.md`: read when running as the Layer-1 Orchestrator (Stages 1–6)
 - `references/taste-loop.md`: read when the task touches UI, UX, layout, copy, or interactive feel
+- `references/swarm-pattern.md`: read when fanning cheap workers out, or before a hard task needs several attempts
 - `references/full-auto.md`: read when the user explicitly triggers `epic full auto` or `full-auto epic`
 
 ## Traps

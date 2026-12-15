@@ -329,19 +329,35 @@ def rig_digest(rig: dict) -> str:
     return hashlib.sha256(json.dumps(rig, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def render_slot_body(slot: str, rig: dict) -> str | None:
-    """Replacement text for one slot, or None to keep the stock text. Only the `rig` slot is known."""
-    if slot != "rig":
-        return None
+def render_roles(roles: dict) -> list[str]:
+    """One compact line per role: provider/model, then optional spread, variant and concurrency."""
     lines = []
-    fallback = rig.get("fallback")
-    if isinstance(fallback, dict):
-        lines.append(f"- Fallback model: `{fallback['provider']}/{fallback['model']}`")
-    if rig.get("media_uploader"):
-        lines.append(f"- Media uploader: `{rig['media_uploader']}`")
-    for lane, tools in sorted((rig.get("lanes") or {}).items()):
-        if tools:
-            lines.append(f"- Lane {lane}: " + ", ".join(f"`{t}`" for t in tools))
+    for role, entry in sorted(roles.items()):
+        extra = []
+        if entry.get("providers"):
+            extra.append("spread " + ",".join(entry["providers"]))
+        if entry.get("variant"):
+            extra.append(f"variant {entry['variant']}")
+        if entry.get("max_concurrent"):
+            extra.append(f"max {entry['max_concurrent']}")
+        lines.append(f"- Role {role}: `{entry['provider']}/{entry['model']}`" + (f" ({'; '.join(extra)})" if extra else ""))
+    return lines
+
+
+def render_slot_body(slot: str, rig: dict) -> str | None:
+    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig` (lanes, uploader, fallback) and `roles`."""
+    lines = []
+    if slot == "rig":
+        fallback = rig.get("fallback")
+        if isinstance(fallback, dict):
+            lines.append(f"- Fallback model: `{fallback['provider']}/{fallback['model']}`")
+        if rig.get("media_uploader"):
+            lines.append(f"- Media uploader: `{rig['media_uploader']}`")
+        for lane, tools in sorted((rig.get("lanes") or {}).items()):
+            if tools:
+                lines.append(f"- Lane {lane}: " + ", ".join(f"`{t}`" for t in tools))
+    elif slot == "roles":
+        lines = render_roles(rig.get("roles") or {})
     if not lines:
         return None
     return "\nLocal rig, rendered by jstack from the rig file. Edit the rig file, not this skill.\n" + "\n".join(lines) + "\n"
