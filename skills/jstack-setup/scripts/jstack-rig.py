@@ -37,7 +37,7 @@ from pathlib import Path
 
 SCHEMA = "jstack.rig/1"
 DISCOVER_SCHEMA = "jstack.discover/1"
-TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback", "roles")
+TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback", "roles", "references")
 ROLE_NAMES = ("lead", "worker_cheap", "worker_strong", "review", "council", "design", "fallback")
 ROLE_KEYS = {"provider", "model", "providers", "variant", "max_concurrent"}
 MAX_PROVIDERS = 8
@@ -79,6 +79,9 @@ URL_RE = re.compile(
 )
 MAX_LANES = 16
 MAX_TOOLS = 16
+MAX_REFERENCES = 16
+REFERENCE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
+REFERENCE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_./~:@+-]{1,160}|<[A-Za-z0-9._ -]{1,40}>)\Z")
 
 SECRET_PATTERNS = [
     re.compile(r"://[^/\s@]*@"),  # credentials in a URL
@@ -185,6 +188,22 @@ def _validate_roles(roles: object, errors: list[str]) -> None:
                 errors.append(f"roles.{role}.max_concurrent: must be an integer from 1 to {MAX_CONCURRENT}")
 
 
+def _validate_references(refs: object, errors: list[str]) -> None:
+    """Local read-only clones the agent greps instead of trusting memory: name -> path or placeholder."""
+    if not isinstance(refs, dict):
+        errors.append("references: must be an object")
+        return
+    if len(refs) > MAX_REFERENCES:
+        errors.append(f"references: at most {MAX_REFERENCES} entries")
+    for i, (name, path) in enumerate(refs.items()):
+        if not isinstance(name, str) or not REFERENCE_NAME_RE.match(name) or looks_secret(name):
+            errors.append(f"references: name #{i + 1} must match [a-z][a-z0-9_-]* (32 chars max)")
+        elif isinstance(path, str) and ".." in path.split("/"):
+            errors.append(f"references.{name}: path must not contain '..' segments")
+        else:
+            _check(f"references.{name}", path, REFERENCE_PATH_RE, errors)
+
+
 def validate(rig: object) -> list[str]:
     """Return problems with a rig document. Empty means valid."""
     if not isinstance(rig, dict):
@@ -202,6 +221,8 @@ def validate(rig: object) -> list[str]:
         _validate_fallback(rig["fallback"], errors)
     if "roles" in rig:
         _validate_roles(rig["roles"], errors)
+    if "references" in rig:
+        _validate_references(rig["references"], errors)
     return errors
 
 
@@ -354,6 +375,21 @@ def starting_rig(args: argparse.Namespace, path: Path) -> dict:
     return rig
 
 
+def apply_references(rig: dict, raws: list[str]) -> None:
+    """--reference NAME=PATH sets a reference; an empty PATH removes it."""
+    for raw in raws:
+        name, path = split_pair(raw, "--reference", allow_empty=True)
+        refs = dict(rig.get("references") or {})
+        if path:
+            refs[name] = path
+        else:
+            refs.pop(name, None)
+        if refs:
+            rig["references"] = refs
+        else:
+            rig.pop("references", None)
+
+
 def apply_flags(rig: dict, args: argparse.Namespace) -> None:
     """Apply the write flags to rig. Raises ValueError with the message to print."""
     rig["schema"] = SCHEMA
@@ -391,6 +427,7 @@ def apply_flags(rig: dict, args: argparse.Namespace) -> None:
             rig["roles"] = roles
         else:
             rig.pop("roles", None)
+    apply_references(rig, getattr(args, "reference", None) or [])
 
 
 def cmd_write(args: argparse.Namespace) -> int:
@@ -444,6 +481,19 @@ def cmd_check(args: argparse.Namespace) -> int:
             for tool in (tools if isinstance(tools, list) else [])
             if isinstance(tool, str) and not tool.startswith("<") and not which(tool, env)
         )
+    refs = rig.get("references") if isinstance(rig.get("references"), dict) else {}
+    warnings.extend(
+        f"references.{name}: {path} is not a directory"
+        for name, path in sorted(refs.items())
+        if isinstance(path, str)
+        and REFERENCE_NAME_RE.match(name)
+        and not looks_secret(name)
+        and ".." not in path.split("/")
+        and REFERENCE_PATH_RE.match(path)
+        and not looks_secret(path)
+        and not path.startswith("<")
+        and not Path(path).expanduser().is_dir()
+    )
     if "fallback" not in rig:
         warnings.append("fallback: not set; a refused or avoided task will be reported as blocked")
     if "media_uploader" not in rig:
@@ -461,8 +511,93 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def reference_checks() -> list[str]:
+    """Failed check names for `references` validation, --reference edits and the check warning."""
+    failed: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failed.append(name)
+
+    base = {"schema": SCHEMA}
+    expect("references ok", validate({**base, "references": {"upstream": "~/src/up-1", "docs": "<local-clone>"}}) == [])
+    for i, refs in enumerate(
+        [
+            [],
+            {"Bad": "/a"},
+            {"a": ""},
+            {"a": "../x"},
+            {"a": "/x/../y"},
+            {"a": "/has space"},
+            {"a": "/tmp/" + "x" * 160},
+            {"a": "https://u:pw@h/x"},
+            {"a": "/x/ghp_" + "a1" * 12},
+            {f"r{n}": "/a" for n in range(MAX_REFERENCES + 1)},
+        ]
+    ):
+        problems = validate({**base, "references": refs})
+        expect(f"reject reference #{i}", bool(problems))
+        expect(f"no echo reference #{i}", not any("ghp_" in p or "pw@" in p for p in problems))
+    ns = argparse.Namespace(reference=["up=/src/up", "docs=/src/docs"])
+    rig = {}
+    apply_references(rig, ns.reference)
+    expect("--reference set", rig["references"] == {"up": "/src/up", "docs": "/src/docs"} and validate({**base, **rig}) == [])
+    ns.reference = ["up="]
+    apply_references(rig, ns.reference)
+    expect("--reference remove", rig["references"] == {"docs": "/src/docs"})
+    ns.reference = ["docs="]
+    apply_references(rig, ns.reference)
+    expect("--reference remove all", "references" not in rig)
+    ns.reference = ["noequals"]
+    try:
+        apply_references({}, ns.reference)
+        expect("--reference bad", False)
+    except ValueError:
+        pass
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+        path = Path(tmp) / "rig.json"
+        clone = Path(tmp) / "clone"
+        clone.mkdir()
+        expect("write bad reference", main(["write", "--path", str(path), "--reference", "a=/x/../y", "--dry-run"]) == 2)
+        expect("write reference", main(["write", "--path", str(path), "--reference", f"up={clone}", "--reference", "gone=/nonexistent/clone"]) == 0)
+        out.truncate(0)
+        main(["check", "--path", str(path)])
+        expect("check warns on missing reference", "references.gone" in out.getvalue() and "references.up" not in out.getvalue())
+    return failed
+
+
+def reference_noecho_checks() -> list[str]:
+    """`check` must never print an invalid or secret-looking reference name or path."""
+    secret = "ghp_" + "a1" * 12
+    bad_name = "Bad" + secret
+    lower_name = secret
+    hex_name = "abcdef0123456789" * 2
+    refs = {"ok": "/nonexistent/clone", "a": f"/x/{secret}", "b": "/x y/../z", bad_name: "/y", lower_name: "/lower", hex_name: "/hex", "c": "/nonexistent/../secret-dir"}
+    rig = {"schema": SCHEMA, "references": refs}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "rig.json"
+        path.write_text(json.dumps(rig), encoding="utf-8")
+        path.chmod(0o600)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["check", "--path", str(path)])
+    text = out.getvalue() + err.getvalue()
+    return [
+        name
+        for name, ok in (
+            ("check fails invalid references", code == 1),
+            ("check no echo of secret", secret not in text and "a1a1a1" not in text and bad_name not in text),
+            ("check no echo of bad path", "x y" not in text and "/z" not in text),
+            ("check no probe of lowercase secret name", lower_name not in text and hex_name not in text and "/lower" not in text and "/hex" not in text),
+            ("check no echo of traversal path", "secret-dir" not in text),
+            ("check still warns on valid missing", "references.ok" in text),
+        )
+        if not ok
+    ]
+
+
 def self_test() -> list[str]:
-    """Return failed check names. Covers roles, secret rejection, --role and slot size."""
+    """Return failed check names. Covers roles, references, secret rejection, --role, --reference and slot size."""
     failed: list[str] = []
 
     def expect(name: str, ok: bool) -> None:
@@ -512,6 +647,7 @@ def self_test() -> list[str]:
             expect(f"--role bad {raw}", False)
         except ValueError:
             pass
+    failed.extend(reference_checks() + reference_noecho_checks())
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         path = Path(tmp) / "rig.json"
         code = main(["write", "--path", str(path), "--role", "lead=p/m", "--dry-run"])
@@ -541,14 +677,16 @@ def self_test() -> list[str]:
         "fallback": {"provider": "provider-name-long", "model": "vendor/model-name-long-1"},
         "lanes": {k: ["tool-name-long-a", "tool-name-long-b"] for k in LANE_TOOLS},
         "roles": {r: dict(long_role) for r in ROLE_NAMES},
+        "references": {"upstream": "~/src/upstream-long-name", "docs": "~/src/docs-long-name"},
     }
     expect("full rig valid", validate(rig) == [])
+    expect("references render in roles slot only", "upstream=" in (mod.render_slot_body("roles", rig) or "") and "References" not in (mod.render_slot_body("rig", rig) or ""))
     for slot in ("rig", "roles"):
         body = mod.render_slot_body(slot, rig)
         expect(f"{slot} slot renders", body is not None and len(body.encode()) <= mod.OVERLAY_CAP)
     expect("rig slot has no roles", "Role " not in (mod.render_slot_body("rig", rig) or ""))
     expect("roles slot has no lanes", "Lane " not in (mod.render_slot_body("roles", rig) or ""))
-    expect("roles slot stock without roles", mod.render_slot_body("roles", {"schema": SCHEMA}) is None)
+    expect("roles slot stock without roles or references", mod.render_slot_body("roles", {"schema": SCHEMA}) is None and mod.render_slot_body("roles", {"schema": SCHEMA, "references": {"a": "/x"}}) is not None)
     return failed
 
 
@@ -558,7 +696,7 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         print(f"FAIL: {name}", file=sys.stderr)
     if failed:
         return 1
-    print("ok: roles validation, secret rejection, --role write and slot size")
+    print("ok: roles and references validation, secret rejection, --role and --reference write, slot size")
     return 0
 
 
@@ -583,6 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--lane", action="append", metavar="NAME=TOOL[,TOOL]", help="set a lane (repeatable)")
     w.add_argument("--endpoint", action="append", metavar="NAME=URL", help="set an endpoint (repeatable)")
     w.add_argument("--role", action="append", metavar="ROLE=PROVIDER/MODEL", help="set a role; empty value clears it (repeatable)")
+    w.add_argument("--reference", action="append", metavar="NAME=PATH", help="set a read-only reference clone; empty value removes it (repeatable)")
     w.add_argument("--harness", action="append", metavar="NAME", help="set the harness list (repeatable)")
     w.add_argument("--no-net", action="store_true")
     w.add_argument("--dry-run", action="store_true", help="print the rig; write nothing")

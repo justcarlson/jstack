@@ -36,7 +36,7 @@ system approval prompts.
 3. **Get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so
    `verify --markdown` reports review-driven churn, then use `sol-loop` with
    the proof packet.
-4. **File the PR** with `file-pr` after rebasing onto the default branch.
+4. **Scrub the diff (`rmslop`).** One pass over `git diff <base>...HEAD`: delete dead helpers, speculative fallbacks, redundant comments and wrappers nobody needs. Re-run proof if code changed. Then **file the PR** with `file-pr` after rebasing onto the default branch.
 5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
    decline nits and non-material comments. Prove each fix before pushing.
 6. **Merge** when the merge gate passes.

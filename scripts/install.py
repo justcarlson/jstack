@@ -345,7 +345,7 @@ def render_roles(roles: dict) -> list[str]:
 
 
 def render_slot_body(slot: str, rig: dict) -> str | None:
-    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig` (lanes, uploader, fallback) and `roles`."""
+    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig` (lanes, uploader, fallback) and `roles` (roles, references)."""
     lines = []
     if slot == "rig":
         fallback = rig.get("fallback")
@@ -358,6 +358,8 @@ def render_slot_body(slot: str, rig: dict) -> str | None:
                 lines.append(f"- Lane {lane}: " + ", ".join(f"`{t}`" for t in tools))
     elif slot == "roles":
         lines = render_roles(rig.get("roles") or {})
+        if refs := rig.get("references"):
+            lines.append("- References (read-only; grep before trusting memory): " + ", ".join(f"{n}=`{p}`" for n, p in sorted(refs.items())))
     if not lines:
         return None
     return "\nLocal rig, rendered by jstack from the rig file. Edit the rig file, not this skill.\n" + "\n".join(lines) + "\n"

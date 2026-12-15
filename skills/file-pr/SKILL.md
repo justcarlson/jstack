@@ -7,7 +7,9 @@ description: File a concise pull request. Use when the user asks to file, open, 
 
 Before filing, check whether a PR for this branch already exists. Review the
 diff locally against the base branch (usually `origin/main`) to make sure its
-contents match the goal.
+contents match the goal. Scrub it once (`rmslop`): `git diff <base>...HEAD`,
+then delete dead helpers, speculative fallbacks, redundant comments and
+unneeded wrappers. Re-run proof if code changed.
 
 PR titles usually become commit messages, so follow the repository's title
 conventions. Look at recently merged PRs and Git history for examples. Prefer a
