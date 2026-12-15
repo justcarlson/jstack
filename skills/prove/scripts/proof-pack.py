@@ -179,6 +179,13 @@ def git_head(repo: Path, override: str | None) -> str | None:
     return sha if proc.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
 
 
+# Unstaged and staged edits both count: `diff HEAD` hides an index that differs from HEAD while the file matches it.
+TREE_GIT_ARGS = (
+    ("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"),
+    ("diff", "--cached", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"),
+)
+
+
 def tracked_tree_hash(repo: Path) -> str | None:
     """SHA-256 of tracked changes against HEAD, staged or not, minus .proof/. None when git cannot say.
 
@@ -190,7 +197,7 @@ def tracked_tree_hash(repo: Path) -> str | None:
         if top.returncode != 0:
             return None
         digest = hashlib.sha256()
-        for args in (("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"), ("status", "--porcelain", "--untracked-files=no")):
+        for args in (*TREE_GIT_ARGS, ("status", "--porcelain", "--untracked-files=no")):
             proc = subprocess.run(
                 ["git", "-C", top.stdout.strip(), *args, "--", ":/", ":(top,exclude).proof"],
                 capture_output=True, timeout=30, check=False, env=env,
@@ -237,6 +244,12 @@ def rig_lanes(rig_path: Path | None, surface: str) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError):
         return []
     return [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+
+
+def clear_verified(data: dict) -> None:
+    """New or changed evidence is not covered by the last passing verify; the Stop hook needs a fresh one."""
+    data.pop("verified_head_sha", None)
+    data.pop("verified_tree_hash", None)
 
 
 class Pack:
@@ -548,6 +561,7 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
     pack.data["steps"].append(step)
     if head and not args.expect_fail:
         pack.data["head_sha"] = head
+    clear_verified(pack.data)
     pack.save()
     sys.stdout.write(text)
     note = " (expected failure reproduced)" if reproduced else ""
@@ -618,6 +632,7 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
         rec["needs_git"] = True
     rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
     data["replays"].append(rec)
+    clear_verified(pack.data)
     pack.save()
     sys.stdout.write(text)
     if rec.get("needs_git"):
@@ -648,16 +663,18 @@ def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
     seq = len(data.setdefault("mutations", [])) + 1
     head = git_head(args.repo, args.head)
     st = target.stat()
+    # Mtimes only move forward, so caches and incremental builders (.pyc, make, cargo) rebuild on the
+    # planted run and again on the restored run, and no artifact built in between looks newer than the source.
+    planted_ns = max(time.time_ns(), st.st_mtime_ns + 2_000_000_000)
     try:
         target.write_bytes(original.replace(old, new, 1))
-        # A cache keyed on mtime and size, such as Python's .pyc, must not hide the planted bug.
-        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+        os.utime(target, ns=(st.st_atime_ns, planted_ns))
         red, red_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-planted-{label}", head)
     finally:
         target.write_bytes(original)
-        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.utime(target, ns=(st.st_atime_ns, max(time.time_ns(), planted_ns + 2_000_000_000)))
     green, green_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-restored-{label}", head)
-    ok = failed_for_real(red) and green["exit_code"] == 0
+    ok = failed_for_real(red) and green["exit_code"] == 0 and not green.get("timed_out") and not green.get("error")
     data["mutations"].append(
         {
             "id": f"m{seq}",
@@ -666,7 +683,10 @@ def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
             "head_sha": head,
             "argv": red["argv"],
             "planted_exit_code": red["exit_code"],
+            "planted_timed_out": bool(red.get("timed_out")),
             "restored_exit_code": green["exit_code"],
+            "restored_timed_out": bool(green.get("timed_out")),
+            **{f"{which}_error": rec["error"] for which, rec in (("planted", red), ("restored", green)) if rec.get("error")},
             "planted_log": red["log"],
             "planted_log_sha256": red["log_sha256"],
             "restored_log": green["log"],
@@ -675,6 +695,7 @@ def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
             "added": now(),
         }
     )
+    clear_verified(pack.data)
     pack.save()
     sys.stdout.write(red_text + green_text)
     print(f"[proof-pack] m{seq} {label}: planted exit {red['exit_code']}, restored exit {green['exit_code']}, {'ok' if ok else 'FAILED'}", file=sys.stderr)
@@ -722,6 +743,7 @@ def cmd_attach(args: argparse.Namespace, pack: Pack) -> int:
     if args.note:
         art["note"] = redact_text(args.note)
     data["artifacts"].append(art)
+    clear_verified(pack.data)
     pack.save()
     print(f"attached {art['id']}: {path.name} ({size} bytes, sha256 {art['sha256'][:12]}, {args.surface} {args.level})")
     return 0
@@ -774,6 +796,7 @@ def cmd_block(args: argparse.Namespace, pack: Pack) -> int:
         "added": now(),
     }
     data["blocks"].append(block)
+    clear_verified(pack.data)
     pack.save()
     print(f"blocked {block['id']}: {args.surface} ({args.cls}); stop and ask the user" if gate else f"blocked {block['id']}: {args.surface} ({args.cls})")
     return 0
@@ -918,14 +941,17 @@ class Audit:
         # The last mutation with a label replaces earlier ones, as for steps.
         for rec in {m.get("label", m.get("id")): m for m in self.pack.data.get("mutations", [])}.values():
             problems = []
-            if not failed_for_real({"exit_code": rec.get("planted_exit_code")}):
+            planted = {"exit_code": rec.get("planted_exit_code"), "timed_out": rec.get("planted_timed_out"), "error": rec.get("planted_error")}
+            if not failed_for_real(planted):
                 problems.append(f"mutation {rec['id']} ({rec.get('label')}): the check did not fail on the planted bug (exit {rec.get('planted_exit_code')})")
-            if rec.get("restored_exit_code") != 0:
+            if rec.get("restored_exit_code") != 0 or rec.get("restored_timed_out") or rec.get("restored_error"):
                 problems.append(f"mutation {rec['id']} ({rec.get('label')}): the check failed on the restored file (exit {rec.get('restored_exit_code')})")
             for which in ("planted", "restored"):
                 log = self.pack.resolve(rec.get(f"{which}_log", ""))
                 if not log.is_file() or sha256_file(log) != rec.get(f"{which}_log_sha256"):
                     problems.append(f"mutation {rec['id']}: {which} log is missing or changed")
+            if rec.get("ok") is False and not problems:
+                problems.append(f"mutation {rec['id']} ({rec.get('label')}): recorded as failed")
             ok = self.accept(problems)
             if self.stale("mutation", rec):
                 ok = False
@@ -1167,82 +1193,121 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     return 0 if report["ok"] else 1
 
 
-def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
-    """Offline proof that verify stamps, the Stop hook reads the stamps, mutation restores, and the diff bar renders."""
-    hook = Path(__file__).resolve().parents[3] / "hooks" / "stop-proof-guard.py"
-    failures: list[str] = []
+class SelfTest:
+    """Offline proof, in a temp repo, that verify stamps, the Stop hook reads the stamps, mutation restores, and the diff bar renders."""
 
-    def expect(name: str, ok: bool) -> None:
+    NONE = {"verified_head_sha": None, "verified_tree_hash": None}
+
+    def __init__(self, repo: Path, hook: Path | None) -> None:
+        self.repo, self.hook = repo, hook if hook and hook.is_file() else None
+        self.failures: list[str] = []
+        self.env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        self.app, self.check = repo / "app.py", ["python3", "check.py"]
+        self.good = ""
+        self.sha = ""
+
+    def expect(self, name: str, ok: bool) -> None:
         if not ok:
-            failures.append(name)
+            self.failures.append(name)
 
-    with tempfile.TemporaryDirectory(prefix="proof-self-test-") as tmp:
-        repo = Path(tmp).resolve()
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    def git(self, *a: str) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *a], check=True, capture_output=True, text=True, env=self.env).stdout.strip()
 
-        def git(*a: str) -> None:
-            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, env=env)
+    def pp(self, *a: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main([a[0], "--repo", str(self.repo), "--dir", str(self.repo / ".proof"), *a[1:]])
+        return code, out.getvalue()
 
-        def pp(*a: str) -> tuple[int, str]:
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                code = main([a[0], "--repo", str(repo), "--dir", str(repo / ".proof"), *a[1:]])
-            return code, out.getvalue()
+    def run(self, *cmd: str) -> None:
+        self.pp("run", "--label", "check", "--allow-empty", "--cwd", str(self.repo), "--", *cmd)
 
-        def stop() -> str:
-            payload = json.dumps({"session_id": "s", "hook_event_name": "Stop", "cwd": str(repo), "stop_hook_active": False})
-            return subprocess.run([sys.executable, str(hook), ], input=payload, capture_output=True, text=True, env=env, check=False).stdout.strip()
+    def blocked(self) -> bool:
+        payload = json.dumps({"session_id": "s", "hook_event_name": "Stop", "cwd": str(self.repo), "stop_hook_active": False})
+        out = subprocess.run([sys.executable, str(self.hook)], input=payload, capture_output=True, text=True, env=self.env, check=False).stdout
+        return '"block"' in out
 
-        def stamps() -> dict:
-            data = json.loads((repo / ".proof" / "pack.json").read_text(encoding="utf-8"))
-            return {k: data.get(k) for k in ("verified_head_sha", "verified_tree_hash")}
+    def stamps(self) -> dict:
+        data = json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8"))
+        return {k: data.get(k) for k in self.NONE}
 
-        app, check = repo / "app.py", ["python3", "check.py"]
-        git("init", "-q", "-b", "main")
-        app.write_text("VALUE = 1\n")
-        (repo / "check.py").write_text("import app\nraise SystemExit(0 if app.VALUE == 1 else 1)\n")
-        git("add", "-A")
-        git("commit", "-qm", "base")
-        git("checkout", "-q", "-b", "feat/x")
-        (repo / "docs").mkdir()
-        (repo / "tests").mkdir()
-        app.write_text("VALUE = 1\nOTHER = 2\nMORE = 3\nEVEN_MORE = 4\n")
-        (repo / "docs" / "a.md").write_text("one\ntwo\n")
-        (repo / "tests" / "test_a.py").write_text("x = 1\n")
-        git("add", "-A")
-        git("commit", "-qm", "feature")
-        good = app.read_text()
+    def setup(self) -> None:
+        self.git("init", "-q", "-b", "main")
+        self.app.write_text("VALUE = 1\n")
+        (self.repo / "check.py").write_text("import app\nraise SystemExit(0 if app.VALUE == 1 else 1)\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("checkout", "-q", "-b", "feat/x")
+        (self.repo / "docs").mkdir()
+        (self.repo / "tests").mkdir()
+        self.app.write_text("VALUE = 1\nOTHER = 2\nMORE = 3\nEVEN_MORE = 4\n")
+        (self.repo / "docs" / "a.md").write_text("one\ntwo\n")
+        (self.repo / "tests" / "test_a.py").write_text("x = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "feature")
+        self.good, self.sha = self.app.read_text(), self.git("rev-parse", "HEAD")
+        self.pp("init", "--task", "self-test", "--level", "L1", "--visibility", "private")
+        self.run(*self.check)
 
-        pp("init", "--task", "self-test", "--level", "L1", "--visibility", "private")
-        pp("run", "--label", "check", "--allow-empty", "--cwd", str(repo), "--", *check)
-        if hook.is_file():
-            expect("hook blocks a packet that was run but never verified", '"block"' in stop())
-        expect("failing verify leaves no stamp", pp("verify", "--level", "L2")[0] == 1 and stamps() == {"verified_head_sha": None, "verified_tree_hash": None})
-        code, md = pp("verify", "--markdown", "--base", "main")
-        sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-        expect("passing verify stamps head and tree", code == 0 and stamps()["verified_head_sha"] == sha and stamps()["verified_tree_hash"] == tracked_tree_hash(repo))
+    def stamping(self) -> None:
+        if self.hook:
+            self.expect("hook blocks a packet that was run but never verified", self.blocked())
+        self.expect("failing verify leaves no stamp", self.pp("verify", "--level", "L2")[0] == 1 and self.stamps() == self.NONE)
+        code, md = self.pp("verify", "--markdown", "--base", "main")
+        self.expect("passing verify stamps head and tree", code == 0 and self.stamps() == {"verified_head_sha": self.sha, "verified_tree_hash": tracked_tree_hash(self.repo)})
         bar = re.search(r"\*\*Diff mix:\*\* `([█▓░]{10})` app \d+% \(\+\d+/-\d+\) · tests \d+% \(\+1/-0\) · docs \d+% \(\+2/-0\)", md)
-        expect("markdown shows a 10-block diff mix with all three kinds", bool(bar) and set("█▓░") <= set(bar.group(1)))
-        if hook.is_file():
-            expect("hook allows a verified, clean tree with untracked .proof/", stop() == "")
-            app.write_text(good + "# edit after verify\n")
-            expect("hook blocks a tracked edit after verify", '"block"' in stop())
-            app.write_text(good)
-            expect("hook allows again once the tree matches the stamp", stop() == "")
+        self.expect("markdown shows a 10-block diff mix with all three kinds", bool(bar) and set("█▓░") <= set(bar.group(1)))
+        if self.hook:
+            self.expect("hook allows a verified, clean tree with untracked .proof/", not self.blocked())
+            self.app.write_text(self.good + "# edit after verify\n")
+            self.expect("hook blocks a tracked edit after verify", self.blocked())
+            self.app.write_text(self.good)
+            self.expect("hook allows again once the tree matches the stamp", not self.blocked())
+        self.run("python3", "-c", "raise SystemExit(1)")
+        self.expect("a failing run after verify clears the stamp", self.stamps() == self.NONE)
+        if self.hook:
+            self.expect("hook blocks after a failing run", self.blocked())
+        self.run(*self.check)
+        self.expect("a passing run does not restore the stamp", self.stamps() == self.NONE)
+        self.expect("verify stamps again", self.pp("verify")[0] == 0 and self.stamps()["verified_head_sha"] == self.sha)
+        staged = set()
+        for body in ("VALUE = 1\n# a\n", "VALUE = 1\n# b\n"):
+            self.app.write_text(body)
+            self.git("add", "app.py")
+            self.app.write_text(self.good)
+            staged.add(tracked_tree_hash(self.repo))
+            self.git("reset", "-q")
+        self.expect("tracked_tree_hash sees an index that differs from HEAD while the file matches it", len(staged) == 2)
 
-        before = tracked_tree_hash(repo)
-        code, _ = pp("mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE = 2", "--label", "value", "--", *check)
-        expect("mutation: red on the planted bug, green on the restored file", code == 0 and app.read_text() == good and tracked_tree_hash(repo) == before)
-        expect("verify accepts a good mutation", pp("verify")[0] == 0)
-        code, _ = pp("mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE =  1", "--label", "silent", "--", *check)
-        expect("mutation restores the file and fails when the check misses the bug", code == 1 and app.read_text() == good)
-        expect("mutation refuses a missing --find", pp("mutation", "--file", "app.py", "--find", "NOPE", "--replace", "x", "--", *check)[0] == 2)
-        expect("verify fails on a check that missed its planted bug", pp("verify")[0] == 1 and stamps()["verified_head_sha"] is None)
+    def mutating(self) -> None:
+        def mutate(label: str, replace: str, *extra: str, find: str = "VALUE = 1") -> int:
+            return self.pp("mutation", "--file", "app.py", "--find", find, "--replace", replace, "--label", label, *extra, "--", *self.check)[0]
 
-    for name in failures:
+        before, mtime = tracked_tree_hash(self.repo), self.app.stat().st_mtime_ns
+        self.expect("mutation: red on the planted bug, green on the restored file", mutate("value", "VALUE = 2") == 0 and self.app.read_text() == self.good and tracked_tree_hash(self.repo) == before)
+        self.expect("mutation moves the restored mtime forward so builders and .pyc rebuild", self.app.stat().st_mtime_ns >= mtime + 4_000_000_000)
+        self.expect("mutation clears the stamp", self.stamps() == self.NONE)
+        self.expect("verify accepts a good mutation", self.pp("verify")[0] == 0)
+        self.pp("mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE = 2", "--label", "slow", "--timeout", "1", "--", "python3", "-c", "import time; time.sleep(30)")
+        self.expect("verify fails a mutation whose planted run timed out", self.pp("verify")[0] == 1 and self.app.read_text() == self.good)
+        mutate("slow", "VALUE = 2")
+        self.expect("a later mutation with the same label replaces the timed-out one", self.pp("verify")[0] == 0)
+        self.expect("mutation restores the file and fails when the check misses the bug", mutate("silent", "VALUE =  1") == 1 and self.app.read_text() == self.good)
+        self.expect("mutation refuses a missing --find", mutate("none", "x", find="NOPE") == 2)
+        self.expect("verify fails on a check that missed its planted bug", self.pp("verify")[0] == 1 and self.stamps()["verified_head_sha"] is None)
+
+
+def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
+    parents = Path(__file__).resolve().parents
+    with tempfile.TemporaryDirectory(prefix="proof-self-test-") as tmp:
+        test = SelfTest(Path(tmp).resolve(), parents[3] / "hooks" / "stop-proof-guard.py" if len(parents) > 3 else None)
+        test.setup()
+        test.stamping()
+        test.mutating()
+    for name in test.failures:
         print(f"FAIL {name}", file=sys.stderr)
-    print("self-test: ok" if not failures else f"self-test: {len(failures)} failed")
-    return 1 if failures else 0
+    print("self-test: ok" if not test.failures else f"self-test: {len(test.failures)} failed")
+    return 1 if test.failures else 0
 
 
 def command_args(parser: argparse.ArgumentParser) -> None:

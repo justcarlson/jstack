@@ -60,7 +60,11 @@ def workdir(payload: dict) -> str:
 def tracked_tree_hash(top: str) -> str | None:
     """SHA-256 of tracked changes against HEAD, minus .proof/. Must match proof-pack.py."""
     h = hashlib.sha256()
-    for args in (("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"), ("status", "--porcelain", "--untracked-files=no")):
+    for args in (
+        ("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"),
+        ("diff", "--cached", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"),
+        ("status", "--porcelain", "--untracked-files=no"),
+    ):
         try:
             proc = subprocess.run(
                 ["git", "-C", top, *args, "--", ":/", ":(top,exclude).proof"],
