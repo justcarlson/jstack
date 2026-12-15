@@ -487,6 +487,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         for name, path in sorted(refs.items())
         if isinstance(path, str)
         and REFERENCE_NAME_RE.match(name)
+        and not looks_secret(name)
+        and ".." not in path.split("/")
         and REFERENCE_PATH_RE.match(path)
         and not looks_secret(path)
         and not path.startswith("<")
@@ -568,7 +570,10 @@ def reference_noecho_checks() -> list[str]:
     """`check` must never print an invalid or secret-looking reference name or path."""
     secret = "ghp_" + "a1" * 12
     bad_name = "Bad" + secret
-    rig = {"schema": SCHEMA, "references": {"ok": "/nonexistent/clone", "a": f"/x/{secret}", "b": "/x y/../z", bad_name: "/y"}}
+    lower_name = secret
+    hex_name = "abcdef0123456789" * 2
+    refs = {"ok": "/nonexistent/clone", "a": f"/x/{secret}", "b": "/x y/../z", bad_name: "/y", lower_name: "/lower", hex_name: "/hex", "c": "/nonexistent/../secret-dir"}
+    rig = {"schema": SCHEMA, "references": refs}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "rig.json"
         path.write_text(json.dumps(rig), encoding="utf-8")
@@ -583,6 +588,8 @@ def reference_noecho_checks() -> list[str]:
             ("check fails invalid references", code == 1),
             ("check no echo of secret", secret not in text and "a1a1a1" not in text and bad_name not in text),
             ("check no echo of bad path", "x y" not in text and "/z" not in text),
+            ("check no probe of lowercase secret name", lower_name not in text and hex_name not in text and "/lower" not in text and "/hex" not in text),
+            ("check no echo of traversal path", "secret-dir" not in text),
             ("check still warns on valid missing", "references.ok" in text),
         )
         if not ok
