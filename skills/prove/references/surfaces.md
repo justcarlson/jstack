@@ -67,6 +67,40 @@ Attach the audio and the transcript, both `--surface audio`.
 4. Check the exit code and the output. A connection that opens proves nothing about the change.
 5. Do not add keys, edit `known_hosts` or change firewall rules to get in. If access is denied, record `block --class access-denied` and stop.
 
+## Stateful cores and protocols (`tear`)
+
+Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks.
+
+1. Fake only the network boundary. Keep the clock, scheduler and RNG seeded and under test control. Mock nothing inside the core.
+2. Write the model: a small, obviously correct reference. Generate command sequences and compare the core to the model after each step (property-based and model-based).
+3. On failure, shrink to the smallest failing sequence. Keep the replay token (`tpbt1_...`) from the output.
+4. Re-run with the token and confirm the same failure. Then fix, and re-run it green.
+5. Plant a bug with `proof-pack.py mutation` to prove the suite goes red.
+
+Attach: the failing and passing logs as `run` steps, with the token in the label.
+
+## Paired performance (`strobe`)
+
+A performance claim needs paired measurements. Refuse a PR that states a speedup with none.
+
+1. Build the base and the head. Alternate fresh launches: base, head, base, head. Never run one side in a batch.
+2. Use the same machine, inputs and load. Warm up first and drop the warm-up runs.
+3. Gate on a paired verdict: Wilcoxon signed-rank on the pairs, plus a confidence interval of the difference. Say "no change" when the interval spans zero.
+4. Record the raw pairs and the verdict with `proof-pack.py run -- <strobe command>`.
+
+## Local trace debugging (`motel`)
+
+Debug with traces from a local OTLP collector when a log guess has failed twice.
+
+1. State a hypothesis in one sentence.
+2. Start a local OTLP collector. Send nothing off the machine.
+3. Add temporary spans or events. Prefix each with `debug.` so it is easy to find.
+4. Run the real path once.
+5. Read the trace and compare it to the hypothesis.
+6. Keep or reject the hypothesis. State the next one.
+7. Repeat steps 3 to 6 until a trace shows the cause. Fix it, then run the path again and compare traces.
+8. Before you commit, remove every `debug.` marker and stop the collector. `git grep "debug\."` must find none of yours.
+
 ## Human-only: physical exhaustion rule
 
 A step is `human-only` only when a person's body is required: touch a hardware key, scan a finger or face, plug in a device, be in the room.

@@ -52,6 +52,23 @@ mechanically from the diff: `--minimum` floors above 1, repo-file greps in
 added lines, and net test growth over 40 lines with no
 `--test-justification`.
 
+## Surface bifurcation
+
+Pick the bar by what the code is.
+
+- **Fast-moving GUI and metrology apps.** Layout and copy change weekly, so a
+  mock-heavy unit test breaks on every refactor and proves little. Prefer
+  zero-compile guardrails (types, lint, schema checks) and live surface tools:
+  drive the real app (`web`, `native_gui`) and measure it with paired runs
+  (`strobe`).
+- **Stateful cores, protocols and runtimes.** A silent break here costs data or
+  a wire contract. Use zero internal mocks and deterministic simulation
+  (`tear`), a planted-bug mutation proof (`proof-pack.py mutation`) so the check
+  is shown red on a real fault, and wire conformance cassettes that replay
+  recorded protocol traffic.
+
+See `surfaces.md` for the `tear`, `strobe` and `motel` recipes.
+
 ## Pruning
 
 A suite that only grows is a cost. Delete a test that fails the gates. Before
