@@ -6,8 +6,13 @@ no npm packages and never launches a reviewer.
 
 Use the current T3 `orchestrator_capabilities` result as a private, temporary
 catalog JSON file. Supply exact `providerInstanceId/model` pairs from it.
-Keep private model choices out of the public repository. Astra and Sol belong
-to the same GPT family. Choose a different family for independent review.
+Keep private model choices out of the public repository. A model ID may hold
+slashes: the provider is the text before the first `/`, the model ID is the
+rest (`opencode/vendor/model`). Known families are GPT, Claude, Gemini,
+DeepSeek, GLM, Kimi (also `moonshot`), Qwen, Llama and Mistral, matched at the
+start of the ID or after a vendor prefix. Astra and Sol belong to the same GPT
+family. Choose a different family for independent review. The reviewer must
+offer `high` as `effort`, `reasoningEffort`, `thought_level` or `variant`.
 
 ```sh
 node "$PROVE/scripts/review-context/review-brief.ts" \

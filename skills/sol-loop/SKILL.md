@@ -20,6 +20,7 @@ Decline feedback by default: fix only verified bugs on the intended path.
 - Stop early if a round returns only declined findings or nits. Declined items
   and comment/doc/format-only edits need no round.
 - One reviewer, no subagents. Ledger: id, severity, outcome, usage.
+- **One-Step Diff Review:** for a small, tightly scoped slice that `proof-pack.py verify` already proved, run one round with a cross-family frontier reviewer. `APPROVE` with no verified blocker or should ships; a narrow confirm is not needed. Run the full budget instead if the diff is large, touches security, auth, data loss or state, or the reviewer returns any finding.
 
 ## 1. Scope
 

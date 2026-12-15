@@ -15,10 +15,29 @@ const authors = [
   ["agent", "claude-example", "effort"],
   ["other", "gemini-example", "thought_level"],
 ];
-const providers = authors.map(([providerInstanceId, id, key]) => ({
-  providerInstanceId,
-  models: [{ id, options: [{ id: key, values: ["high"] }] }],
-}));
+// Extra models: slashes in IDs, `variant` reasoning and the open-weight families.
+const opencode = {
+  providerInstanceId: "opencode",
+  models: [
+    "vendor/deepseek-v4-1-flash",
+    "deepseek-v4-pro",
+    "z-ai-glm-5",
+    "zai-org-glm-5",
+    "vendor/kimi-k2",
+    "moonshot-v1",
+    "vendor/Qwen3-coder",
+    "vendor/llama-4",
+    "mistral-large",
+    "vendor/unknown-model",
+  ].map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] })),
+};
+const providers = [
+  ...authors.map(([providerInstanceId, id, key]) => ({
+    providerInstanceId,
+    models: [{ id, options: [{ id: key, values: ["high"] }] }],
+  })),
+  opencode,
+];
 
 function brief(mode: string, ...extra: string[]) {
   const home = join(tmp, mode);
@@ -113,6 +132,39 @@ try {
   const full = JSON.parse(brief("sol-loop").stdout);
   assert.equal(full.metadata.hit, false);
   assert.equal(full.metadata.files, 2);
+  const pair = (reviewer: string, author: string) =>
+    brief("sol-loop", "--reviewer", reviewer, "--author", author);
+  const deepseek = "opencode/vendor/deepseek-v4-1-flash";
+  const ok = pair(deepseek, "agent/claude-example");
+  assert.equal(ok.status, 0, ok.stderr);
+  const picked = JSON.parse(ok.stdout).target;
+  assert.deepEqual(
+    [picked.providerInstanceId, picked.model, picked.options.variant],
+    ["opencode", "vendor/deepseek-v4-1-flash", "high"],
+  );
+  assert.equal(pair("agent/claude-example", deepseek).status, 0);
+  for (const id of [
+    "opencode/z-ai-glm-5",
+    "opencode/vendor/kimi-k2",
+    "opencode/moonshot-v1",
+    "opencode/vendor/Qwen3-coder",
+    "opencode/vendor/llama-4",
+    "opencode/mistral-large",
+  ])
+    assert.equal(pair(id, "agent/claude-example").status, 0, id);
+  const rejects: [string, string][] = [
+    [deepseek, "opencode/deepseek-v4-pro"],
+    ["opencode/z-ai-glm-5", "opencode/zai-org-glm-5"],
+    ["opencode/vendor/kimi-k2", "opencode/moonshot-v1"],
+    ["opencode/moonshot-v1", "opencode/vendor/kimi-k2"],
+    ["opencode/vendor/unknown-model", "agent/claude-example"],
+  ];
+  for (const [r, a] of rejects) {
+    const bad = pair(r, a);
+    assert.notEqual(bad.status, 0, r + " vs " + a);
+    assert.match(bad.stderr, /different, known model family/);
+  }
+  assert.match(pair("opencode/missing", "agent/claude-example").stderr, /unavailable/);
   const stray = join(repo, ".proof/unrelated");
   writeFileSync(stray, "new work");
   assert.match(brief("sol-loop").stderr, /Uncommitted/);
@@ -120,7 +172,7 @@ try {
   commit();
   assert.match(brief("sol-loop").stderr, /Stale proof/);
   console.log(
-    "ok: isolated installs, review contracts, scoped cache, untracked files and stale proof",
+    "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files and stale proof",
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

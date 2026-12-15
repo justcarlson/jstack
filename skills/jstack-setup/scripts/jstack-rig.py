@@ -14,6 +14,7 @@ Commands:
   discover   inventory this machine; print JSON, or a table with --human
   write      validate and write the rig file atomically with mode 0600
   check      validate an existing rig file and report problems
+  self-test  run built-in checks of roles, secret rejection and slot size
 
 Exit codes: 0 ok, 1 check found a problem, 2 usage or validation error.
 """
@@ -22,6 +23,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
@@ -34,7 +37,11 @@ from pathlib import Path
 
 SCHEMA = "jstack.rig/1"
 DISCOVER_SCHEMA = "jstack.discover/1"
-TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback")
+TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback", "roles")
+ROLE_NAMES = ("lead", "worker_cheap", "worker_strong", "review", "council", "design", "fallback")
+ROLE_KEYS = {"provider", "model", "providers", "variant", "max_concurrent"}
+MAX_PROVIDERS = 8
+MAX_CONCURRENT = 64
 
 # Verification lanes and the program names that can serve each one.
 LANE_TOOLS: dict[str, tuple[str, ...]] = {
@@ -151,6 +158,33 @@ def _validate_fallback(fb: object, errors: list[str]) -> None:
     _check("fallback.model", fb["model"], NAME_RE, errors)
 
 
+def _validate_roles(roles: object, errors: list[str]) -> None:
+    if not isinstance(roles, dict):
+        errors.append("roles: must be an object")
+        return
+    for i, (role, entry) in enumerate(roles.items()):
+        if role not in ROLE_NAMES:
+            errors.append(f"roles: name #{i + 1} is not one of {', '.join(ROLE_NAMES)}")
+            continue
+        if not isinstance(entry, dict) or not {"provider", "model"} <= set(entry) or set(entry) - ROLE_KEYS:
+            errors.append(f"roles.{role}: must be an object with provider, model and optional {', '.join(sorted(ROLE_KEYS - {'provider', 'model'}))}")
+            continue
+        for key in ("provider", "model", "variant"):
+            if key in entry:
+                _check(f"roles.{role}.{key}", entry[key], NAME_RE, errors)
+        if "providers" in entry:
+            many = entry["providers"]
+            if not isinstance(many, list) or not 1 <= len(many) <= MAX_PROVIDERS:
+                errors.append(f"roles.{role}.providers: must be a list of 1 to {MAX_PROVIDERS} names")
+            else:
+                for j, name in enumerate(many):
+                    _check(f"roles.{role}.providers[{j}]", name, NAME_RE, errors)
+        if "max_concurrent" in entry:
+            n = entry["max_concurrent"]
+            if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_CONCURRENT:
+                errors.append(f"roles.{role}.max_concurrent: must be an integer from 1 to {MAX_CONCURRENT}")
+
+
 def validate(rig: object) -> list[str]:
     """Return problems with a rig document. Empty means valid."""
     if not isinstance(rig, dict):
@@ -166,6 +200,8 @@ def validate(rig: object) -> list[str]:
         _check("media_uploader", rig["media_uploader"], COMMAND_RE, errors)
     if "fallback" in rig:
         _validate_fallback(rig["fallback"], errors)
+    if "roles" in rig:
+        _validate_roles(rig["roles"], errors)
     return errors
 
 
@@ -341,6 +377,20 @@ def apply_flags(rig: dict, args: argparse.Namespace) -> None:
     for raw in args.endpoint or []:
         name, url = split_pair(raw, "--endpoint")
         rig["endpoints"] = {**(rig.get("endpoints") or {}), name: url}
+    for raw in args.role or []:
+        role, spec = split_pair(raw, "--role", allow_empty=True)
+        roles = dict(rig.get("roles") or {})
+        if spec:
+            provider, sep, model = spec.partition("/")
+            if not sep or not provider or not model:
+                raise ValueError("error: --role must look like ROLE=PROVIDER/MODEL")
+            roles[role] = {**roles.get(role, {}), "provider": provider, "model": model}
+        else:
+            roles.pop(role, None)
+        if roles:
+            rig["roles"] = roles
+        else:
+            rig.pop("roles", None)
 
 
 def cmd_write(args: argparse.Namespace) -> int:
@@ -411,6 +461,103 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def self_test() -> list[str]:
+    """Return failed check names. Covers roles, secret rejection, --role and slot size."""
+    failed: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failed.append(name)
+
+    base = {"schema": SCHEMA}
+    role = {"provider": "<provider>", "model": "<model>"}
+    full = {"provider": "prov-a", "model": "vendor/model-1", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 4}
+    expect("roles optional", validate(base) == [])
+    expect("roles ok", validate({**base, "roles": {r: dict(full) for r in ROLE_NAMES}}) == [])
+    expect("placeholder ok", validate({**base, "roles": {"lead": role}}) == [])
+    bad = [
+        {"nope": role},
+        {"lead": {"provider": "p"}},
+        {"lead": {**role, "extra": "x"}},
+        {"lead": {**role, "providers": ["p"] * 9}},
+        {"lead": {**role, "providers": []}},
+        {"lead": {**role, "max_concurrent": 0}},
+        {"lead": {**role, "max_concurrent": 65}},
+        {"lead": {**role, "max_concurrent": True}},
+        {"lead": {**role, "variant": "bad value!"}},
+        {"lead": {**role, "model": "ghp_" + "a1" * 12}},
+        {"lead": {**role, "providers": ["sk-" + "a1b2c3d4" * 3]}},
+        {"lead": {**role, "variant": "token=abc"}},
+        [],
+    ]
+    for i, roles in enumerate(bad):
+        problems = validate({**base, "roles": roles})
+        expect(f"reject #{i}", bool(problems))
+        expect(f"no echo #{i}", not any("ghp_" in p or "sk-" in p or "abc" in p for p in problems))
+
+    ns = argparse.Namespace(fallback=None, uploader=None, harness=None, lane=None, endpoint=None, role=["lead=prov/vendor/m", "review=p2/m2"])
+    rig: dict = {}
+    apply_flags(rig, ns)
+    expect("--role set", rig["roles"]["lead"] == {"provider": "prov", "model": "vendor/m"} and validate(rig) == [])
+    ns.role = ["lead="]
+    apply_flags(rig, ns)
+    expect("--role clear", set(rig["roles"]) == {"review"})
+    ns.role = ["review="]
+    apply_flags(rig, ns)
+    expect("--role clear all", "roles" not in rig)
+    for raw in ("lead", "lead=nomodel"):
+        ns.role = [raw]
+        try:
+            apply_flags({}, ns)
+            expect(f"--role bad {raw}", False)
+        except ValueError:
+            pass
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        path = Path(tmp) / "rig.json"
+        code = main(["write", "--path", str(path), "--role", "lead=p/m", "--dry-run"])
+        expect("write dry-run", code == 0 and not path.exists())
+        expect("write bad role", main(["write", "--path", str(path), "--role", "bogus=p/m", "--dry-run"]) == 2)
+        expect("write secret role", main(["write", "--path", str(path), "--role", "lead=p/ghp_" + "a1" * 12, "--dry-run"]) == 2)
+        expect("write real", main(["write", "--path", str(path), "--role", "lead=p/m"]) == 0 and path.stat().st_mode & 0o777 == 0o600)
+
+    install = importlib.util.spec_from_file_location("jstack_install", Path(__file__).resolve().parents[3] / "scripts" / "install.py")
+    if install is None or install.loader is None:
+        return [*failed, "load install.py"]
+    mod = importlib.util.module_from_spec(install)
+    sys.modules[install.name] = mod
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        install.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = keep
+    long_role = {"provider": "provider-name-long", "model": "vendor/model-name-long-1", "providers": ["prov-a", "prov-b", "prov-c"], "variant": "high", "max_concurrent": 16}
+    rig = {
+        "schema": SCHEMA,
+        "media_uploader": "uploader-command --flag",
+        "fallback": {"provider": "provider-name-long", "model": "vendor/model-name-long-1"},
+        "lanes": {k: ["tool-name-long-a", "tool-name-long-b"] for k in LANE_TOOLS},
+        "roles": {r: dict(long_role) for r in ROLE_NAMES},
+    }
+    expect("full rig valid", validate(rig) == [])
+    for slot in ("rig", "roles"):
+        body = mod.render_slot_body(slot, rig)
+        expect(f"{slot} slot renders", body is not None and len(body.encode()) <= mod.OVERLAY_CAP)
+    expect("rig slot has no roles", "Role " not in (mod.render_slot_body("rig", rig) or ""))
+    expect("roles slot has no lanes", "Lane " not in (mod.render_slot_body("roles", rig) or ""))
+    expect("roles slot stock without roles", mod.render_slot_body("roles", {"schema": SCHEMA}) is None)
+    return failed
+
+
+def cmd_self_test(_args: argparse.Namespace) -> int:
+    failed = self_test()
+    for name in failed:
+        print(f"FAIL: {name}", file=sys.stderr)
+    if failed:
+        return 1
+    print("ok: roles validation, secret rejection, --role write and slot size")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jstack-rig.py", description="Discover, write and check the jstack rig file.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -431,6 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--uploader", metavar="COMMAND")
     w.add_argument("--lane", action="append", metavar="NAME=TOOL[,TOOL]", help="set a lane (repeatable)")
     w.add_argument("--endpoint", action="append", metavar="NAME=URL", help="set an endpoint (repeatable)")
+    w.add_argument("--role", action="append", metavar="ROLE=PROVIDER/MODEL", help="set a role; empty value clears it (repeatable)")
     w.add_argument("--harness", action="append", metavar="NAME", help="set the harness list (repeatable)")
     w.add_argument("--no-net", action="store_true")
     w.add_argument("--dry-run", action="store_true", help="print the rig; write nothing")
@@ -440,6 +588,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--path", type=Path)
     c.add_argument("--strict", action="store_true", help="treat warnings as errors")
     c.set_defaults(func=cmd_check)
+    t = sub.add_parser("self-test", help="run built-in checks")
+    t.set_defaults(func=cmd_self_test)
     return parser
 
 
