@@ -137,7 +137,8 @@ def make_repo(tmp_path: Path, branch: str = "feat/x", pack_sha: str | None = "HE
     head = git(repo, "rev-parse", "HEAD")
     if pack_sha is not None:
         (repo / ".proof").mkdir()
-        (repo / ".proof" / "pack.json").write_text(json.dumps({"head_sha": head if pack_sha == "HEAD" else pack_sha}))
+        sha = head if pack_sha == "HEAD" else pack_sha
+        (repo / ".proof" / "pack.json").write_text(json.dumps({"head_sha": sha, "verified_head_sha": sha}))
     return repo, head
 
 

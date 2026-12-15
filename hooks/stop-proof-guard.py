@@ -10,9 +10,12 @@ stale. It allows the stop when:
   detached HEAD;
 - there is no `.proof/pack.json`.
 
-Otherwise it compares `head_sha` in the packet with `git rev-parse HEAD`. A
-mismatch means the proof is stale: the guard blocks the stop and says to run
-`proof-pack.py verify` again on the current HEAD.
+Otherwise it needs `verified_head_sha`, which only a passing `proof-pack.py
+verify` writes, to match `git rev-parse HEAD`. A packet that was only started
+or run (`head_sha`) is not proof. When the packet also has `verified_tree_hash`,
+the tracked working tree must hash the same now, so an edit after verify blocks
+the stop. Either failure says to run `proof-pack.py verify` again. Untracked
+files, including `.proof/`, never count.
 
 Contracts:
 - Antigravity (camelCase): output `{"decision": "continue", "reason": ...}` to
@@ -25,6 +28,7 @@ Any internal error fails open.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -53,6 +57,23 @@ def workdir(payload: dict) -> str:
     return os.getcwd()
 
 
+def tracked_tree_hash(top: str) -> str | None:
+    """SHA-256 of tracked changes against HEAD, minus .proof/. Must match proof-pack.py."""
+    h = hashlib.sha256()
+    for args in (("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"), ("status", "--porcelain", "--untracked-files=no")):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", top, *args, "--", ":/", ":(top,exclude).proof"],
+                capture_output=True, check=False, timeout=30, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        h.update(args[0].encode() + b"\0" + proc.stdout + b"\0")
+    return h.hexdigest()
+
+
 def same_commit(recorded: str, head: str) -> bool:
     recorded = recorded.strip().lower()
     return len(recorded) >= 7 and (head == recorded or head.startswith(recorded))
@@ -69,8 +90,8 @@ def exempt(payload: dict) -> bool:
     return isinstance(ended, str) and bool(ended) and ended != "NO_TOOL_CALL"
 
 
-def feature_packet(cwd: str) -> tuple[Path, str] | None:
-    """(packet path, HEAD sha) on a feature branch with a proof packet; None otherwise."""
+def feature_packet(cwd: str) -> tuple[Path, str, str] | None:
+    """(packet path, HEAD sha, repo top) on a feature branch with a proof packet; None otherwise."""
     top = git(cwd, "rev-parse", "--show-toplevel")
     if not top:
         return None
@@ -81,7 +102,7 @@ def feature_packet(cwd: str) -> tuple[Path, str] | None:
     if not pack.is_file():
         return None
     head = git(cwd, "rev-parse", "HEAD")
-    return (pack, head) if head else None
+    return (pack, head, top) if head else None
 
 
 def check(payload: dict) -> str | None:
@@ -89,19 +110,25 @@ def check(payload: dict) -> str | None:
     found = None if exempt(payload) else feature_packet(workdir(payload))
     if not found:
         return None
-    pack, head = found
+    pack, head, top = found
     try:
         data = json.loads(pack.read_text(encoding="utf-8"))
-        recorded = data.get("head_sha") if isinstance(data, dict) else None
+        recorded = data.get("verified_head_sha") if isinstance(data, dict) else None
+        tree = data.get("verified_tree_hash") if isinstance(data, dict) else None
     except (OSError, ValueError):
-        recorded = None
-    if isinstance(recorded, str) and same_commit(recorded, head):
-        return None
-    shown = recorded[:12] if isinstance(recorded, str) and recorded else "none"
-    return (
-        f"The proof packet at .proof/pack.json is stale: it records head {shown}, but HEAD is {head[:12]}. "
-        "Run `proof-pack.py verify` on the current HEAD, then stop."
-    )
+        recorded = tree = None
+    if not (isinstance(recorded, str) and same_commit(recorded, head)):
+        shown = recorded[:12] if isinstance(recorded, str) and recorded else "none"
+        return (
+            f"The proof packet at .proof/pack.json is not verified at HEAD {head[:12]}: verified_head_sha is {shown}. "
+            "Run `proof-pack.py verify` on the current HEAD until it passes, then stop."
+        )
+    if isinstance(tree, str) and tree and tracked_tree_hash(top) not in (None, tree):
+        return (
+            "Tracked files changed after `proof-pack.py verify` passed, so the proof no longer covers them. "
+            "Run `proof-pack.py verify` again, then stop."
+        )
+    return None
 
 
 def emit(antigravity: bool, reason: str | None) -> None:

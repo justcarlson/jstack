@@ -18,10 +18,16 @@ Commands:
   baseline record the pre-review non-test diff against --base (run once, before review)
   attach   record an artifact file (size, sha256, surface, level)
   block    record a blocked surface; refused until the rig's lanes are exhausted
+  mutation plant a bug in a file (--find OLD --replace NEW), run a check that must
+           fail, restore the exact bytes always, then run it again to pass
   verify   re-check every record against disk and HEAD; --markdown for a PR;
            --check-test-bar BASE also checks the added test lines in BASE...HEAD;
            with a baseline it reports review churn, and --max-review-churn N
-           fails when churn passes N without a review-growth justification
+           fails when churn passes N without a review-growth justification.
+           A pass stamps verified_head_sha and verified_tree_hash (tracked files
+           against HEAD, minus .proof/) for the Stop hook; a fail clears them.
+           --markdown adds a 10-block app/tests/docs diff bar against --base
+  self-test  prove the stamps, the Stop hook, mutation and the diff bar offline
 
 Exit codes: 0 ok, 1 verify failed, 2 usage or state error, 3 redaction gate
 refused an artifact, 4 block refused as unexhausted. `run` returns the exit code
@@ -33,6 +39,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -61,6 +68,8 @@ REDACTED = "[REDACTED]"
 # Test bar (see references/test-bar.md). Heuristics over added diff lines.
 TEST_LOC_LIMIT = 40
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$")
+DOC_PATH = re.compile(r"(^|/)docs?/|\.(md|mdx|rst|txt)$|(^|/)(README|CHANGELOG|LICENSE)[^/]*$", re.IGNORECASE)
+MIX_GLYPHS = (("app", "█"), ("tests", "▓"), ("docs", "░"))
 SKIP_DIRS = frozenset({".git", ".proof", "__pycache__", "node_modules", ".venv", "venv", "dist", "build", ".pytest_cache"})
 # A finding id such as S1, F2, CX-1 or R2-1; bare numbers do not count.
 FINDING_TOKEN = re.compile(r"\b[A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?\b")
@@ -168,6 +177,30 @@ def git_head(repo: Path, override: str | None) -> str | None:
         return None
     sha = proc.stdout.strip()
     return sha if proc.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
+
+
+def tracked_tree_hash(repo: Path) -> str | None:
+    """SHA-256 of tracked changes against HEAD, staged or not, minus .proof/. None when git cannot say.
+
+    hooks/stop-proof-guard.py computes the same digest. Untracked files never count.
+    """
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=repo, capture_output=True, text=True, timeout=10, check=False, env=env)
+        if top.returncode != 0:
+            return None
+        digest = hashlib.sha256()
+        for args in (("diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", "--no-renames"), ("status", "--porcelain", "--untracked-files=no")):
+            proc = subprocess.run(
+                ["git", "-C", top.stdout.strip(), *args, "--", ":/", ":(top,exclude).proof"],
+                capture_output=True, timeout=30, check=False, env=env,
+            )
+            if proc.returncode != 0:
+                return None
+            digest.update(args[0].encode() + b"\0" + proc.stdout + b"\0")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return digest.hexdigest()
 
 
 def detect_visibility(repo: Path) -> str:
@@ -594,6 +627,63 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
     return 0 if ok else (rec["exit_code"] or 1)
 
 
+def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
+    """Plant a bug, prove the check goes red, restore the exact bytes, prove it goes green."""
+    data = pack.load()
+    argv = command_argv(args.cmd, "mutation")
+    if argv is None:
+        return 2
+    target = (args.repo / args.file).resolve()
+    top = args.repo.resolve()
+    if top not in target.parents or not target.is_file():
+        print(f"error: --file {args.file} must be a file inside the repo", file=sys.stderr)
+        return 2
+    old, new = args.find.encode(), args.replace.encode()
+    original = target.read_bytes()
+    if not old or old == new or old not in original:
+        print(f"error: --find must occur in {args.file} and differ from --replace", file=sys.stderr)
+        return 2
+    rel = target.relative_to(top).as_posix()
+    label = args.label or f"{Path(rel).name}-planted-bug"
+    seq = len(data.setdefault("mutations", [])) + 1
+    head = git_head(args.repo, args.head)
+    st = target.stat()
+    try:
+        target.write_bytes(original.replace(old, new, 1))
+        # A cache keyed on mtime and size, such as Python's .pyc, must not hide the planted bug.
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+        red, red_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-planted-{label}", head)
+    finally:
+        target.write_bytes(original)
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+    green, green_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-restored-{label}", head)
+    ok = failed_for_real(red) and green["exit_code"] == 0
+    data["mutations"].append(
+        {
+            "id": f"m{seq}",
+            "label": label,
+            "file": rel,
+            "head_sha": head,
+            "argv": red["argv"],
+            "planted_exit_code": red["exit_code"],
+            "restored_exit_code": green["exit_code"],
+            "planted_log": red["log"],
+            "planted_log_sha256": red["log_sha256"],
+            "restored_log": green["log"],
+            "restored_log_sha256": green["log_sha256"],
+            "ok": ok,
+            "added": now(),
+        }
+    )
+    pack.save()
+    sys.stdout.write(red_text + green_text)
+    print(f"[proof-pack] m{seq} {label}: planted exit {red['exit_code']}, restored exit {green['exit_code']}, {'ok' if ok else 'FAILED'}", file=sys.stderr)
+    if not failed_for_real(red):
+        print("error: the check did not fail on the planted bug, so it proves nothing about that code", file=sys.stderr)
+        return 1
+    return green["exit_code"] or (0 if ok else 1)
+
+
 def cmd_attach(args: argparse.Namespace, pack: Pack) -> int:
     if not SURFACE_RE.fullmatch(args.surface):
         print(f"error: invalid surface {args.surface!r}; use lowercase letters, digits, hyphens or underscores", file=sys.stderr)
@@ -823,6 +913,32 @@ class Audit:
         if not any(rec.get("argv") in passing for rec in good):
             self.failures.append("guard: a new check needs a replay that fails at a past commit and a run of the same command that passes on HEAD")
 
+    def mutations(self) -> None:
+        """A planted bug must have failed for real and the restored file passed, at HEAD, with logs unchanged."""
+        # The last mutation with a label replaces earlier ones, as for steps.
+        for rec in {m.get("label", m.get("id")): m for m in self.pack.data.get("mutations", [])}.values():
+            problems = []
+            if not failed_for_real({"exit_code": rec.get("planted_exit_code")}):
+                problems.append(f"mutation {rec['id']} ({rec.get('label')}): the check did not fail on the planted bug (exit {rec.get('planted_exit_code')})")
+            if rec.get("restored_exit_code") != 0:
+                problems.append(f"mutation {rec['id']} ({rec.get('label')}): the check failed on the restored file (exit {rec.get('restored_exit_code')})")
+            for which in ("planted", "restored"):
+                log = self.pack.resolve(rec.get(f"{which}_log", ""))
+                if not log.is_file() or sha256_file(log) != rec.get(f"{which}_log_sha256"):
+                    problems.append(f"mutation {rec['id']}: {which} log is missing or changed")
+            ok = self.accept(problems)
+            if self.stale("mutation", rec):
+                ok = False
+            self.rows.append(
+                {
+                    "id": rec["id"],
+                    "level": "L1",
+                    "what": f"planted bug in {rec.get('file')}: {' '.join(rec.get('argv', []))}",
+                    "result": f"planted exit {rec.get('planted_exit_code')}, restored exit {rec.get('restored_exit_code')}",
+                    "ok": ok,
+                }
+            )
+
     def artifacts(self) -> dict[str, tuple[int, str]]:
         """Check every artifact; return the newest good artifact's order key per surface."""
         proven_after: dict[str, tuple[int, str]] = {}
@@ -893,12 +1009,71 @@ class Audit:
             self.failures.append(f"level {required} required, reached {got}")
 
 
+def mix_base(args: argparse.Namespace, data: dict) -> str | None:
+    """The ref to measure the diff against: --base, the test-bar base, the review baseline, then origin/main or main."""
+    explicit = getattr(args, "base", None) or getattr(args, "check_test_bar", None) or (data.get("review_baseline") or {}).get("base_ref")
+    if explicit or getattr(args, "head", None):
+        return explicit
+    for ref in ("origin/main", "main"):
+        with contextlib.suppress(RuntimeError):
+            git_out(args.repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+            return ref
+    return None
+
+
+def mix_kind(path: str) -> str:
+    return "tests" if TEST_PATH.search(path) else "docs" if DOC_PATH.search(path) else "app"
+
+
+def mix_blocks(sizes: list[int]) -> list[int]:
+    """Split 10 blocks by size (largest remainder); every non-empty kind keeps at least one block."""
+    total = sum(sizes)
+    exact = [n * 10 / total for n in sizes]
+    blocks = [int(x) for x in exact]
+    for i in sorted(range(len(sizes)), key=lambda k: exact[k] - blocks[k], reverse=True)[: 10 - sum(blocks)]:
+        blocks[i] += 1
+    for i, n in enumerate(sizes):
+        if n and not blocks[i]:
+            blocks[blocks.index(max(blocks))] -= 1
+            blocks[i] = 1
+    return blocks
+
+
+def diff_mix(args: argparse.Namespace, data: dict) -> dict | None:
+    """Added and removed lines in base...HEAD split into app, tests and docs. None when git cannot say or nothing changed."""
+    base = mix_base(args, data)
+    if not base:
+        return None
+    try:
+        out = git_out(args.repo, "-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", "--no-ext-diff", f"{base}...HEAD")
+    except RuntimeError:
+        return None
+    kinds = {name: [0, 0] for name, _ in MIX_GLYPHS}
+    for line in out.splitlines():
+        added, _, rest = line.partition("\t")
+        removed, _, path = rest.partition("\t")
+        if added.isdigit() and removed.isdigit() and not SKIP_DIRS.intersection(Path(path).parts):
+            kinds[mix_kind(path)][0] += int(added)
+            kinds[mix_kind(path)][1] += int(removed)
+    sizes = [sum(kinds[name]) for name, _ in MIX_GLYPHS]
+    if not sum(sizes):
+        return None
+    bar = "".join(glyph * n for (_, glyph), n in zip(MIX_GLYPHS, mix_blocks(sizes), strict=True))
+    return {"bar": bar, "base": base, "kinds": {name: {"add": kinds[name][0], "del": kinds[name][1], "pct": round(100 * size / sum(sizes))} for (name, _), size in zip(MIX_GLYPHS, sizes, strict=True)}}
+
+
+def mix_line(mix: dict) -> str:
+    parts = " · ".join(f"{name} {k['pct']}% (+{k['add']}/-{k['del']})" for name, k in mix["kinds"].items())
+    return f"`{mix['bar']}` {parts}"
+
+
 def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     data = pack.load()
     audit = Audit(pack, args, git_head(args.repo, args.head))
     required = args.level or data.get("required_level", "L1")
     audit.steps()
     audit.replays()
+    audit.mutations()
     blocked = audit.blocks(audit.artifacts())
     base = getattr(args, "check_test_bar", None)
     if base:
@@ -906,6 +1081,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     review = audit.review()
     audit.level(required)
     return {
+        "mix": diff_mix(args, data) if getattr(args, "markdown", False) else None,
         "review": review,
         "review_justification": data.get("review_growth_justification"),
         "task": data.get("task", ""),
@@ -942,6 +1118,8 @@ def markdown(report: dict) -> str:
         lines.append(f"| {row['id']} | {row['level']} | {what} | {cell(row['result'])}{mark} |")
     if not report["rows"]:
         lines.append("| - | - | no evidence recorded | - |")
+    if report.get("mix"):
+        lines += ["", f"**Diff mix:** {mix_line(report['mix'])}"]
     if report.get("justification"):
         lines += ["", f"**Test justification:** {cell(report['justification'], 300)}"]
     if report.get("review"):
@@ -957,9 +1135,16 @@ def markdown(report: dict) -> str:
 
 def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     report = evaluate(pack, args)
-    # A verified packet follows the branch: pack head_sha is the HEAD it was verified at.
-    if report["ok"] and report.get("head") and pack.data.get("head_sha") != report["head"]:
+    # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
+    # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
+    stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
+    before = dict(pack.data)
+    for key in ("verified_head_sha", "verified_tree_hash"):
+        pack.data.pop(key, None)
+    pack.data.update({k: v for k, v in stamp.items() if v})
+    if stamp:
         pack.data["head_sha"] = report["head"]
+    if pack.data != before:
         pack.save()
     if args.markdown:
         sys.stdout.write(markdown(report))
@@ -970,6 +1155,8 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
             print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['id']} {row['level']} {cell(row['what'], 60)}: {row['result']}")
         if report.get("justification"):
             print(f"test justification: {report['justification']}")
+        if report.get("mix"):
+            print(f"diff mix: {mix_line(report['mix'])}")
         if report.get("review"):
             print(f"review churn: {review_line(report['review'])}")
         for block in report["blocked"]:
@@ -980,9 +1167,105 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
+    """Offline proof that verify stamps, the Stop hook reads the stamps, mutation restores, and the diff bar renders."""
+    hook = Path(__file__).resolve().parents[3] / "hooks" / "stop-proof-guard.py"
+    failures: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failures.append(name)
+
+    with tempfile.TemporaryDirectory(prefix="proof-self-test-") as tmp:
+        repo = Path(tmp).resolve()
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        def git(*a: str) -> None:
+            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, env=env)
+
+        def pp(*a: str) -> tuple[int, str]:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = main([a[0], "--repo", str(repo), "--dir", str(repo / ".proof"), *a[1:]])
+            return code, out.getvalue()
+
+        def stop() -> str:
+            payload = json.dumps({"session_id": "s", "hook_event_name": "Stop", "cwd": str(repo), "stop_hook_active": False})
+            return subprocess.run([sys.executable, str(hook), ], input=payload, capture_output=True, text=True, env=env, check=False).stdout.strip()
+
+        def stamps() -> dict:
+            data = json.loads((repo / ".proof" / "pack.json").read_text(encoding="utf-8"))
+            return {k: data.get(k) for k in ("verified_head_sha", "verified_tree_hash")}
+
+        app, check = repo / "app.py", ["python3", "check.py"]
+        git("init", "-q", "-b", "main")
+        app.write_text("VALUE = 1\n")
+        (repo / "check.py").write_text("import app\nraise SystemExit(0 if app.VALUE == 1 else 1)\n")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("checkout", "-q", "-b", "feat/x")
+        (repo / "docs").mkdir()
+        (repo / "tests").mkdir()
+        app.write_text("VALUE = 1\nOTHER = 2\nMORE = 3\nEVEN_MORE = 4\n")
+        (repo / "docs" / "a.md").write_text("one\ntwo\n")
+        (repo / "tests" / "test_a.py").write_text("x = 1\n")
+        git("add", "-A")
+        git("commit", "-qm", "feature")
+        good = app.read_text()
+
+        pp("init", "--task", "self-test", "--level", "L1", "--visibility", "private")
+        pp("run", "--label", "check", "--allow-empty", "--cwd", str(repo), "--", *check)
+        if hook.is_file():
+            expect("hook blocks a packet that was run but never verified", '"block"' in stop())
+        expect("failing verify leaves no stamp", pp("verify", "--level", "L2")[0] == 1 and stamps() == {"verified_head_sha": None, "verified_tree_hash": None})
+        code, md = pp("verify", "--markdown", "--base", "main")
+        sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        expect("passing verify stamps head and tree", code == 0 and stamps()["verified_head_sha"] == sha and stamps()["verified_tree_hash"] == tracked_tree_hash(repo))
+        bar = re.search(r"\*\*Diff mix:\*\* `([█▓░]{10})` app \d+% \(\+\d+/-\d+\) · tests \d+% \(\+1/-0\) · docs \d+% \(\+2/-0\)", md)
+        expect("markdown shows a 10-block diff mix with all three kinds", bool(bar) and set("█▓░") <= set(bar.group(1)))
+        if hook.is_file():
+            expect("hook allows a verified, clean tree with untracked .proof/", stop() == "")
+            app.write_text(good + "# edit after verify\n")
+            expect("hook blocks a tracked edit after verify", '"block"' in stop())
+            app.write_text(good)
+            expect("hook allows again once the tree matches the stamp", stop() == "")
+
+        before = tracked_tree_hash(repo)
+        code, _ = pp("mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE = 2", "--label", "value", "--", *check)
+        expect("mutation: red on the planted bug, green on the restored file", code == 0 and app.read_text() == good and tracked_tree_hash(repo) == before)
+        expect("verify accepts a good mutation", pp("verify")[0] == 0)
+        code, _ = pp("mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE =  1", "--label", "silent", "--", *check)
+        expect("mutation restores the file and fails when the check misses the bug", code == 1 and app.read_text() == good)
+        expect("mutation refuses a missing --find", pp("mutation", "--file", "app.py", "--find", "NOPE", "--replace", "x", "--", *check)[0] == 2)
+        expect("verify fails on a check that missed its planted bug", pp("verify")[0] == 1 and stamps()["verified_head_sha"] is None)
+
+    for name in failures:
+        print(f"FAIL {name}", file=sys.stderr)
+    print("self-test: ok" if not failures else f"self-test: {len(failures)} failed")
+    return 1 if failures else 0
+
+
 def command_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
+
+
+def add_proof_parsers(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -> None:
+    mu = sub.add_parser("mutation", parents=[common], help="plant a bug, prove the check fails, restore the file, prove it passes")
+    mu.add_argument("--file", required=True, help="file inside the repo to plant the bug in")
+    mu.add_argument("--find", required=True, help="text to replace; the first match changes")
+    mu.add_argument("--replace", required=True, help="the planted bug")
+    mu.add_argument("--label", "--planted-bug", dest="label", help="name for the planted bug; a later one with the same label replaces an earlier one")
+    command_args(mu)
+    mu.set_defaults(func=cmd_mutation)
+
+    bl = sub.add_parser("baseline", parents=[common], help="record the pre-review non-test diff snapshot")
+    bl.add_argument("--base", required=True, help="symbolic base ref, such as origin/main")
+    bl.add_argument("--force", action="store_true", help="replace an existing baseline")
+    bl.set_defaults(func=cmd_baseline)
+
+    st = sub.add_parser("self-test", help="prove verify stamps, the Stop hook, mutation and the diff bar in a temp repo")
+    st.set_defaults(func=cmd_self_test, dir=Path(".proof"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1020,15 +1303,12 @@ def build_parser() -> argparse.ArgumentParser:
     command_args(rp)
     rp.set_defaults(func=cmd_replay)
 
+    add_proof_parsers(sub, common)
+
     n = sub.add_parser("note", parents=[common], help="record a test or review-growth justification (at least one)")
     n.add_argument("--test-justification")
     n.add_argument("--review-growth-justification", help="why review added code; cite the finding ids (S1, CX-1) it answers")
     n.set_defaults(func=cmd_note)
-
-    bl = sub.add_parser("baseline", parents=[common], help="record the pre-review non-test diff snapshot")
-    bl.add_argument("--base", required=True, help="symbolic base ref, such as origin/main")
-    bl.add_argument("--force", action="store_true", help="replace an existing baseline")
-    bl.set_defaults(func=cmd_baseline)
 
     a = sub.add_parser("attach", parents=[common], help="record an artifact file")
     a.add_argument("path")
@@ -1052,8 +1332,10 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--allow-blocked", action="store_true", help="list blocked surfaces without failing")
     v.add_argument("--check-test-bar", metavar="BASE_REF", help="fail on test-bar violations in the added lines of BASE_REF...HEAD")
     v.add_argument("--max-review-churn", type=int, metavar="N", help="fail when review churn passes N LOC without a review-growth justification")
+    v.add_argument("--base", metavar="BASE_REF", help="ref for the --markdown diff bar (default: --check-test-bar, the review baseline, origin/main, main)")
     v.add_argument("--markdown", action="store_true", help="print a PR-ready summary")
     v.set_defaults(func=cmd_verify)
+
     return parser
 
 
