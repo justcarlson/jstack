@@ -159,9 +159,157 @@ function rules(mode: string) {
   ];
 }
 
+// --- --parse-review: validate reviewer output against the diff and emit a PR-body ledger ---------
+
+const FINDING_ID = /^[A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?$/;
+const FINDING = /^[\s>*_`-]*([A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?)[*_`:]*\s+\[([A-Za-z]+)\]\s*(.*)$/;
+const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
+const SEVERITIES = new Set(["blocker", "major", "should"]);
+const REJECTED = new Set(["nit", "minor", "low"]);
+const DECISIONS = new Set(["accepted", "declined", "deferred"]);
+const SLACK = 3;
+
+type Finding = { id: string; severity: string; file: string; line: number; claim: string };
+
+function diffRanges(base: string, head: string) {
+  const text = git("-c", "core.quotepath=off", "diff", "--unified=0", "--no-ext-diff", "--no-color", "--no-renames", base, head);
+  const files = new Map<string, [number, number][]>();
+  let file = "", pending = "", header = false, deleted = false;
+  const name = (s: string) => {
+    s = s.split("\t")[0];
+    if (s.startsWith('"')) try { s = JSON.parse(s); } catch { /* keep as is */ }
+    return s.replace(/^[ab]\//, "");
+  };
+  for (const row of text.split("\n")) {
+    if (row.startsWith("diff --git ")) header = true, file = "", pending = "", deleted = false;
+    else if (header && row.startsWith("--- ")) pending = row.slice(4) === "/dev/null" ? "" : name(row.slice(4));
+    else if (header && row.startsWith("+++ ")) {
+      deleted = row.slice(4) === "/dev/null";
+      file = deleted ? pending : name(row.slice(4));
+      if (file) files.set(file, files.get(file) ?? []);
+    } else if (row.startsWith("@@")) {
+      header = false;
+      // A deleted file has no new lines: ground findings in the old side.
+      const m = (deleted ? /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/ : /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/).exec(row);
+      if (m && file) {
+        const start = Number(m[1]), count = m[2] === undefined ? 1 : Number(m[2]);
+        files.get(file)!.push([start - SLACK, start + Math.max(count, 1) - 1 + SLACK]);
+      }
+    }
+  }
+  return files;
+}
+
+function locate(root: string, files: Map<string, unknown>, raw: string) {
+  let p = raw.trim().replace(/^file:\/\//, "");
+  try { p = decodeURIComponent(p); } catch { /* keep as is */ }
+  const roots = [root];
+  try { roots.push(realpathSync(root)); } catch { /* keep root only */ }
+  for (const r of roots) if (p.startsWith(r + "/")) p = p.slice(r.length + 1);
+  p = p.replace(/^(\.\/)+/, "");
+  const names = [...files.keys()];
+  if (files.has(p)) return p;
+  const pick = (hits: string[]) => (hits.length === 1 ? hits[0] : undefined);
+  return pick(names.filter((n) => n.endsWith("/" + p)));
+}
+
+function place(text: string) {
+  const t = text.replace(/^`|`$/g, "");
+  const link = /^\[[^\]]*\]\(<?([^)>\s]+)>?\)\s*(.*)$/.exec(t);
+  const target = link?.[1] ?? "";
+  const claimOf = (s: string) => s.replace(/^[\s,;:.—-]+/, "").trim();
+  if (link) {
+    const hash = /^(.*)#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/.exec(target);
+    const colon = /^(.*?):(\d+)(?:-\d+)?(?::\d+)?$/.exec(target);
+    const m = hash ?? colon;
+    return m ? { path: m[1], line: Number(m[2]), claim: claimOf(link[2]) } : undefined;
+  }
+  const m = /^`?([^\s,:`]+):(\d+)(?:-\d+)?`?(.*)$/.exec(t);
+  return m ? { path: m[1], line: Number(m[2]), claim: claimOf(m[3]) } : undefined;
+}
+
+function parseReview(v: Record<string, any>) {
+  const reviewer = String(v.reviewer ?? "").trim(), file = v["review-file"], base = v.base;
+  if (!file || !base || !reviewer || !/^[1-9]\d{0,2}$/.test(String(v.round ?? "")))
+    throw Error("Provide --review-file --base --reviewer --round (a positive integer)");
+  const round = Number(v.round), format = v.format ?? "markdown";
+  if (format !== "markdown" && format !== "json") throw Error("Choose --format markdown or json.");
+  const text = readFileSync(file === "-" ? 0 : file, "utf8").replace(/\r\n/g, "\n");
+  // Quoted examples inside code fences are not findings or verdicts.
+  let fence = "";
+  const lines = text.split("\n").filter((l) => {
+    const open = /^\s*(```|~~~)/.exec(l)?.[1];
+    if (open && (!fence || open === fence)) return void (fence = fence ? "" : open);
+    return !fence;
+  });
+  const verdicts = lines.flatMap((l) => VERDICT.exec(l)?.[1] ?? []);
+  if (verdicts.length !== 1)
+    throw Error(verdicts.length ? "Conflicting or repeated VERDICT lines." : "Missing a final VERDICT: APPROVE or VERDICT: CHANGES line.");
+  const verdict = verdicts[0];
+  const root = git("rev-parse", "--show-toplevel");
+  const ranges = diffRanges(commit(base), commit(v.head ?? "HEAD"));
+  const findings: Finding[] = [];
+  for (const row of lines) {
+    const m = FINDING.exec(row);
+    if (!m || !FINDING_ID.test(m[1])) continue;
+    const [, id, raw, rest] = m, severity = raw.toLowerCase();
+    if (REJECTED.has(severity)) throw Error(`${id}: [${severity}] findings are not allowed; report only [blocker], [major] or [should].`);
+    if (!SEVERITIES.has(severity)) throw Error(`${id}: unknown severity [${raw}]; use blocker, major or should.`);
+    if (findings.some((f) => f.id === id)) throw Error(`${id}: duplicate finding id.`);
+    const spot = place(rest.trim());
+    if (!spot) throw Error(`${id}: expected a location such as path/to/file.py:42 after the severity.`);
+    const path = locate(root, ranges, spot.path);
+    if (!path) throw Error(`${id}: ${spot.path} is not a changed file in the diff.`);
+    if (spot.line < 1 || !ranges.get(path)!.some(([a, b]) => spot.line >= a && spot.line <= b))
+      throw Error(`${id}: ${path}:${spot.line} is not within ${SLACK} lines of a changed hunk.`);
+    findings.push({ id, severity, file: path, line: spot.line, claim: spot.claim });
+  }
+  if (verdict === "APPROVE" && findings.length) throw Error("VERDICT: APPROVE cannot carry findings.");
+  if (verdict === "CHANGES" && !findings.length) throw Error("VERDICT: CHANGES needs at least one finding.");
+
+  const overrides = new Map<string, { decision: string; reason: string }>();
+  for (const spec of (v.decision ?? []) as string[]) {
+    const m = /^([^=\s]+)=([A-Za-z]+)(?::(.*))?$/.exec(spec);
+    if (!m || !DECISIONS.has(m[2].toLowerCase())) throw Error(`Bad --decision ${spec}; use ID=Accepted|Declined|Deferred[:reason].`);
+    if (!findings.some((f) => f.id === m[1])) throw Error(`--decision names unknown finding ${m[1]}.`);
+    overrides.set(m[1], { decision: m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(), reason: (m[3] ?? "").trim() });
+  }
+  const fallback = String(v["default-decision"] ?? "Accepted").toLowerCase();
+  if (!DECISIONS.has(fallback)) throw Error("--default-decision must be Accepted, Declined or Deferred.");
+  const cell = (s: string) => s.replace(/\s+/g, " ").replaceAll("|", "/").trim();
+  const rows = findings.map((f) => {
+    const o = overrides.get(f.id) ?? { decision: fallback[0].toUpperCase() + fallback.slice(1), reason: "" };
+    const reason = cell(o.reason || (o.decision === "Accepted" ? f.claim : "")).slice(0, 200);
+    if (o.decision !== "Accepted" && !reason) throw Error(`${f.id}: a ${o.decision} finding needs a reason.`);
+    if (f.severity === "blocker" && o.decision === "Deferred") throw Error(`${f.id}: a blocker cannot be deferred.`);
+    return { ...f, decision: o.decision, reason };
+  });
+  const markdown =
+    round === 1 && verdict === "APPROVE"
+      ? "## Review ledger\n\nNo findings.\n"
+      : [
+          "## Review ledger",
+          "",
+          "| Id | Reviewer | Round | Severity | Decision | Reason |",
+          "| --- | --- | --- | --- | --- | --- |",
+          ...rows.map((r) => `| ${r.id} | ${cell(reviewer)} | ${round} | ${r.severity} | ${r.decision} | ${r.reason} |`),
+          "",
+        ].join("\n");
+  if (verdict === "APPROVE" && round > 1)
+    console.error(`Round ${round} approved with no new findings. Add the earlier rounds' rows before filing.`);
+  console.log(format === "json" ? JSON.stringify({ verdict, round, reviewer, findings: rows, markdown }) : markdown.trimEnd());
+}
+
 function main() {
   const { values: v } = parseArgs({
     options: {
+      "parse-review": { type: "boolean" },
+      "review-file": { type: "string" },
+      head: { type: "string" },
+      round: { type: "string" },
+      format: { type: "string" },
+      decision: { type: "string", multiple: true },
+      "default-decision": { type: "string" },
       mode: { type: "string" },
       base: { type: "string" },
       previous: { type: "string" },
@@ -176,6 +324,7 @@ function main() {
       paths: { type: "string", multiple: true },
     },
   });
+  if (v["parse-review"]) return parseReview(v);
   if (v.mode !== "council" && v.mode !== "sol-loop")
     throw Error("Choose --mode council or sol-loop.");
   if (

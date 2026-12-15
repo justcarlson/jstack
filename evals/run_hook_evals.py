@@ -29,7 +29,7 @@ def load_cases() -> dict:
 
 
 def call(payload: dict, env_extra: dict | None = None) -> tuple[int, str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "T3CODE_THREAD_ID")}
+    env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "JSTACK_ALLOWED_GLOBS", "T3CODE_THREAD_ID")}
     env.update(env_extra or {})
     p = subprocess.run(
         [sys.executable, str(HOOK)], input=json.dumps(payload), check=False, capture_output=True, text=True, env=env, timeout=30, cwd=str(ROOT)

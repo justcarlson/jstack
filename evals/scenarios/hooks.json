@@ -144,6 +144,14 @@
   {"id": "allow-snooze-self-wrapper", "expect": "allow", "env": {"T3CODE_THREAD_ID": "mcp:launch:aa11"}, "tool": "mcp__t3-code__tool_call", "args": {"name": "t3_thread_organize", "arguments": {"action": "snooze"}}},
   {"id": "allow-settle-text-in-file", "expect": "allow", "env": {"T3CODE_THREAD_ID": "mcp:launch:aa11"}, "tool": "Write", "args": {"file_path": "n.md", "content": "t3_thread_organize {\"action\":\"settle\"}"}},
   {"id": "deny-agent-sets-break-glass-inline", "expect": "deny", "tool": "Bash", "args": {"command": "JSTACK_HUMAN_BREAK_GLASS=1 git push origin main"}},
-  {"id": "deny-agent-exports-break-glass", "expect": "deny", "tool": "Bash", "args": {"command": "export JSTACK_HUMAN_BREAK_GLASS=1"}}
+  {"id": "deny-agent-exports-break-glass", "expect": "deny", "tool": "Bash", "args": {"command": "export JSTACK_HUMAN_BREAK_GLASS=1"}},
+  {"id": "scope-allow-in-scope-write", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**,hooks/pre-tool-guard.py"}, "tool": "Write", "args": {"file_path": "skills/epic/scripts/x.py", "content": "x"}},
+  {"id": "scope-allow-exact-file", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**,hooks/pre-tool-guard.py"}, "tool": "Edit", "args": {"file_path": "hooks/pre-tool-guard.py", "old_string": "a", "new_string": "b"}},
+  {"id": "scope-allow-proof-write", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**"}, "tool": "Write", "args": {"file_path": ".proof/pack.json", "content": "{}"}},
+  {"id": "scope-deny-out-of-scope-write", "expect": "deny", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**"}, "tool": "Write", "args": {"file_path": "README.md", "content": "x"}},
+  {"id": "scope-deny-single-star-crosses-dir", "expect": "deny", "env": {"JSTACK_ALLOWED_GLOBS": "hooks/*.py"}, "tool": "Edit", "args": {"file_path": "hooks/sub/x.py", "old_string": "a", "new_string": "b"}},
+  {"id": "scope-deny-dotdot-escape", "expect": "deny", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**"}, "tool": "Write", "args": {"file_path": "skills/epic/../../outside.txt", "content": "x"}},
+  {"id": "scope-allow-unset", "expect": "allow", "tool": "Write", "args": {"file_path": "README.md", "content": "x"}},
+  {"id": "scope-allow-blank", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "  "}, "tool": "Write", "args": {"file_path": "README.md", "content": "x"}}
  ]
 }

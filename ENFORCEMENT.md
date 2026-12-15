@@ -19,3 +19,7 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | Never settle or archive your own active thread | `hooks/pre-tool-guard.py` | hook + prose |
 | A push changes the head | `hooks/stop-proof-guard.py` | hook + prose |
 | Review findings go in the PR body | `skills/pr/scripts/check-pr-body.py` | Checks the ledger shape. |
+
+## Base-branch policy evaluation
+
+A CI or policy check that grades a PR against rules or budgets reads those definitions from the base branch (`git show origin/main:<path>`), not the PR head. A PR then cannot weaken its own gate.

@@ -193,3 +193,5 @@ Optional when no review ran. Required after `sol-loop` or `council`: add a level
 - `Severity` is yours, after you verify the finding: blocker, major, should, minor or nit. Reviewer labels such as P1 or high map to it.
 - A `minor` or `nit` row must be declined. Accept one only after you show a real bug and reclassify it to should or blocker.
 - Write `No findings.` instead of a table only for a clean single-round review. After two or more rounds, log every round's findings.
+- Policy checks that grade a PR read their rules and budgets from the base branch, so a PR cannot weaken its own gate.
+- Add a domain-invariant checklist to the body when the repo keeps one.

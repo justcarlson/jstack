@@ -32,6 +32,10 @@ Contracts:
   `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision":
   "deny", "permissionDecisionReason": ...}}`. An allow prints nothing.
 
+Optional worker scope: when `JSTACK_ALLOWED_GLOBS` holds comma-separated relative
+globs, file-writing tools (`Write`, `Edit`, ...) may touch only matching paths
+(plus `.proof/`). `**` crosses `/`, `*` stays in one segment. Unset means off.
+
 A human can export JSTACK_HUMAN_BREAK_GLASS=1 before starting the session to
 turn the guard off. A command that mentions the variable is always denied.
 Any internal error fails open, as both harnesses expect.
@@ -69,6 +73,13 @@ CHILD_SETTLE_REASON = (
     "A delegated child may settle only mcp: worker threads it launched, never a parent or user thread."
 )
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
+
+SCOPE_REASON = "{path} is outside this worker's file scope (JSTACK_ALLOWED_GLOBS). Edit only the files in your brief."
+SCOPE_TOOLS = frozenset({
+    "write", "edit", "multiedit", "notebookedit", "writefile", "editfile", "writetofile",
+    "replacefilecontent", "multireplacefilecontent", "deletefile",
+})
+SCOPE_PATH_KEYS = frozenset({"filepath", "path", "targetfile", "notebookpath"})
 
 DEFAULT_BRANCHES = frozenset({"main", "master"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "eval", "ssh", "su", "sc-remote", "mosh"})
@@ -643,9 +654,63 @@ def check_tool_name(name: str) -> str | None:
     return None
 
 
+# Optional worker file scope ---------------------------------------------------
+
+
+def glob_regex(glob: str) -> re.Pattern[str]:
+    """`**` crosses `/` (and may match zero segments), `*` stays in one segment, `?` is one non-`/` char."""
+    out, index = "", 0
+    while index < len(glob):
+        if glob.startswith("**/", index):
+            out += "(?:.*/)?"
+            index += 3
+        elif glob.startswith("/**", index) and index + 3 == len(glob):
+            out += "(?:/.*)?"
+            index += 3
+        elif glob.startswith("**", index):
+            out += ".*"
+            index += 2
+        elif glob[index] == "*":
+            out += "[^/]*"
+            index += 1
+        elif glob[index] == "?":
+            out += "[^/]"
+            index += 1
+        else:
+            out += re.escape(glob[index])
+            index += 1
+    return re.compile(out + r"\Z", re.DOTALL)
+
+
+def scope_reason(tool: str, args, cwd: str | None) -> str | None:
+    """Deny a file-mutating call outside `JSTACK_ALLOWED_GLOBS`. No-op when the variable is unset or blank."""
+    raw = os.environ.get("JSTACK_ALLOWED_GLOBS", "")
+    if not raw.strip() or _norm(tool) not in SCOPE_TOOLS or not isinstance(args, dict):
+        return None
+    globs = [g.strip().replace("\\", "/").removeprefix("./") for g in raw.split(",") if g.strip()]
+    base = os.path.realpath(cwd or os.getcwd())
+    try:
+        top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False, timeout=5)
+        root = os.path.realpath(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else base
+    except (OSError, subprocess.SubprocessError):
+        root = base
+    for key, value in args.items():
+        if _key(key) not in SCOPE_PATH_KEYS or not isinstance(value, str) or not value.strip():
+            continue
+        target = os.path.realpath(os.path.join(base, os.path.expanduser(value.strip())))
+        rel = os.path.relpath(target, root).replace(os.sep, "/")
+        if rel == ".." or rel.startswith("../"):
+            return SCOPE_REASON.format(path=value)
+        if rel == ".proof" or rel.startswith(".proof/"):
+            continue
+        if not any(glob_regex(g).match(rel) for g in globs):
+            return SCOPE_REASON.format(path=rel)
+    return None
+
+
 def evaluate(tool: str, args, cwd: str | None) -> str | None:
     """Reason to deny this call, or None to allow it."""
-    reason = check_tool_name(tool)
+    reason = check_tool_name(tool) or scope_reason(tool, args, cwd)
     if reason:
         return reason
     if organize_tool(tool) and (reason := organize_reason(args)):
