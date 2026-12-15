@@ -181,11 +181,15 @@ try {
 
   // --parse-review: validate reviewer output against the diff and emit a checkable ledger.
   mkdirSync(join(repo, "src"));
-  writeFileSync(join(repo, "src/app.py"), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(""));
-  writeFileSync(join(repo, "src/other.py"), "x\n");
+  writeFileSync(join(repo, "src/gone.py"), Array.from({ length: 30 }, (_, i) => `old ${i + 1}\n`).join(""));
   invoke("git", "add", "src");
   commit();
-  invoke("git", "-c", "core.hooksPath=/dev/null", "branch", "-f", "fixture-base", "HEAD~1");
+  invoke("git", "branch", "-f", "fixture-base", "HEAD");
+  rmSync(join(repo, "src/gone.py"));
+  writeFileSync(join(repo, "src/app.py"), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(""));
+  writeFileSync(join(repo, "src/other.py"), "x\n");
+  invoke("git", "add", "-A", "src");
+  commit();
   const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.ts");
   const parse = (text: string, ...extra: string[]) =>
     spawnSync(
@@ -236,6 +240,19 @@ try {
   refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/);
   refuse("S1 [nit] src/app.py:12, style\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
   refuse("S1 [minor] src/app.py:12, style\nVERDICT: CHANGES\n", /\[minor\]/);
+  // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
+  refuse("S1 [should] wrong/dir/app.py:10, claim\nVERDICT: CHANGES\n", /not a changed file/);
+  refuse("S1 [should] /etc/app.py:10, claim\nVERDICT: CHANGES\n", /not a changed file/);
+  assert.equal(parse("S1 [should] app.py:10, bare name\nVERDICT: CHANGES\n").status, 0);
+  // A deleted file is grounded in its old lines, not the first few.
+  assert.equal(parse("D1 [should] src/gone.py:25, claim\nVERDICT: CHANGES\n").status, 0);
+  refuse("D1 [should] src/gone.py:50, claim\nVERDICT: CHANGES\n", /not within/);
+  // Quoted examples in code fences are not verdicts or findings.
+  const fenced = parse(
+    "Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n",
+  );
+  assert.equal(fenced.status, 0, fenced.stderr);
+  assert.match(fenced.stdout, /No findings\./);
   refuse("S1 [should] README.md:1, claim\nVERDICT: CHANGES\n", /not a changed file/);
   refuse("S1 [should] src/app.py:99, claim\nVERDICT: CHANGES\n", /not within/);
   refuse("S1 [should] src/app.py:0, claim\nVERDICT: CHANGES\n", /not within/);

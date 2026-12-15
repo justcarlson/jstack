@@ -174,21 +174,23 @@ type Finding = { id: string; severity: string; file: string; line: number; claim
 function diffRanges(base: string, head: string) {
   const text = git("-c", "core.quotepath=off", "diff", "--unified=0", "--no-ext-diff", "--no-color", "--no-renames", base, head);
   const files = new Map<string, [number, number][]>();
-  let file = "", pending = "", header = false;
+  let file = "", pending = "", header = false, deleted = false;
   const name = (s: string) => {
     s = s.split("\t")[0];
     if (s.startsWith('"')) try { s = JSON.parse(s); } catch { /* keep as is */ }
     return s.replace(/^[ab]\//, "");
   };
   for (const row of text.split("\n")) {
-    if (row.startsWith("diff --git ")) header = true, file = "", pending = "";
+    if (row.startsWith("diff --git ")) header = true, file = "", pending = "", deleted = false;
     else if (header && row.startsWith("--- ")) pending = row.slice(4) === "/dev/null" ? "" : name(row.slice(4));
     else if (header && row.startsWith("+++ ")) {
-      file = row.slice(4) === "/dev/null" ? pending : name(row.slice(4));
+      deleted = row.slice(4) === "/dev/null";
+      file = deleted ? pending : name(row.slice(4));
       if (file) files.set(file, files.get(file) ?? []);
     } else if (row.startsWith("@@")) {
       header = false;
-      const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(row);
+      // A deleted file has no new lines: ground findings in the old side.
+      const m = (deleted ? /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/ : /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/).exec(row);
       if (m && file) {
         const start = Number(m[1]), count = m[2] === undefined ? 1 : Number(m[2]);
         files.get(file)!.push([start - SLACK, start + Math.max(count, 1) - 1 + SLACK]);
@@ -208,7 +210,7 @@ function locate(root: string, files: Map<string, unknown>, raw: string) {
   const names = [...files.keys()];
   if (files.has(p)) return p;
   const pick = (hits: string[]) => (hits.length === 1 ? hits[0] : undefined);
-  return pick(names.filter((n) => n.endsWith("/" + p))) ?? pick(names.filter((n) => basename(n) === basename(p)));
+  return pick(names.filter((n) => n.endsWith("/" + p)));
 }
 
 function place(text: string) {
@@ -233,14 +235,21 @@ function parseReview(v: Record<string, any>) {
   const round = Number(v.round), format = v.format ?? "markdown";
   if (format !== "markdown" && format !== "json") throw Error("Choose --format markdown or json.");
   const text = readFileSync(file === "-" ? 0 : file, "utf8").replace(/\r\n/g, "\n");
-  const verdicts = text.split("\n").flatMap((l) => VERDICT.exec(l)?.[1] ?? []);
+  // Quoted examples inside code fences are not findings or verdicts.
+  let fence = "";
+  const lines = text.split("\n").filter((l) => {
+    const open = /^\s*(```|~~~)/.exec(l)?.[1];
+    if (open && (!fence || open === fence)) return void (fence = fence ? "" : open);
+    return !fence;
+  });
+  const verdicts = lines.flatMap((l) => VERDICT.exec(l)?.[1] ?? []);
   if (verdicts.length !== 1)
     throw Error(verdicts.length ? "Conflicting or repeated VERDICT lines." : "Missing a final VERDICT: APPROVE or VERDICT: CHANGES line.");
   const verdict = verdicts[0];
   const root = git("rev-parse", "--show-toplevel");
   const ranges = diffRanges(commit(base), commit(v.head ?? "HEAD"));
   const findings: Finding[] = [];
-  for (const row of text.split("\n")) {
+  for (const row of lines) {
     const m = FINDING.exec(row);
     if (!m || !FINDING_ID.test(m[1])) continue;
     const [, id, raw, rest] = m, severity = raw.toLowerCase();

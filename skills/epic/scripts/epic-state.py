@@ -247,6 +247,8 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
             continue
         if field.endswith("sha") and value and not SHA.match(value):
             raise Refused(f"--{field.replace('_', '-')} {value!r} is not a hex SHA")
+        if field == "head_sha" and value != task["head_sha"] and args.review_verdict is None:
+            task["review_verdict"] = "PENDING"  # a new head voids the earlier verdict
         task[field] = value
     save(path, state)
     print(f"checkpoint {args.wave}/{args.task}: {task['status']} verdict={task['review_verdict']}")
@@ -266,6 +268,8 @@ def readiness(state: dict, wave: str, only: str | None) -> list[str]:
             problems += [f"{first} and {c}" for c in conflicts(tasks[first]["globs"], {second: tasks[second]})]
     for tid in [only] if only else ids:
         task = tasks[tid]
+        if task.get("status") == "blocked":
+            problems.append(f"{tid}: status is blocked")
         if not task["head_sha"]:
             problems.append(f"{tid}: no head_sha")
         elif task["proof_head_sha"] != task["head_sha"]:
@@ -360,6 +364,32 @@ def main(argv: list[str] | None = None) -> int:
 # ---- Self-test --------------------------------------------------------------
 
 
+def _gate_cases(run, expect, base: tuple[str, ...]) -> None:
+    def gate(label: str, want: int, needle: str = "") -> None:
+        code, text = run("check-ready", *base, "--wave", "w1", "--task", "a")
+        expect(label, code, want, text, needle)
+
+    def mark(*fields: str) -> int:
+        return run("checkpoint", *base, "--wave", "w1", "--task", "a", *fields)[0]
+
+    expect("not ready", *run("check-ready", *base, "--wave", "w1")[:1], 1)
+    gate("task not ready", 1, "no head_sha")
+    sha = "a" * 40
+    expect("checkpoint", mark("--status", "running", "--head-sha", sha, "--proof-head-sha", "b" * 40, "--review-verdict", "APPROVE"), 0)
+    gate("stale proof", 1, "is not head")
+    mark("--proof-head-sha", sha)
+    gate("task ready", 0)
+    mark("--review-verdict", "CHANGES")
+    gate("verdict gate", 1, "not APPROVE")
+    mark("--review-verdict", "APPROVE")
+    mark("--head-sha", "c" * 40, "--proof-head-sha", "c" * 40)
+    gate("new head voids verdict", 1, "PENDING")
+    mark("--review-verdict", "APPROVE", "--status", "blocked")
+    gate("blocked task", 1, "blocked")
+    expect("bad sha", *run("checkpoint", *base, "--wave", "w1", "--task", "a", "--head-sha", "zz")[:1], 1)
+    expect("unknown task", *run("checkpoint", *base, "--wave", "w1", "--task", "nope")[:1], 1)
+
+
 def self_test() -> int:
     failures: list[str] = []
 
@@ -411,21 +441,7 @@ def self_test() -> int:
         code, text = task("w1", "f", "f/**", extra=("--brief-file", str(brief)))
         expect("brief too big", code, 1, text, "cap")
 
-        expect("not ready", *run("check-ready", *base, "--wave", "w1")[:1], 1)
-        code, text = run("check-ready", *base, "--wave", "w1", "--task", "a")
-        expect("task not ready", code, 1, text, "no head_sha")
-        sha = "a" * 40
-        expect("checkpoint", *run("checkpoint", *base, "--wave", "w1", "--task", "a", "--status", "running",
-                                  "--head-sha", sha, "--proof-head-sha", "b" * 40, "--review-verdict", "APPROVE")[:1], 0)
-        code, text = run("check-ready", *base, "--wave", "w1", "--task", "a")
-        expect("stale proof", code, 1, text, "is not head")
-        run("checkpoint", *base, "--wave", "w1", "--task", "a", "--proof-head-sha", sha)
-        expect("task ready", *run("check-ready", *base, "--wave", "w1", "--task", "a")[:1], 0)
-        run("checkpoint", *base, "--wave", "w1", "--task", "a", "--review-verdict", "CHANGES")
-        code, text = run("check-ready", *base, "--wave", "w1", "--task", "a")
-        expect("verdict gate", code, 1, text, "not APPROVE")
-        expect("bad sha", *run("checkpoint", *base, "--wave", "w1", "--task", "a", "--head-sha", "zz")[:1], 1)
-        expect("unknown task", *run("checkpoint", *base, "--wave", "w1", "--task", "nope")[:1], 1)
+        _gate_cases(run, expect, base)
 
         code, text = run("status", *base)
         expect("status", code, 0, text, "wave w1")
