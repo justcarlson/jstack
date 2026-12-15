@@ -485,7 +485,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     warnings.extend(
         f"references.{name}: {path} is not a directory"
         for name, path in sorted(refs.items())
-        if isinstance(path, str) and not path.startswith("<") and not Path(path).expanduser().is_dir()
+        if isinstance(path, str)
+        and REFERENCE_NAME_RE.match(name)
+        and REFERENCE_PATH_RE.match(path)
+        and not looks_secret(path)
+        and not path.startswith("<")
+        and not Path(path).expanduser().is_dir()
     )
     if "fallback" not in rig:
         warnings.append("fallback: not set; a refused or avoided task will be reported as blocked")
@@ -559,6 +564,31 @@ def reference_checks() -> list[str]:
     return failed
 
 
+def reference_noecho_checks() -> list[str]:
+    """`check` must never print an invalid or secret-looking reference name or path."""
+    secret = "ghp_" + "a1" * 12
+    bad_name = "Bad" + secret
+    rig = {"schema": SCHEMA, "references": {"ok": "/nonexistent/clone", "a": f"/x/{secret}", "b": "/x y/../z", bad_name: "/y"}}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "rig.json"
+        path.write_text(json.dumps(rig), encoding="utf-8")
+        path.chmod(0o600)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["check", "--path", str(path)])
+    text = out.getvalue() + err.getvalue()
+    return [
+        name
+        for name, ok in (
+            ("check fails invalid references", code == 1),
+            ("check no echo of secret", secret not in text and "a1a1a1" not in text and bad_name not in text),
+            ("check no echo of bad path", "x y" not in text and "/z" not in text),
+            ("check still warns on valid missing", "references.ok" in text),
+        )
+        if not ok
+    ]
+
+
 def self_test() -> list[str]:
     """Return failed check names. Covers roles, references, secret rejection, --role, --reference and slot size."""
     failed: list[str] = []
@@ -610,7 +640,7 @@ def self_test() -> list[str]:
             expect(f"--role bad {raw}", False)
         except ValueError:
             pass
-    failed.extend(reference_checks())
+    failed.extend(reference_checks() + reference_noecho_checks())
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         path = Path(tmp) / "rig.json"
         code = main(["write", "--path", str(path), "--role", "lead=p/m", "--dry-run"])

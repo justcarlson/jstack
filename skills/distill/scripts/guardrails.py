@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import io
 import ipaddress
+import os
 import re
 import sys
 import tempfile
@@ -43,16 +44,18 @@ def is_test(rel: Path) -> bool:
     name = rel.name
     if any(part in TEST_DIRS for part in rel.parts[:-1]):
         return True
-    return name.startswith("test_") or ".test." in name or ".spec." in name
+    return name.startswith("test_") or ".test." in name or ".spec." in name or rel.stem.endswith(("_test", "_spec"))
 
 
 def walk(root: Path):
-    """Yield (absolute, relative) for every file outside skipped folders, in sorted order."""
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts) or not path.is_file() or path.is_symlink():
-            continue
-        yield path, rel
+    """Yield (absolute, relative) for every file outside skipped folders, in sorted order. Skipped and symlinked folders are never entered."""
+    for dirpath, dirs, files in os.walk(root):
+        here = Path(dirpath)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
+        for name in sorted(files):
+            path = here / name
+            if name not in SKIP_DIRS and path.is_file() and not path.is_symlink():
+                yield path, path.relative_to(root)
 
 
 def read_text(path: Path) -> str | None:
@@ -68,26 +71,49 @@ def read_text(path: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
+RUST_NOISE = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^\\'])'|/\*.*?\*/|//.*")
+RUST_MOD = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+")
+CFG_TEST = "#[cfg(test)]"
+
+
+def rust_code(line: str) -> str:
+    """The line without string and char literals or comments, so braces left are real."""
+    return RUST_NOISE.sub("", line).strip()
+
+
 def rust_non_test_lines(text: str) -> list[str]:
-    """Lines outside `#[cfg(test)] mod ... { ... }` blocks."""
+    """Lines outside `#[cfg(test)] mod ... { ... }` blocks: attribute and `mod` on one line or several, `{` on any later line."""
     out: list[str] = []
-    pending = False
+    state = "code"  # code | attr (saw the attribute) | mod (saw `mod x`, no `{` yet) | body
     depth = 0
     for line in text.splitlines():
-        stripped = line.strip()
-        if depth:
-            depth += line.count("{") - line.count("}")
-            depth = max(depth, 0)
+        code = rust_code(line)
+        delta = code.count("{") - code.count("}")
+        if state == "body":
+            depth += delta
+            state = "body" if depth > 0 else "code"
             continue
-        if pending:
-            if stripped.startswith("#[") or not stripped:
+        if state == "attr" and (not code or code.startswith("#[")):
+            continue
+        if state == "code" and code.startswith(CFG_TEST):
+            code = code[len(CFG_TEST) :].strip()
+            if not code:
+                state = "attr"
                 continue
-            pending = False
-            if re.match(r"(?:pub(?:\([^)]*\))?\s+)?mod\s", stripped):
-                depth = max(line.count("{") - line.count("}"), 0)
-                continue
-        if stripped.startswith("#[cfg(test)]"):
-            pending = True
+            state = "attr"
+        if state == "mod" and "{" not in code and ";" not in code:
+            continue
+        if state == "attr" and not RUST_MOD.match(code):
+            state = "code"
+            out.append(line)
+            continue
+        if state in ("attr", "mod"):
+            head = code.split("{", 1)[0]
+            if "{" in code:
+                depth = delta
+                state = "body" if depth > 0 else "code"
+            else:
+                state = "mod" if ";" not in head else "code"
             continue
         out.append(line)
     return out
@@ -148,7 +174,7 @@ def cmd_file_size(args: argparse.Namespace) -> int:
         elif limit is None and loc > args.hard:
             print(f"error: {name}: {loc} lines is over the hard cap {args.hard}; split it")
             failed = True
-        elif loc > args.soft:
+        elif limit is None and loc > args.soft:
             print(f"warn: {name}: {loc} lines is over the soft cap {args.soft}")
             failed = failed or args.strict
     if not failed:
@@ -231,8 +257,11 @@ def cmd_folder_shape(args: argparse.Namespace) -> int:
 
 def private_kinds(line: str) -> list[str]:
     kinds = []
-    if TAILNET.search(line) and not re.search(r"(?<![\w.-])example\.ts\.net\b|<[^>]+>\.ts\.net", line, re.IGNORECASE):
-        kinds.append("tailnet hostname")
+    for m in TAILNET.finditer(line):
+        placeholder = m.start() > 0 and line[m.start() - 1] == "<"
+        if m.group(0).lower() != "example.ts.net" and not placeholder:
+            kinds.append("tailnet hostname")
+            break
     for match in IPV4.finditer(line):
         try:
             if ipaddress.ip_address(match.group(1)) in CGNAT:
@@ -363,6 +392,77 @@ def check_private_strings(base: Path, expect) -> None:
     expect("private passes clean tree", run("private-strings", "--root", str(root))[0] == 0)
 
 
+def check_rust_forms(base: Path, expect) -> None:
+    body = "    fn t() {}\n" * 5
+    forms = {
+        "same-line": "fn k() {}\n#[cfg(test)] mod tests {\n" + body + "}\nfn z() {}\n",
+        "comment-between": "fn k() {}\n#[cfg(test)]\n// note\n\n#[allow(dead_code)]\nmod tests {\n" + body + "}\nfn z() {}\n",
+        "brace-next-line": "fn k() {}\n#[cfg(test)]\nmod tests\n{\n" + body + "}\nfn z() {}\n",
+        "pub-crate": "fn k() {}\n#[cfg(test)]\npub(crate) mod tests {\n" + body + "}\nfn z() {}\n",
+        "braces-in-literals": "fn k() {}\n#[cfg(test)]\nmod tests {\n    let s = \"}}}\"; // }}}\n    let c = '}';\n" + body + "}\nfn z() {}\n",
+        "one-line-mod": "fn k() {}\n#[cfg(test)]\nmod tests { fn t() {} }\nfn z() {}\n",
+        "declared-mod": "fn k() {}\n#[cfg(test)]\nmod tests;\nfn z() {}\n",
+    }
+    root = base / "rust"
+    build(root, {f"{name}.rs": src for name, src in forms.items()})
+    sizes = measure(root)
+    for name in forms:
+        expect(f"rust cfg(test) {name}", sizes[f"{name}.rs"] == 2)
+
+
+def check_walk_and_root(base: Path, expect) -> None:
+    for argv in (["file-size", "--root", str(base / "missing")], ["all", "--root", str(base / "missing")]):
+        expect("missing root exits 2", run(*argv)[0] == 2)
+    build(base / "plain", {"a.py": lines(1)})
+    expect("file root exits 2", run("private-strings", "--root", str(base / "plain" / "a.py"))[0] == 2)
+    root = base / "walk"
+    build(root, {"node_modules/deep/x.py": lines(1), "target/y.py": lines(1), ".venv/z.py": lines(1), "src/ok.py": lines(1)})
+    (root / "link").symlink_to(root / "src", target_is_directory=True)
+    seen: list[str] = []
+    real = os.walk
+
+    def spy(top):
+        for entry in real(top):
+            seen.append(entry[0])
+            yield entry
+
+    os.walk = spy
+    try:
+        found = [rel.as_posix() for _p, rel in walk(root)]
+    finally:
+        os.walk = real
+    expect("skip dirs never traversed", not any(s in "".join(seen) for s in ("node_modules", "target", ".venv")))
+    expect("symlinked dir skipped", found == ["src/ok.py"])
+
+
+def check_strict_exceptions(base: Path, expect) -> None:
+    root = base / "strict"
+    exc = base / "strict-exceptions.txt"
+    build(root, {"big.py": lines(1600), "mid.py": lines(900)})
+    exc.write_text("big.py 1600\n", encoding="utf-8")
+    code, out = run("file-size", "--root", str(root), "--exceptions", str(exc), "--strict")
+    expect("strict honors exception ceiling", "big.py" not in out)
+    expect("strict still fails ungrandfathered soft", code == 1 and "warn: mid.py" in out)
+    (root / "mid.py").unlink()
+    expect("strict passes with only grandfathered", run("file-size", "--root", str(root), "--exceptions", str(exc), "--strict")[0] == 0)
+
+
+def check_test_names(base: Path, expect) -> None:
+    root = base / "names"
+    build(root, {f"{n}": lines(2000) for n in ("a_test.go", "b_test.py", "c_spec.rb", "d.spec.ts", "tests/e.py")} | {"latest.py": lines(3), "contest.go": lines(4)})
+    expect("test-named files excluded", measure(root) == {"latest.py": 3, "contest.go": 4})
+
+
+def check_tailnet_per_match(base: Path, expect) -> None:
+    root = base / "tail"
+    placeholder = "<host>" + ".ts" + ".net"
+    ok_host = "example" + ".ts" + ".net"
+    build(root, {"mixed.md": f"{ok_host} and {TAIL}\n", "ok.md": f"{ok_host} {placeholder}\n", "sub.md": f"x.{ok_host}\n", "upper.md": TAIL.upper() + "\n"})
+    out = run("private-strings", "--root", str(root))[1]
+    expect("tailnet flagged per match", "mixed.md:1" in out and "sub.md:1" in out and "upper.md:1" in out)
+    expect("tailnet placeholders ignored", "ok.md" not in out)
+
+
 def check_all(base: Path, expect) -> None:
     # all
     root = base / "all"
@@ -373,6 +473,9 @@ def check_all(base: Path, expect) -> None:
     expect("all fails on any check", code == 1 and "big.py" in out and "n.md" in out)
 
 
+CHECKS = (check_file_size, check_ratchet, check_rust_forms, check_walk_and_root, check_strict_exceptions, check_test_names, check_folder_shape, check_private_strings, check_tailnet_per_match, check_all)
+
+
 def self_test() -> list[str]:
     failed: list[str] = []
 
@@ -381,7 +484,7 @@ def self_test() -> list[str]:
             failed.append(name)
 
     with tempfile.TemporaryDirectory() as tmp:
-        for check in (check_file_size, check_ratchet, check_folder_shape, check_private_strings, check_all):
+        for check in CHECKS:
             check(Path(tmp), expect)
     return failed
 
@@ -427,6 +530,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    root = getattr(args, "root", None)
+    if root is not None and not root.is_dir():
+        print("error: --root is not a directory", file=sys.stderr)
+        return 2
     return args.func(args)
 
 
