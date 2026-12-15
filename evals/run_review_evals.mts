@@ -178,8 +178,73 @@ try {
   rmSync(stray);
   commit();
   assert.match(brief("sol-loop").stderr, /Stale proof/);
+
+  // --parse-review: validate reviewer output against the diff and emit a checkable ledger.
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src/app.py"), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(""));
+  writeFileSync(join(repo, "src/other.py"), "x\n");
+  invoke("git", "add", "src");
+  commit();
+  invoke("git", "-c", "core.hooksPath=/dev/null", "branch", "-f", "fixture-base", "HEAD~1");
+  const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.ts");
+  const parse = (text: string, ...extra: string[]) =>
+    spawnSync(
+      process.execPath,
+      [script, "--parse-review", "--review-file", "-", "--base", "fixture-base", "--reviewer", "opus", "--round", "1", ...extra],
+      { cwd: repo, encoding: "utf8", input: text },
+    );
+  const bodyCheck = (ledger: string) =>
+    spawnSync("python3", [resolve("skills/pr/scripts/check-pr-body.py"), "-"], {
+      encoding: "utf8",
+      input:
+        "## Summary\n\nFix.\n\n```\nx\n```\n\n## Evidence\n\n**Before:** a\n\n**After:** b\n\n" +
+        "## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** none\n\n" +
+        ledger,
+    });
+  const clean = parse("All good.\nVERDICT: APPROVE\n");
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/);
+  assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout);
+  const found = parse("S1 [should] src/app.py:12, claim a | b, fix, repro none\nVERDICT: CHANGES\n");
+  assert.equal(found.status, 0, found.stderr);
+  assert.match(found.stdout, /\| S1 \| opus \| 1 \| should \| Accepted \| claim a \/ b/);
+  const checked = bodyCheck(found.stdout);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  const linked = parse(
+    `S1 [blocker] [app.py:12](${repo}/src/app.py:12), claim\n` +
+      `F2 [major] [other.py:1](file://${repo}/src/other.py#L1), claim\n` +
+      "R3-1 [should] `app.py:20-22` claim (unique basename)\nVERDICT: CHANGES\n",
+    "--format",
+    "json",
+    "--decision",
+    "F2=Declined:out of scope",
+  );
+  assert.equal(linked.status, 0, linked.stderr);
+  const out = JSON.parse(linked.stdout);
+  assert.deepEqual(
+    out.findings.map((f: any) => [f.id, f.file, f.line, f.decision]),
+    [["S1", "src/app.py", 12, "Accepted"], ["F2", "src/other.py", 1, "Declined"], ["R3-1", "src/app.py", 20, "Accepted"]],
+  );
+  assert.equal(bodyCheck(out.markdown).status, 0, bodyCheck(out.markdown).stdout);
+  assert.equal(parse("S1 [should] src/app.py:4, near the hunk\nVERDICT: CHANGES\n").status, 0);
+  const refuse = (text: string, pattern: RegExp, ...extra: string[]) => {
+    const r = parse(text, ...extra);
+    assert.equal(r.status, 1, text);
+    assert.match(r.stderr, pattern, text);
+  };
+  refuse("S1 [should] src/app.py:12, claim\n", /Missing a final VERDICT/);
+  refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/);
+  refuse("S1 [nit] src/app.py:12, style\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
+  refuse("S1 [minor] src/app.py:12, style\nVERDICT: CHANGES\n", /\[minor\]/);
+  refuse("S1 [should] README.md:1, claim\nVERDICT: CHANGES\n", /not a changed file/);
+  refuse("S1 [should] src/app.py:99, claim\nVERDICT: CHANGES\n", /not within/);
+  refuse("S1 [should] src/app.py:0, claim\nVERDICT: CHANGES\n", /not within/);
+  refuse("S1 [should] src/app.py:12, claim\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/);
+  refuse("VERDICT: CHANGES\n", /needs at least one finding/);
+  refuse("S1 [should] src/app.py:12, claim\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x");
+  refuse("S1 [should] src/app.py:12, claim\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined");
   console.log(
-    "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files and stale proof",
+    "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files, stale proof and review ledger parsing",
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
