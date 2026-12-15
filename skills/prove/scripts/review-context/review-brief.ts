@@ -19,7 +19,7 @@ const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).trimEnd();
 const commit = (ref: string) => git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
-type Model = { id: string; options: { id: string; values: unknown[] }[] };
+type Model = { id: string; options?: { id: string; values: unknown[] }[] };
 type Catalog = { providers: { providerInstanceId: string; models: Model[] }[] };
 
 // Model families by name. Matches at the start of an ID or after a vendor prefix such as `vendor/` or `z-ai-`.
@@ -52,13 +52,13 @@ function target(catalog: Catalog, spec: string, lead: string) {
   const [rf, af] = [family(reviewer.found.id), family(author.found.id)];
   if (!rf || !af || rf === af)
     throw Error("Independent review requires a different, known model family.");
-  const effort = reviewer.found.options.find(
+  const effort = (reviewer.found.options ?? []).find(
     (x) =>
       ["effort", "reasoningEffort", "thought_level", "variant"].includes(x.id) &&
       x.values.includes("high"),
   );
   if (!effort) throw Error("Model does not offer high reasoning.");
-  const standard = reviewer.found.options.some(
+  const standard = (reviewer.found.options ?? []).some(
     (x) => x.id === "serviceTier" && x.values.includes("default"),
   );
   return {

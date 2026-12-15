@@ -520,7 +520,11 @@ def self_test() -> list[str]:
         expect("write secret role", main(["write", "--path", str(path), "--role", "lead=p/ghp_" + "a1" * 12, "--dry-run"]) == 2)
         expect("write real", main(["write", "--path", str(path), "--role", "lead=p/m"]) == 0 and path.stat().st_mode & 0o777 == 0o600)
 
-    install = importlib.util.spec_from_file_location("jstack_install", Path(__file__).resolve().parents[3] / "scripts" / "install.py")
+    # The installer exists only in a repo checkout. An installed skill copy skips the slot-size check.
+    install_py = Path(__file__).resolve().parents[3] / "scripts" / "install.py"
+    if not install_py.is_file():
+        return failed
+    install = importlib.util.spec_from_file_location("jstack_install", install_py)
     if install is None or install.loader is None:
         return [*failed, "load install.py"]
     mod = importlib.util.module_from_spec(install)

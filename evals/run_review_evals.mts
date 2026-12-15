@@ -29,7 +29,10 @@ const opencode = {
     "vendor/llama-4",
     "mistral-large",
     "vendor/unknown-model",
-  ].map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] })),
+  ]
+    .map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] }))
+    // Live catalogs may omit `options` for a model with nothing to configure.
+    .concat([{ id: "vendor/glm-bare" } as never]),
 };
 const providers = [
   ...authors.map(([providerInstanceId, id, key]) => ({
@@ -164,6 +167,10 @@ try {
     assert.notEqual(bad.status, 0, r + " vs " + a);
     assert.match(bad.stderr, /different, known model family/);
   }
+  assert.match(
+    pair("opencode/vendor/glm-bare", "agent/claude-example").stderr,
+    /does not offer high reasoning/,
+  );
   assert.match(pair("opencode/missing", "agent/claude-example").stderr, /unavailable/);
   const stray = join(repo, ".proof/unrelated");
   writeFileSync(stray, "new work");

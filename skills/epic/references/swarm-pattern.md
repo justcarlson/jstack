@@ -1,6 +1,6 @@
 # Swarm patterns
 
-Cheap workers find and try. A strong model checks. Use these only when the work splits into disjoint parts. Name roles from the rig (`worker_cheap`, `worker_strong`, `review`) or the models your harness rules give. Workers are leaves: no subagents, no messages to Main.
+Cheap workers find and try. A strong model checks. Use these only when the work splits into disjoint parts. Name roles from the rig (`worker_cheap`, `worker_strong`, `review`), read from `## Roles` in [../SKILL.md](../SKILL.md), or else the models your harness rules give. Workers are leaves: no subagents, no messages to Main.
 
 ## Lossless swarm (4 stages)
 
