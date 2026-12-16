@@ -56,6 +56,7 @@ DEPS: dict[str, tuple[str, ...]] = {
     "epic": (
         "full-send",
         "prove",
+        "model-protocol",
         "council",
         "sol-loop",
         "file-pr",
@@ -66,6 +67,7 @@ DEPS: dict[str, tuple[str, ...]] = {
         "distill",
         "t3-launch-worktrees",
     ),
+    "model-protocol": ("prove",),
     "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send", "distill"),
     "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
     "hindsight": ("principles", "prove"),

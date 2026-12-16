@@ -65,7 +65,7 @@ def errors(root: Path) -> list[str]:
 
 def test_cli_ok(repo: Path):
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate_skills.py"), "--root", str(repo)], capture_output=True, text=True, check=False)
-    assert proc.returncode == 0 and "26 skills valid" in proc.stdout and "version 2.6.0" in proc.stdout, proc.stderr
+    assert proc.returncode == 0 and "27 skills valid" in proc.stdout and "version 2.6.0" in proc.stdout, proc.stderr
 
 
 def test_parser_matches_pyyaml():

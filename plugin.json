@@ -1,7 +1,7 @@
 {
   "name": "jstack",
   "version": "2.6.0",
-  "description": "A pure cross-harness plugin: 26 workflow skills, guard hooks and proof gates for shipping pull requests.",
+  "description": "A pure cross-harness plugin: 27 workflow skills, guard hooks and proof gates for shipping pull requests.",
   "author": {
     "name": "justcarlson"
   },

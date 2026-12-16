@@ -22,4 +22,4 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 
 ## Base-branch policy evaluation
 
-A CI or policy check that grades a PR against rules or budgets reads those definitions from the base branch (`git show origin/main:<path>`), not the PR head. A PR then cannot weaken its own gate.
+A CI or policy check that grades a PR against rules, budgets, or protocol specs reads those definitions from the base branch (`git show origin/main:<path>`), not the PR head. A PR then cannot weaken its own gate. `skills/model-protocol/scripts/spec-lock.py` and `skills/model-protocol/templates/spec-gate.yml` apply this pattern to `.tla`/`.cfg`/`.qnt` specs and `spec-lock.json` manifests.

@@ -1,0 +1,62 @@
+# Reusable formal-verification CI gate. Copy to .github/workflows/spec-gate.yml
+# and copy skills/model-protocol/scripts/spec-lock.py to .github/scripts/spec-lock.py.
+# Wire this job into branch protection or as a `needs:` dependency of `ci-ok`.
+#
+# Base-branch policy: checks out full history and runs the copy of spec-lock.py
+# from origin/<base_ref>, so a PR cannot weaken its own invariants, state floors,
+# or lock script.
+name: spec-gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Load base-branch spec-lock.py
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          if git cat-file -e "origin/${BASE_REF}:.github/scripts/spec-lock.py" 2>/dev/null; then
+            git show "origin/${BASE_REF}:.github/scripts/spec-lock.py" > "$RUNNER_TEMP/spec-lock.py"
+          else
+            # First PR introducing spec-lock.py on a repo where base does not have it yet.
+            cp .github/scripts/spec-lock.py "$RUNNER_TEMP/spec-lock.py"
+          fi
+
+      - name: Guard specs and manifests against base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python3 "$RUNNER_TEMP/spec-lock.py" lock --base "origin/${BASE_REF}"
+
+      # Replace this step with your repo's pinned tla-ts / Quint runner command.
+      # It must write JSON matching skills/model-protocol/references/patterns.md.
+      - name: Run protocol model checks
+        env:
+          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
+        run: |
+          set -euo pipefail
+          npm run test:spec -- --report "$SPEC_REPORT"
+
+      - name: Verify anti-verification-theater report against base manifest
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
+        run: python3 "$RUNNER_TEMP/spec-lock.py" check-report "$SPEC_REPORT" --base "origin/${BASE_REF}"

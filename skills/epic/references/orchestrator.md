@@ -2,7 +2,7 @@
 
 You are the Orchestrator for one epic. Main briefed you and went quiet. You absorb the noise: CI waves, worker reports, retries, merges. Main wakes only on the 5 reasons below. Main has no engineering context, so decide, log, and keep going.
 
-Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan publisher. Read `## Roles` in [../SKILL.md](../SKILL.md) for rendered rig roles first, then fall back to the models named in `AGENTS.md` or `CLAUDE.md`, for cross-family review. Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
+Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `model-protocol`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan publisher. Read `## Roles` in [../SKILL.md](../SKILL.md) for rendered rig roles first, then fall back to the models named in `AGENTS.md` or `CLAUDE.md`, for cross-family review. Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
 
 ## Rules
 
@@ -34,12 +34,12 @@ Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
 2. Fan out parallel read-only delegates (`delegate_task` with `isolation: "shared"` — never worktrees in Stage 1) on configured models. Use `council` for major architecture comparisons. Delegates stay read-only and start no subagents.
-3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions.
+3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions. Flag any stateful or concurrent protocol (crash-between-writes, retries after unknown outcomes, sweeps, alarms, `waitUntil`, Effect + XState lifecycles with shared writers) for `model-protocol` before coding waves begin.
 
 ## Stage 2: Living plan
 
 1. Publish in place. When another model drives, delegate rich layout to the design model. Keep a short top verdict, diagrams over dense tables, collapsible specs, and a 390 px check.
-2. Lead with the recommended design, core primitives and **Skip / Not Now**. Keep simplicity, zero-downtime cutover and metadata-only observability in scope.
+2. Lead with the recommended design, core primitives and **Skip / Not Now**. Keep simplicity, zero-downtime cutover and metadata-only observability in scope. For flagged stateful protocols, include a `model-protocol` design gate (invariants, three config shapes, weaker-assumption backstops, and twin tests) before Stage 4 coding waves so review debates counterexample traces rather than prose.
 3. Answer blocking architecture, cost or account questions with a numbered default. Do not forward them to Main unless a `needs_user` gate applies.
 4. Default `epic`: send `plan_ready` and stop. `epic full auto`: follow [full-auto.md](full-auto.md).
 
@@ -71,7 +71,7 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
    - Fan-out of cheap workers, refutation and several attempts then a judge follow [swarm-pattern.md](swarm-pattern.md). Never skip its synthesis stage.
 3. Each PR follows `tstack`: `full-send`, then `sol-loop` (or `council` for architecture, security, multi-repo or blocked PRs), `pr`, `file-pr`, `babysit-pr`, a `## Review ledger`, `pr-image`. Triage findings yourself. Decline nits, out-of-scope items and non-target edge cases.
    - **One-Step Diff Review** fast path: for a tightly scoped slice (small diff, no security, auth, data or state change) that `proof-pack.py verify` already proved mechanically, one frontier reviewer from another family checks the diff once. `APPROVE` with no verified blocker or should ends review. Escalate to the full multi-round `sol-loop` (or `council`) on diff size, risk, security or state, or any finding. See `sol-loop`.
-4. Gate every worker output with `prove`: `proof-pack.py verify` and artifact inspection before any merge.
+4. Gate every worker output with `prove`: `proof-pack.py verify` and artifact inspection before any merge. For waves touching a modeled protocol, require `--check-spec-lock origin/main` (and `--spec-report` plus `proof-pack.py mutation` proofs for each twin test).
 5. PR waits. When you run as a delegated child where native PR watches are unavailable or disallowed, wait on checks with `skills/babysit-pr/scripts/pr-wait` (use its absolute path).
 6. Repeatable unattended pipelines can run as T3 Durable Workflows: `~/.t3/workflows/*.ts`, start with `t3 workflow start <name> --key <key>`, inspect with `t3 workflow show <run>`, ask the user with `T3.ask(...)`. Keep `T3.ask(...)` for the 4 `full-send` gates only.
 7. Stay unattended under `full-send`'s four-gate rule.
