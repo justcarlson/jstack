@@ -9,7 +9,7 @@ Each byte of always-on text costs every turn of every session. A rule in prose o
 
 ## Loop
 
-1. **Inventory.** List the agent-facing text in scope with its bytes. Start with always-on text (`rules/AGENTS.md`, a root `AGENTS.md` or `CLAUDE.md`), then skill bodies, then references. Sort by bytes times how often it loads.
+1. **Inventory.** List the agent-facing text in scope with its bytes. Start with always-on text (`rules/AGENTS.md`, a root `AGENTS.md` or `CLAUDE.md`), then skill bodies, then references. Sort by bytes times how often it loads. When scanning multiple skills, rules or folders, fan out parallel read-only `worker_cheap` / `swarm_worker` tracks (Lossless Swarm raw dumps on disk); the lead synthesizes and spot-checks before acting.
 2. **Classify each claim.** One of:
    - *restates code*: a script, hook or check already does this, and the text adds nothing a caller needs;
    - *enforceable*: a hook, lint, type, test or setting could make it fail;

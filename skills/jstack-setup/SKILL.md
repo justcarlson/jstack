@@ -30,6 +30,6 @@ Ask short questions. Write nothing until the user confirms.
 - Setup reads program names, folder names and loopback ports only. It does not open transcripts, key files or credential stores.
 - Never put a secret in the rig. Keep tokens in your secret manager.
 - Do not overwrite a rig that is invalid JSON. Show the error and ask.
-- The overlay per skill is capped at 1,024 bytes. Lanes, uploader and fallback render into `prove`; core roles and references render into `epic`; swarm roles (`swarm_orchestrator`, `swarm_worker`, plus optional `worker_strong`, `review`, `fallback`) render into `swarm`. `check` warns when a reference path is not a directory. If a render is refused for size, shorten the lane or role lists.
+- The overlay per skill is capped at 1,024 bytes. Lanes, uploader and fallback render into `prove`; core roles and references render into `epic`; swarm roles (`swarm_orchestrator`, `swarm_worker`, plus optional `worker_strong`, `review`, `fallback`) render into `swarm` and `hill-climb`. `check` warns when a reference path is not a directory. If a render is refused for size, shorten the lane or role lists.
 - Do not edit `AGENTS.md` or `CLAUDE.md` unless the user says yes.
 - Do not copy rig values into a repository, a PR or a public message. `rig.example.json` shows the shape with placeholders.

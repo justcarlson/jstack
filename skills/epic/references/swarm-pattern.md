@@ -1,6 +1,6 @@
 # Swarm patterns
 
-Cheap workers find and try. A strong model checks. Use these only when the work splits into disjoint parts. Name roles from the rig (`worker_cheap`, `worker_strong`, `review`), read from `## Roles` in [../SKILL.md](../SKILL.md), or else the models your harness rules give. Workers are leaves: no subagents, no messages to Main.
+Cheap worker swarms (`worker_cheap` / `swarm_worker`) are the default workhorse whenever work splits into 2+ disjoint read-only tracks or bounded independent slices — not a rare fallback. Cheap workers find, audit and implement; reserve `worker_strong` / `review` strictly for synthesis, verification, judging, review, and hard escalations (after 2 cheap-worker failures on the same slice). Read role bindings from `## Roles` in [../SKILL.md](../SKILL.md) or your harness rules. Workers are leaves: no subagents, no messages to Main.
 
 ## Lossless swarm (4 stages)
 
