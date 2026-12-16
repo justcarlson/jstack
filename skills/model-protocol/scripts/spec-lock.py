@@ -300,6 +300,16 @@ def _check_liveness_entries(entries: list, strict: bool) -> tuple[list[str], lis
         seen.add(cfg)
         status = _norm_status(item.get("status"))
         if status == "checked":
+            incomplete = item.get("queue_empty") is False or (
+                "distinct_states" in item and (not _is_int(item["distinct_states"]) or item["distinct_states"] < 1)
+            )
+            if not incomplete:
+                continue
+            reason = str(item.get("reason") or "incomplete or empty search")
+            if strict:
+                errors.append(f"liveness {cfg!r}: checked claim rejected ({reason})")
+            else:
+                warnings.append(f"::warning::not-checked: {cfg}: {reason}")
             continue
         if status == "not-checked":
             reason = str(item.get("reason") or "unfinished search")
@@ -341,15 +351,28 @@ def _check_expected_failure(entries: list, kind: str, key: str, require_guard_on
     return errors, seen
 
 
+def _working_tree_manifests(repo: Path, spec_dirs: list[str]) -> list[str]:
+    proc = git_run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if proc.returncode == 0 and proc.stdout:
+        paths = [p for p in proc.stdout.split("\0") if p]
+    else:
+        paths = [p.relative_to(repo).as_posix() for p in repo.rglob(MANIFEST_NAME) if p.is_file()]
+    return sorted(p for p in paths if Path(p).name == MANIFEST_NAME and under_dirs(p, spec_dirs) and (repo / p).is_file())
+
+
 def load_required_manifests(repo: Path, base_ref: str | None, manifest_path: Path | None, spec_dirs: list[str]) -> list[tuple[str, dict]]:
     if manifest_path is not None:
         return [(str(manifest_path), load_json_text(manifest_path.read_text(encoding="utf-8"), str(manifest_path)))]
+    # Load working-tree manifests first so newly added protocols/configs are enforced,
+    # then base manifests last so base expectations always win on conflicts.
+    out = [(rel, load_json_text((repo / rel).read_text(encoding="utf-8"), rel)) for rel in _working_tree_manifests(repo, spec_dirs)]
     if not base_ref:
-        return []
+        return out
     commit = git_resolve(repo, base_ref)
     tracked = git_ls_tree(repo, commit)
     rels = sorted(p for p in tracked if Path(p).name == MANIFEST_NAME and under_dirs(p, spec_dirs))
-    return [(f"{base_ref}:{rel}", load_json_text(git_show(repo, commit, rel), f"{base_ref}:{rel}")) for rel in rels]
+    out.extend((f"{base_ref}:{rel}", load_json_text(git_show(repo, commit, rel), f"{base_ref}:{rel}")) for rel in rels)
+    return out
 
 
 def _extract_manifest_reqs(
@@ -595,6 +618,20 @@ class SelfTest:
         code, out, _ = run_rpt(warn_doc)
         self.expect("not-checked liveness warns", code == 0 and "::warning::not-checked:" in out)
         self.expect("strict liveness fails not-checked", run_rpt(warn_doc, "--strict-liveness")[0] == 1)
+
+        # Liveness claiming checked with incomplete queue or 0 states warns / fails strict.
+        incomplete = json.loads(json.dumps(good))
+        incomplete["liveness"][0] = {"config": "models/ProtoLive.cfg", "status": "checked", "queue_empty": False, "distinct_states": 0}
+        code, out, _ = run_rpt(incomplete)
+        self.expect("incomplete checked liveness warns", code == 0 and "::warning::not-checked:" in out)
+        self.expect("strict liveness fails incomplete checked liveness", run_rpt(incomplete, "--strict-liveness")[0] == 1)
+
+        # Newly added safety config in working-tree manifest must also appear in the report.
+        added = json.loads(json.dumps(self.base_manifest))
+        added["safety"].append({"config": "models/NewProto.cfg", "min_states": 50})
+        (self.repo / "models" / MANIFEST_NAME).write_text(json.dumps(added, indent=2) + "\n", encoding="utf-8")
+        self.expect("report missing newly added working-tree safety config fails", run_rpt(good)[0] == 1)
+        (self.repo / "models" / MANIFEST_NAME).write_text(json.dumps(self.base_manifest, indent=2) + "\n", encoding="utf-8")
 
         # Liveness counterexample always fails.
         bad = json.loads(json.dumps(good))
