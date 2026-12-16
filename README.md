@@ -73,18 +73,20 @@ Skills sit in three layers so the thread you talk to stays quiet. Main holds int
 | Skill | Use it to |
 | --- | --- |
 | `epic` | Route `epic`, `ship epic` and `epic full auto`: turn a terse, voice or screenshot steer into a brief, start one async Orchestrator, and answer side questions without polling |
+| `swarm` | Route `swarm` and `swarm plan`: brief one async Swarm Orchestrator that fans out parallel `swarm_worker` leaves on your configured model alias and stays quiet |
 
-`epic` wakes only on `plan_ready`, `taste_pick`, `needs_user`, `done` and `blocked`.
+`epic` wakes only on `plan_ready`, `taste_pick`, `needs_user`, `done` and `blocked`; `swarm` wakes only on `plan_ready`, `needs_user`, `done` and `blocked`.
 
 ### Layer 1: Orchestrator (multi-wave execution)
 
-The Orchestrator is not a separate skill. It reads `epic`'s references:
+The Orchestrators are not separate skills. They read `epic`'s and `swarm`'s references:
 
 | Reference | Covers |
 | --- | --- |
 | `skills/epic/references/orchestrator.md` | Stages 1–6: discovery, living plan, issues, worktree waves, sequential merge, live proof and handoff |
 | `skills/epic/references/taste-loop.md` | Multi-model Taste Showcase for UI, UX and feel work |
 | `skills/epic/references/full-auto.md` | `epic full auto`: council self-approval, hill-climb loop, strict autonomy gates |
+| `skills/swarm/references/orchestrator.md` | Layer-1 Swarm Orchestrator: `swarm_worker` alias routing, lossless research, parallel implementation, adversarial refutation and best-of-N judge |
 
 | Skill | Use it to |
 | --- | --- |
