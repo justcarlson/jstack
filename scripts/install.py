@@ -72,6 +72,7 @@ DEPS: dict[str, tuple[str, ...]] = {
     "hindsight-setup": ("hindsight",),
     "no-prose": ("principles", "prove", "council"),
     "jstack-setup": ("prove",),
+    "swarm": ("prove", "sol-loop", "council", "full-send", "file-pr", "pr", "babysit-pr", "t3-launch-worktrees"),
 }
 
 
@@ -329,37 +330,73 @@ def rig_digest(rig: dict) -> str:
     return hashlib.sha256(json.dumps(rig, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def render_roles(roles: dict) -> list[str]:
-    """One compact line per role: provider/model, then optional spread, variant and concurrency."""
+EPIC_ROLES = ("council", "design", "fallback", "lead", "review", "worker_cheap", "worker_strong")
+SWARM_ROLE_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("swarm_orchestrator", ("swarm_orchestrator", "lead")),
+    ("swarm_worker", ("swarm_worker", "worker_cheap")),
+    ("worker_strong", ("worker_strong",)),
+    ("review", ("review",)),
+    ("fallback", ("fallback",)),
+)
+
+
+def render_role_line(role: str, entry: dict) -> str:
+    """One compact line for a resolved role: optional (@alias), provider/model, spread, variant, concurrency."""
+    extra = []
+    if entry.get("providers"):
+        extra.append("spread " + ",".join(entry["providers"]))
+    if entry.get("variant"):
+        extra.append(f"variant {entry['variant']}")
+    if entry.get("max_concurrent"):
+        extra.append(f"max {entry['max_concurrent']}")
+    alias = f" (@{entry['alias']})" if entry.get("alias") else ""
+    suffix = f" ({'; '.join(extra)})" if extra else ""
+    return f"- Role {role}{alias}: `{entry['provider']}/{entry['model']}`{suffix}"
+
+
+def render_roles(rig: dict, names: tuple[str, ...] = EPIC_ROLES) -> list[str]:
+    """One compact line per resolved role in `names`."""
+    tool = rig_tool()
     lines = []
-    for role, entry in sorted(roles.items()):
-        extra = []
-        if entry.get("providers"):
-            extra.append("spread " + ",".join(entry["providers"]))
-        if entry.get("variant"):
-            extra.append(f"variant {entry['variant']}")
-        if entry.get("max_concurrent"):
-            extra.append(f"max {entry['max_concurrent']}")
-        lines.append(f"- Role {role}: `{entry['provider']}/{entry['model']}`" + (f" ({'; '.join(extra)})" if extra else ""))
+    for role in names:
+        entry = tool.resolve_role(rig, role)
+        if entry:
+            lines.append(render_role_line(role, entry))
+    return lines
+
+
+def render_swarm_roles(rig: dict) -> list[str]:
+    """Resolve swarm roles: swarm_orchestrator (-> lead), swarm_worker (-> worker_cheap), optional worker_strong/review/fallback."""
+    tool = rig_tool()
+    lines = []
+    for label, candidates in SWARM_ROLE_SPECS:
+        entry = next((r for name in candidates if (r := tool.resolve_role(rig, name))), None)
+        if entry is None and label == "fallback":
+            entry = tool.resolve_fallback(rig)
+        if entry:
+            lines.append(render_role_line(label, entry))
     return lines
 
 
 def render_slot_body(slot: str, rig: dict) -> str | None:
-    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig` (lanes, uploader, fallback) and `roles` (roles, references)."""
+    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig`, `roles`, `swarm-roles`."""
     lines = []
     if slot == "rig":
-        fallback = rig.get("fallback")
-        if isinstance(fallback, dict):
-            lines.append(f"- Fallback model: `{fallback['provider']}/{fallback['model']}`")
+        fallback = rig_tool().resolve_fallback(rig)
+        if fallback:
+            alias = f" (@{fallback['alias']})" if fallback.get("alias") else ""
+            lines.append(f"- Fallback model{alias}: `{fallback['provider']}/{fallback['model']}`")
         if rig.get("media_uploader"):
             lines.append(f"- Media uploader: `{rig['media_uploader']}`")
         for lane, tools in sorted((rig.get("lanes") or {}).items()):
             if tools:
                 lines.append(f"- Lane {lane}: " + ", ".join(f"`{t}`" for t in tools))
     elif slot == "roles":
-        lines = render_roles(rig.get("roles") or {})
+        lines = render_roles(rig)
         if refs := rig.get("references"):
             lines.append("- References (read-only; grep before trusting memory): " + ", ".join(f"{n}=`{p}`" for n, p in sorted(refs.items())))
+    elif slot == "swarm-roles":
+        lines = render_swarm_roles(rig)
     if not lines:
         return None
     return "\nLocal rig, rendered by jstack from the rig file. Edit the rig file, not this skill.\n" + "\n".join(lines) + "\n"

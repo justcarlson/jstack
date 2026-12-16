@@ -37,9 +37,12 @@ from pathlib import Path
 
 SCHEMA = "jstack.rig/1"
 DISCOVER_SCHEMA = "jstack.discover/1"
-TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback", "roles", "references")
-ROLE_NAMES = ("lead", "worker_cheap", "worker_strong", "review", "council", "design", "fallback")
-ROLE_KEYS = {"provider", "model", "providers", "variant", "max_concurrent"}
+TOP_KEYS = ("schema", "harnesses", "endpoints", "lanes", "media_uploader", "fallback", "aliases", "roles", "references")
+ROLE_NAMES = ("lead", "worker_cheap", "worker_strong", "review", "council", "design", "fallback", "swarm_orchestrator", "swarm_worker")
+ROLE_KEYS = frozenset({"provider", "model", "providers", "variant", "max_concurrent"})
+ALIAS_OVERRIDE_KEYS = frozenset({"providers", "variant", "max_concurrent"})
+ALIAS_REF_KEYS = frozenset({"alias"}) | ALIAS_OVERRIDE_KEYS
+MAX_ALIASES = 16
 MAX_PROVIDERS = 8
 MAX_CONCURRENT = 64
 
@@ -80,6 +83,7 @@ URL_RE = re.compile(
 MAX_LANES = 16
 MAX_TOOLS = 16
 MAX_REFERENCES = 16
+ALIAS_NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}\Z")
 REFERENCE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 REFERENCE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_./~:@+-]{1,160}|<[A-Za-z0-9._ -]{1,40}>)\Z")
 
@@ -153,15 +157,106 @@ def _validate_lanes(lanes: object, errors: list[str]) -> None:
                 _check(f"lanes.{lane}[{j}]", tool, NAME_RE, errors)
 
 
-def _validate_fallback(fb: object, errors: list[str]) -> None:
-    if not isinstance(fb, dict) or set(fb) != {"provider", "model"}:
-        errors.append("fallback: must be an object with exactly provider and model")
+def _validate_model_fields(prefix: str, entry: dict, errors: list[str]) -> None:
+    for key in ("provider", "model", "variant"):
+        if key in entry:
+            _check(f"{prefix}.{key}", entry[key], NAME_RE, errors)
+    if "providers" in entry:
+        many = entry["providers"]
+        if not isinstance(many, list) or not 1 <= len(many) <= MAX_PROVIDERS:
+            errors.append(f"{prefix}.providers: must be a list of 1 to {MAX_PROVIDERS} names")
+        else:
+            for j, name in enumerate(many):
+                _check(f"{prefix}.providers[{j}]", name, NAME_RE, errors)
+    if "max_concurrent" in entry:
+        n = entry["max_concurrent"]
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_CONCURRENT:
+            errors.append(f"{prefix}.max_concurrent: must be an integer from 1 to {MAX_CONCURRENT}")
+
+
+def _validate_alias_ref(label: str, alias: object, known: set[str], errors: list[str]) -> None:
+    if not isinstance(alias, str) or not alias:
+        errors.append(f"{label}: alias name must be a non-empty string")
+    elif looks_secret(alias):
+        errors.append(f"{label}: value looks like a token, password or credential URL; rig files hold names only")
+    elif not ALIAS_NAME_RE.match(alias):
+        errors.append(f"{label}: alias name must match [a-z][a-z0-9._-]* (32 chars max)")
+    elif alias not in known:
+        errors.append(f"{label}: references unknown alias '{alias}'")
+
+
+def _validate_aliases(aliases: object, errors: list[str]) -> set[str]:
+    if not isinstance(aliases, dict):
+        errors.append("aliases: must be an object")
+        return set()
+    if len(aliases) > MAX_ALIASES:
+        errors.append(f"aliases: at most {MAX_ALIASES} entries")
+    known: set[str] = set()
+    opt = ", ".join(sorted(ROLE_KEYS - {"provider", "model"}))
+    for i, (name, entry) in enumerate(aliases.items()):
+        if not isinstance(name, str) or not ALIAS_NAME_RE.match(name) or looks_secret(name):
+            errors.append(f"aliases: name #{i + 1} must match [a-z][a-z0-9._-]* (32 chars max)")
+            continue
+        known.add(name)
+        if not isinstance(entry, dict) or not {"provider", "model"} <= set(entry) or set(entry) - ROLE_KEYS:
+            errors.append(f"aliases.{name}: must be an object with provider, model and optional {opt}")
+            continue
+        _validate_model_fields(f"aliases.{name}", entry, errors)
+    return known
+
+
+def _validate_fallback(fb: object, known: set[str], errors: list[str]) -> None:
+    if isinstance(fb, str):
+        if fb.startswith("@"):
+            _validate_alias_ref("fallback", fb[1:], known, errors)
+        elif looks_secret(fb):
+            errors.append("fallback: value looks like a token, password or credential URL; rig files hold names only")
+        else:
+            errors.append("fallback: string value must be an @alias reference")
+        return
+    if not isinstance(fb, dict):
+        errors.append("fallback: must be @alias, {alias}, or {provider, model}")
+        return
+    if "alias" in fb:
+        if set(fb) != {"alias"}:
+            errors.append("fallback: alias object must contain only alias (cannot mix with provider or model)")
+            return
+        _validate_alias_ref("fallback.alias", fb["alias"], known, errors)
+        return
+    if set(fb) != {"provider", "model"}:
+        errors.append("fallback: must be an object with exactly provider and model, or an alias reference")
         return
     _check("fallback.provider", fb["provider"], NAME_RE, errors)
     _check("fallback.model", fb["model"], NAME_RE, errors)
 
 
-def _validate_roles(roles: object, errors: list[str]) -> None:
+def _validate_role_entry(role: str, entry: object, known: set[str], errors: list[str]) -> None:
+    if isinstance(entry, str):
+        if entry.startswith("@"):
+            _validate_alias_ref(f"roles.{role}", entry[1:], known, errors)
+        elif looks_secret(entry):
+            errors.append(f"roles.{role}: value looks like a token, password or credential URL; rig files hold names only")
+        else:
+            errors.append(f"roles.{role}: string value must be an @alias reference")
+        return
+    if not isinstance(entry, dict):
+        errors.append(f"roles.{role}: must be @alias, an alias object, or an object with provider and model")
+        return
+    if "alias" in entry:
+        if set(entry) - ALIAS_REF_KEYS:
+            errors.append(f"roles.{role}: alias object cannot mix alias with provider, model, or unknown keys")
+            return
+        _validate_alias_ref(f"roles.{role}.alias", entry["alias"], known, errors)
+        _validate_model_fields(f"roles.{role}", entry, errors)
+        return
+    if not {"provider", "model"} <= set(entry) or set(entry) - ROLE_KEYS:
+        opt = ", ".join(sorted(ROLE_KEYS - {"provider", "model"}))
+        errors.append(f"roles.{role}: must be an object with provider, model and optional {opt}")
+        return
+    _validate_model_fields(f"roles.{role}", entry, errors)
+
+
+def _validate_roles(roles: object, known: set[str], errors: list[str]) -> None:
     if not isinstance(roles, dict):
         errors.append("roles: must be an object")
         return
@@ -169,23 +264,54 @@ def _validate_roles(roles: object, errors: list[str]) -> None:
         if role not in ROLE_NAMES:
             errors.append(f"roles: name #{i + 1} is not one of {', '.join(ROLE_NAMES)}")
             continue
-        if not isinstance(entry, dict) or not {"provider", "model"} <= set(entry) or set(entry) - ROLE_KEYS:
-            errors.append(f"roles.{role}: must be an object with provider, model and optional {', '.join(sorted(ROLE_KEYS - {'provider', 'model'}))}")
-            continue
-        for key in ("provider", "model", "variant"):
+        _validate_role_entry(role, entry, known, errors)
+
+
+def _resolve_entry(entry: object, aliases: dict) -> dict | None:
+    """Resolve an inline entry, '@alias' string, or {'alias': ...} object against `aliases`."""
+    if isinstance(entry, str) and entry.startswith("@"):
+        name = entry[1:]
+        base = aliases.get(name)
+        if not isinstance(base, dict) or not base.get("provider") or not base.get("model"):
+            return None
+        merged = {k: base[k] for k in ROLE_KEYS if k in base}
+        merged["alias"] = name
+    elif isinstance(entry, dict) and "alias" in entry:
+        name = entry["alias"]
+        base = aliases.get(name) if isinstance(name, str) else None
+        if not isinstance(base, dict) or not base.get("provider") or not base.get("model"):
+            return None
+        merged = {k: base[k] for k in ROLE_KEYS if k in base}
+        for key in ALIAS_OVERRIDE_KEYS:
             if key in entry:
-                _check(f"roles.{role}.{key}", entry[key], NAME_RE, errors)
-        if "providers" in entry:
-            many = entry["providers"]
-            if not isinstance(many, list) or not 1 <= len(many) <= MAX_PROVIDERS:
-                errors.append(f"roles.{role}.providers: must be a list of 1 to {MAX_PROVIDERS} names")
-            else:
-                for j, name in enumerate(many):
-                    _check(f"roles.{role}.providers[{j}]", name, NAME_RE, errors)
-        if "max_concurrent" in entry:
-            n = entry["max_concurrent"]
-            if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_CONCURRENT:
-                errors.append(f"roles.{role}.max_concurrent: must be an integer from 1 to {MAX_CONCURRENT}")
+                merged[key] = entry[key]
+        merged["alias"] = name
+    elif isinstance(entry, dict) and entry.get("provider") and entry.get("model"):
+        merged = {k: entry[k] for k in ROLE_KEYS if k in entry}
+    else:
+        return None
+    if isinstance(merged.get("providers"), list):
+        merged["providers"] = list(merged["providers"])
+    return merged
+
+
+def resolve_role(rig: dict, role: str) -> dict | None:
+    """Return the resolved role dict (role overrides win over alias defaults), or None."""
+    if not isinstance(rig, dict):
+        return None
+    roles = rig.get("roles")
+    if not isinstance(roles, dict) or role not in roles:
+        return None
+    aliases = rig.get("aliases")
+    return _resolve_entry(roles[role], aliases if isinstance(aliases, dict) else {})
+
+
+def resolve_fallback(rig: dict) -> dict | None:
+    """Return the resolved top-level fallback dict (inline or alias-backed), or None."""
+    if not isinstance(rig, dict) or "fallback" not in rig:
+        return None
+    aliases = rig.get("aliases")
+    return _resolve_entry(rig["fallback"], aliases if isinstance(aliases, dict) else {})
 
 
 def _validate_references(refs: object, errors: list[str]) -> None:
@@ -217,10 +343,11 @@ def validate(rig: object) -> list[str]:
     _validate_lanes(rig.get("lanes", {}), errors)
     if "media_uploader" in rig:
         _check("media_uploader", rig["media_uploader"], COMMAND_RE, errors)
+    known_aliases = _validate_aliases(rig["aliases"], errors) if "aliases" in rig else set()
     if "fallback" in rig:
-        _validate_fallback(rig["fallback"], errors)
+        _validate_fallback(rig["fallback"], known_aliases, errors)
     if "roles" in rig:
-        _validate_roles(rig["roles"], errors)
+        _validate_roles(rig["roles"], known_aliases, errors)
     if "references" in rig:
         _validate_references(rig["references"], errors)
     return errors
@@ -375,6 +502,65 @@ def starting_rig(args: argparse.Namespace, path: Path) -> dict:
     return rig
 
 
+def parse_model_spec(spec: str, what: str) -> dict[str, str]:
+    """Parse PROVIDER/MODEL[#VARIANT] into a dict. Never echoes `spec` in errors."""
+    base, sep_v, variant = spec.partition("#")
+    if sep_v and not variant:
+        raise ValueError(f"error: {what} variant after '#' must be non-empty")
+    provider, sep, model = base.partition("/")
+    if not sep or not provider or not model:
+        raise ValueError(f"error: {what} must look like PROVIDER/MODEL[#VARIANT]")
+    out = {"provider": provider, "model": model}
+    if variant:
+        out["variant"] = variant
+    return out
+
+
+def apply_aliases(rig: dict, raws: list[str]) -> None:
+    """--alias NAME=PROVIDER/MODEL[#VARIANT] sets an alias; empty value removes it."""
+    for raw in raws:
+        name, spec = split_pair(raw, "--alias", allow_empty=True)
+        aliases = dict(rig.get("aliases") or {})
+        if spec:
+            parsed = parse_model_spec(spec, "--alias")
+            prev = aliases.get(name) if isinstance(aliases.get(name), dict) else {}
+            aliases[name] = {**prev, **parsed}
+        else:
+            aliases.pop(name, None)
+        if aliases:
+            rig["aliases"] = aliases
+        else:
+            rig.pop("aliases", None)
+
+
+def apply_roles(rig: dict, raws: list[str]) -> None:
+    """--role ROLE=@ALIAS[#VARIANT] or ROLE=PROVIDER/MODEL[#VARIANT]; empty value clears it."""
+    for raw in raws:
+        role, spec = split_pair(raw, "--role", allow_empty=True)
+        roles = dict(rig.get("roles") or {})
+        if not spec:
+            roles.pop(role, None)
+        elif spec.startswith("@"):
+            alias_name, sep_v, variant = spec[1:].partition("#")
+            if not alias_name or (sep_v and not variant):
+                raise ValueError("error: --role must look like ROLE=@ALIAS[#VARIANT] or ROLE=PROVIDER/MODEL[#VARIANT]")
+            if variant:
+                prev = roles.get(role)
+                base = {k: prev[k] for k in ALIAS_OVERRIDE_KEYS if k in prev} if isinstance(prev, dict) and prev.get("alias") == alias_name else {}
+                roles[role] = {**base, "alias": alias_name, "variant": variant}
+            else:
+                roles[role] = f"@{alias_name}"
+        else:
+            parsed = parse_model_spec(spec, "--role")
+            prev = roles.get(role)
+            base = prev if isinstance(prev, dict) and "alias" not in prev else {}
+            roles[role] = {**base, **parsed}
+        if roles:
+            rig["roles"] = roles
+        else:
+            rig.pop("roles", None)
+
+
 def apply_references(rig: dict, raws: list[str]) -> None:
     """--reference NAME=PATH sets a reference; an empty PATH removes it."""
     for raw in raws:
@@ -394,10 +580,15 @@ def apply_flags(rig: dict, args: argparse.Namespace) -> None:
     """Apply the write flags to rig. Raises ValueError with the message to print."""
     rig["schema"] = SCHEMA
     if args.fallback:
-        provider, sep, model = args.fallback.partition("/")
-        if not sep or not provider or not model:
-            raise ValueError("error: --fallback must look like PROVIDER/MODEL")
-        rig["fallback"] = {"provider": provider, "model": model}
+        if args.fallback.startswith("@"):
+            if len(args.fallback) == 1:
+                raise ValueError("error: --fallback must look like PROVIDER/MODEL or @ALIAS")
+            rig["fallback"] = args.fallback
+        else:
+            provider, sep, model = args.fallback.partition("/")
+            if not sep or not provider or not model:
+                raise ValueError("error: --fallback must look like PROVIDER/MODEL or @ALIAS")
+            rig["fallback"] = {"provider": provider, "model": model}
     if args.uploader:
         rig["media_uploader"] = args.uploader
     if args.harness:
@@ -413,20 +604,8 @@ def apply_flags(rig: dict, args: argparse.Namespace) -> None:
     for raw in args.endpoint or []:
         name, url = split_pair(raw, "--endpoint")
         rig["endpoints"] = {**(rig.get("endpoints") or {}), name: url}
-    for raw in args.role or []:
-        role, spec = split_pair(raw, "--role", allow_empty=True)
-        roles = dict(rig.get("roles") or {})
-        if spec:
-            provider, sep, model = spec.partition("/")
-            if not sep or not provider or not model:
-                raise ValueError("error: --role must look like ROLE=PROVIDER/MODEL")
-            roles[role] = {**roles.get(role, {}), "provider": provider, "model": model}
-        else:
-            roles.pop(role, None)
-        if roles:
-            rig["roles"] = roles
-        else:
-            rig.pop("roles", None)
+    apply_aliases(rig, getattr(args, "alias", None) or [])
+    apply_roles(rig, args.role or [])
     apply_references(rig, getattr(args, "reference", None) or [])
 
 
@@ -596,8 +775,189 @@ def reference_noecho_checks() -> list[str]:
     ]
 
 
+def alias_checks() -> list[str]:
+    """Failed check names for aliases, alias-backed roles/fallback, resolvers and secret no-echo."""
+    failed: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failed.append(name)
+
+    secret = "ghp_" + "a1" * 12
+    base = {"schema": SCHEMA}
+    aliases = {
+        "flash": {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 8},
+        "lead": {"provider": "prov-b", "model": "vendor/smart", "variant": "high"},
+        "local": {"provider": "opencode", "model": "local/mod"},
+    }
+    good = {
+        **base,
+        "aliases": aliases,
+        "fallback": "@local",
+        "roles": {
+            "lead": "@lead",
+            "worker_cheap": "@flash",
+            "swarm_orchestrator": "@lead",
+            "swarm_worker": {"alias": "flash", "variant": "low", "max_concurrent": 4},
+            "review": {"provider": "prov-c", "model": "vendor/rev"},
+        },
+    }
+    expect("aliases rig valid", validate(good) == [])
+    expect("fallback alias obj valid", validate({**good, "fallback": {"alias": "local"}}) == [])
+    sw = resolve_role(good, "swarm_worker")
+    expect("resolve override wins", sw == {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "low", "max_concurrent": 4, "alias": "flash"})
+    if sw and isinstance(sw.get("providers"), list):
+        sw["providers"].append("mutated")
+        expect("resolve copies providers", good["aliases"]["flash"]["providers"] == ["prov-a", "prov-b"])
+    expect("resolve shorthand", resolve_role(good, "lead") == {"provider": "prov-b", "model": "vendor/smart", "variant": "high", "alias": "lead"})
+    expect("resolve inline has no alias", resolve_role(good, "review") == {"provider": "prov-c", "model": "vendor/rev"})
+    expect("resolve fallback shorthand", resolve_fallback(good) == {"provider": "opencode", "model": "local/mod", "alias": "local"})
+    expect("resolve fallback obj", resolve_fallback({**good, "fallback": {"alias": "local"}}) == {"provider": "opencode", "model": "local/mod", "alias": "local"})
+    expect("resolve missing/dangling", resolve_role(good, "design") is None and resolve_role({**base, "roles": {"lead": "@gone"}}, "lead") is None and resolve_fallback(base) is None)
+
+    bad_rigs = [
+        {**base, "aliases": []},
+        {**base, "aliases": {"BadName": {"provider": "p", "model": "m"}}},
+        {**base, "aliases": {"a" * 33: {"provider": "p", "model": "m"}}},
+        {**base, "aliases": {f"a{n}": {"provider": "p", "model": "m"} for n in range(MAX_ALIASES + 1)}},
+        {**base, "aliases": {"x": {"provider": "p"}}},
+        {**base, "aliases": {"x": {"provider": "p", "model": "m", "extra": 1}}},
+        {**base, "aliases": {"x": {"provider": "p", "model": secret}}},
+        {**base, "aliases": {secret.lower(): {"provider": "p", "model": "m"}}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": "@missing"}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": {"alias": "missing"}}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": {"alias": "flash", "provider": "p"}}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": {"alias": "flash", "model": "m"}}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": "bare-ref"}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": "@" + secret}},
+        {**base, "aliases": aliases, "roles": {"swarm_worker": secret}},
+        {**base, "aliases": aliases, "fallback": "@missing"},
+        {**base, "aliases": aliases, "fallback": {"alias": "missing"}},
+        {**base, "aliases": aliases, "fallback": {"alias": "local", "provider": "p"}},
+        {**base, "aliases": aliases, "fallback": "@" + secret},
+        {**base, "aliases": aliases, "fallback": "bare"},
+    ]
+    for i, rig in enumerate(bad_rigs):
+        problems = validate(rig)
+        expect(f"reject alias case #{i}", bool(problems))
+        expect(f"no echo alias case #{i}", not any("ghp_" in p or "a1a1a1" in p for p in problems))
+    return failed
+
+
+def alias_cli_checks() -> list[str]:
+    """Failed check names for --alias, --role @alias/#variant and --fallback @alias CLI flags."""
+    failed: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failed.append(name)
+
+    secret = "ghp_" + "a1" * 12
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "rig.json"
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([
+                "write", "--path", str(path),
+                "--alias", "flash=prov/vendor/fast#high",
+                "--alias", "strong=prov/smart",
+                "--role", "swarm_worker=@flash",
+                "--role", "swarm_orchestrator=@strong#medium",
+                "--role", "review=p3/m3#high",
+                "--fallback", "@strong",
+            ])
+        expect("cli write alias+role", code == 0 and path.is_file())
+        data = json.loads(path.read_text(encoding="utf-8"))
+        expect("cli alias shape", data["aliases"]["flash"] == {"provider": "prov", "model": "vendor/fast", "variant": "high"})
+        expect("cli role @alias", data["roles"]["swarm_worker"] == "@flash")
+        expect("cli role @alias#var", data["roles"]["swarm_orchestrator"] == {"alias": "strong", "variant": "medium"})
+        expect("cli role inline#var", data["roles"]["review"] == {"provider": "p3", "model": "m3", "variant": "high"})
+        expect("cli fallback @alias", data["fallback"] == "@strong")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            expect("cli remove used alias fails", main(["write", "--path", str(path), "--merge", "--alias", "flash="]) == 2)
+            expect("cli remove role+alias ok", main(["write", "--path", str(path), "--merge", "--role", "swarm_worker=", "--alias", "flash="]) == 0)
+            expect("cli switch inline->alias", main(["write", "--path", str(path), "--merge", "--role", "review=@strong"]) == 0)
+            expect("cli switch alias->inline", main(["write", "--path", str(path), "--merge", "--role", "review=p4/m4"]) == 0)
+        sw = json.loads(path.read_text(encoding="utf-8"))
+        expect("cli removed alias cleanly", "flash" not in sw["aliases"] and "swarm_worker" not in sw["roles"])
+        expect("cli switched without mixed keys", sw["roles"]["review"] == {"provider": "p4", "model": "m4"})
+        for i, bad_args in enumerate([
+            ["--alias", "bad"],
+            ["--alias", "a=p/m#"],
+            ["--role", "swarm_worker=@"],
+            ["--role", "swarm_worker=@strong#"],
+            ["--fallback", "@"],
+        ]):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                expect(f"cli bad flag #{i}", main(["write", "--path", str(path), "--dry-run", *bad_args]) == 2)
+        err2 = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err2):
+            sec_code = main(["write", "--path", str(path), "--dry-run", "--alias", f"a=p/{secret}"])
+        expect("cli secret alias no-echo", sec_code == 2 and secret not in err2.getvalue())
+    return failed
+
+
+def slot_checks(mod: object) -> list[str]:
+    """Failed check names for rig, roles and swarm-roles slot rendering under OVERLAY_CAP."""
+    failed: list[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failed.append(name)
+
+    long_role = {"provider": "provider-name-long", "model": "vendor/model-name-long-1", "providers": ["prov-a", "prov-b", "prov-c"], "variant": "high", "max_concurrent": 16}
+    rig = {
+        "schema": SCHEMA,
+        "media_uploader": "uploader-command --flag",
+        "fallback": {"provider": "provider-name-long", "model": "vendor/model-name-long-1"},
+        "lanes": {k: ["tool-name-long-a", "tool-name-long-b"] for k in LANE_TOOLS},
+        "roles": {r: dict(long_role) for r in ROLE_NAMES},
+        "references": {"upstream": "~/src/upstream-long-name", "docs": "~/src/docs-long-name"},
+    }
+    expect("full rig valid", validate(rig) == [])
+    roles_body = mod.render_slot_body("roles", rig) or ""
+    rig_body = mod.render_slot_body("rig", rig) or ""
+    swarm_body = mod.render_slot_body("swarm-roles", rig) or ""
+    expect("references render in roles slot only", "upstream=" in roles_body and "References" not in rig_body)
+    for slot, body in (("rig", rig_body), ("roles", roles_body), ("swarm-roles", swarm_body)):
+        expect(f"{slot} slot renders under cap", bool(body) and len(body.encode()) <= mod.OVERLAY_CAP)
+    expect("rig slot has no roles", "Role " not in rig_body)
+    expect("roles slot has no lanes or swarm roles", "Lane " not in roles_body and "swarm_orchestrator" not in roles_body and "swarm_worker" not in roles_body)
+    expect("roles slot stock without roles or references", mod.render_slot_body("roles", {"schema": SCHEMA}) is None and mod.render_slot_body("roles", {"schema": SCHEMA, "references": {"a": "/x"}}) is not None)
+    expect("swarm-roles slot stock when empty", mod.render_slot_body("swarm-roles", {"schema": SCHEMA}) is None)
+
+    aliased = {
+        "schema": SCHEMA,
+        "aliases": {
+            "flash": {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 8},
+            "lead": {"provider": "prov-b", "model": "vendor/smart", "variant": "high"},
+            "local": {"provider": "opencode", "model": "local/mod"},
+        },
+        "fallback": "@local",
+        "roles": {
+            "lead": "@lead",
+            "worker_cheap": "@flash",
+            "swarm_worker": {"alias": "flash", "variant": "low", "max_concurrent": 4},
+            "review": "@lead",
+        },
+    }
+    expect("aliased rig valid", validate(aliased) == [])
+    a_rig = mod.render_slot_body("rig", aliased) or ""
+    a_roles = mod.render_slot_body("roles", aliased) or ""
+    a_swarm = mod.render_slot_body("swarm-roles", aliased) or ""
+    expect("rig slot resolves alias fallback", "- Fallback model (@local): `opencode/local/mod`" in a_rig)
+    expect("roles slot tags alias", "- Role lead (@lead): `prov-b/vendor/smart` (variant high)" in a_roles and "swarm_worker" not in a_roles)
+    expect("swarm-roles falls back orchestrator->lead", "- Role swarm_orchestrator (@lead): `prov-b/vendor/smart` (variant high)" in a_swarm)
+    expect("swarm-roles applies worker override", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant low; max 4)" in a_swarm)
+    expect("swarm-roles includes fallback alias", "- Role fallback (@local): `opencode/local/mod`" in a_swarm)
+    fallback_worker = {**aliased, "roles": {"lead": "@lead", "worker_cheap": "@flash"}}
+    expect("swarm-roles falls back worker->worker_cheap", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant high; max 8)" in (mod.render_slot_body("swarm-roles", fallback_worker) or ""))
+    expect("aliased slots under cap", all(len(b.encode()) <= mod.OVERLAY_CAP for b in (a_rig, a_roles, a_swarm)))
+    return failed
+
+
 def self_test() -> list[str]:
-    """Return failed check names. Covers roles, references, secret rejection, --role, --reference and slot size."""
+    """Return failed check names. Covers aliases, roles, references, secret rejection, CLI flags and slot size."""
     failed: list[str] = []
 
     def expect(name: str, ok: bool) -> None:
@@ -647,7 +1007,7 @@ def self_test() -> list[str]:
             expect(f"--role bad {raw}", False)
         except ValueError:
             pass
-    failed.extend(reference_checks() + reference_noecho_checks())
+    failed.extend(alias_checks() + alias_cli_checks() + reference_checks() + reference_noecho_checks())
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         path = Path(tmp) / "rig.json"
         code = main(["write", "--path", str(path), "--role", "lead=p/m", "--dry-run"])
@@ -670,23 +1030,7 @@ def self_test() -> list[str]:
         install.loader.exec_module(mod)
     finally:
         sys.dont_write_bytecode = keep
-    long_role = {"provider": "provider-name-long", "model": "vendor/model-name-long-1", "providers": ["prov-a", "prov-b", "prov-c"], "variant": "high", "max_concurrent": 16}
-    rig = {
-        "schema": SCHEMA,
-        "media_uploader": "uploader-command --flag",
-        "fallback": {"provider": "provider-name-long", "model": "vendor/model-name-long-1"},
-        "lanes": {k: ["tool-name-long-a", "tool-name-long-b"] for k in LANE_TOOLS},
-        "roles": {r: dict(long_role) for r in ROLE_NAMES},
-        "references": {"upstream": "~/src/upstream-long-name", "docs": "~/src/docs-long-name"},
-    }
-    expect("full rig valid", validate(rig) == [])
-    expect("references render in roles slot only", "upstream=" in (mod.render_slot_body("roles", rig) or "") and "References" not in (mod.render_slot_body("rig", rig) or ""))
-    for slot in ("rig", "roles"):
-        body = mod.render_slot_body(slot, rig)
-        expect(f"{slot} slot renders", body is not None and len(body.encode()) <= mod.OVERLAY_CAP)
-    expect("rig slot has no roles", "Role " not in (mod.render_slot_body("rig", rig) or ""))
-    expect("roles slot has no lanes", "Lane " not in (mod.render_slot_body("roles", rig) or ""))
-    expect("roles slot stock without roles or references", mod.render_slot_body("roles", {"schema": SCHEMA}) is None and mod.render_slot_body("roles", {"schema": SCHEMA, "references": {"a": "/x"}}) is not None)
+    failed.extend(slot_checks(mod))
     return failed
 
 
@@ -696,7 +1040,7 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         print(f"FAIL: {name}", file=sys.stderr)
     if failed:
         return 1
-    print("ok: roles and references validation, secret rejection, --role and --reference write, slot size")
+    print("ok: aliases, roles and references validation, secret rejection, CLI write, slot size")
     return 0
 
 
@@ -716,11 +1060,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--input", metavar="FILE", help="rig or discover JSON; - reads stdin")
     w.add_argument("--from-discover", action="store_true", help="start from discovered harnesses, lanes and endpoints")
     w.add_argument("--merge", action="store_true", help="start from the existing rig file")
-    w.add_argument("--fallback", metavar="PROVIDER/MODEL")
+    w.add_argument("--fallback", metavar="PROVIDER/MODEL|@ALIAS")
     w.add_argument("--uploader", metavar="COMMAND")
     w.add_argument("--lane", action="append", metavar="NAME=TOOL[,TOOL]", help="set a lane (repeatable)")
     w.add_argument("--endpoint", action="append", metavar="NAME=URL", help="set an endpoint (repeatable)")
-    w.add_argument("--role", action="append", metavar="ROLE=PROVIDER/MODEL", help="set a role; empty value clears it (repeatable)")
+    w.add_argument("--alias", action="append", metavar="NAME=PROVIDER/MODEL[#VARIANT]", help="set a model alias; empty value removes it (repeatable)")
+    w.add_argument("--role", action="append", metavar="ROLE=@ALIAS[#VARIANT]|PROVIDER/MODEL[#VARIANT]", help="set a role; empty value clears it (repeatable)")
     w.add_argument("--reference", action="append", metavar="NAME=PATH", help="set a read-only reference clone; empty value removes it (repeatable)")
     w.add_argument("--harness", action="append", metavar="NAME", help="set the harness list (repeatable)")
     w.add_argument("--no-net", action="store_true")

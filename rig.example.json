@@ -38,19 +38,14 @@
     ]
   },
   "media_uploader": "<uploader-command>",
-  "fallback": {
-    "provider": "<provider>",
-    "model": "<model>"
-  },
-  "references": {
-    "upstream": "<local-readonly-clone-path>"
-  },
-  "roles": {
+  "fallback": "@local",
+  "aliases": {
     "lead": {
       "provider": "<provider>",
-      "model": "<model>"
+      "model": "<model>",
+      "variant": "<variant>"
     },
-    "worker_cheap": {
+    "flash": {
       "provider": "<provider>",
       "model": "<model>",
       "providers": [
@@ -58,28 +53,33 @@
         "<provider>"
       ],
       "variant": "<variant>",
-      "max_concurrent": 4
+      "max_concurrent": 8
     },
-    "worker_strong": {
-      "provider": "<provider>",
-      "model": "<model>"
-    },
-    "review": {
+    "strong": {
       "provider": "<provider>",
       "model": "<model>",
       "variant": "<variant>"
     },
-    "council": {
-      "provider": "<provider>",
-      "model": "<model>"
-    },
-    "design": {
-      "provider": "<provider>",
-      "model": "<model>"
-    },
-    "fallback": {
+    "local": {
       "provider": "<provider>",
       "model": "<model>"
     }
+  },
+  "references": {
+    "upstream": "<local-readonly-clone-path>"
+  },
+  "roles": {
+    "lead": "@lead",
+    "worker_cheap": "@flash",
+    "worker_strong": "@strong",
+    "review": {
+      "alias": "strong",
+      "variant": "<variant>"
+    },
+    "council": "@strong",
+    "design": "@lead",
+    "fallback": "@local",
+    "swarm_orchestrator": "@lead",
+    "swarm_worker": "@flash"
   }
 }
