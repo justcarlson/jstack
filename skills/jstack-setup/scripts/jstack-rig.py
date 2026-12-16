@@ -931,7 +931,7 @@ def slot_checks(mod: object) -> list[str]:
         "aliases": {
             "flash": {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 8},
             "lead": {"provider": "prov-b", "model": "vendor/smart", "variant": "high"},
-            "local": {"provider": "opencode", "model": "local/mod"},
+            "local": {"provider": "opencode", "model": "local/mod", "variant": "high", "max_concurrent": 1},
         },
         "fallback": "@local",
         "roles": {
@@ -945,11 +945,11 @@ def slot_checks(mod: object) -> list[str]:
     a_rig = mod.render_slot_body("rig", aliased) or ""
     a_roles = mod.render_slot_body("roles", aliased) or ""
     a_swarm = mod.render_slot_body("swarm-roles", aliased) or ""
-    expect("rig slot resolves alias fallback", "- Fallback model (@local): `opencode/local/mod`" in a_rig)
+    expect("rig slot resolves alias fallback", "- Fallback model (@local): `opencode/local/mod` (variant high; max 1)" in a_rig)
     expect("roles slot tags alias", "- Role lead (@lead): `prov-b/vendor/smart` (variant high)" in a_roles and "swarm_worker" not in a_roles)
     expect("swarm-roles falls back orchestrator->lead", "- Role swarm_orchestrator (@lead): `prov-b/vendor/smart` (variant high)" in a_swarm)
     expect("swarm-roles applies worker override", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant low; max 4)" in a_swarm)
-    expect("swarm-roles includes fallback alias", "- Role fallback (@local): `opencode/local/mod`" in a_swarm)
+    expect("swarm-roles includes fallback alias", "- Role fallback (@local): `opencode/local/mod` (variant high; max 1)" in a_swarm)
     fallback_worker = {**aliased, "roles": {"lead": "@lead", "worker_cheap": "@flash"}}
     expect("swarm-roles falls back worker->worker_cheap", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant high; max 8)" in (mod.render_slot_body("swarm-roles", fallback_worker) or ""))
     expect("aliased slots under cap", all(len(b.encode()) <= mod.OVERLAY_CAP for b in (a_rig, a_roles, a_swarm)))

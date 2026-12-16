@@ -340,8 +340,7 @@ SWARM_ROLE_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-def render_role_line(role: str, entry: dict) -> str:
-    """One compact line for a resolved role: optional (@alias), provider/model, spread, variant, concurrency."""
+def _model_suffix(entry: dict) -> str:
     extra = []
     if entry.get("providers"):
         extra.append("spread " + ",".join(entry["providers"]))
@@ -349,9 +348,13 @@ def render_role_line(role: str, entry: dict) -> str:
         extra.append(f"variant {entry['variant']}")
     if entry.get("max_concurrent"):
         extra.append(f"max {entry['max_concurrent']}")
+    return f" ({'; '.join(extra)})" if extra else ""
+
+
+def render_role_line(role: str, entry: dict) -> str:
+    """One compact line for a resolved role: optional (@alias), provider/model, spread, variant, concurrency."""
     alias = f" (@{entry['alias']})" if entry.get("alias") else ""
-    suffix = f" ({'; '.join(extra)})" if extra else ""
-    return f"- Role {role}{alias}: `{entry['provider']}/{entry['model']}`{suffix}"
+    return f"- Role {role}{alias}: `{entry['provider']}/{entry['model']}`{_model_suffix(entry)}"
 
 
 def render_roles(rig: dict, names: tuple[str, ...] = EPIC_ROLES) -> list[str]:
@@ -385,7 +388,7 @@ def render_slot_body(slot: str, rig: dict) -> str | None:
         fallback = rig_tool().resolve_fallback(rig)
         if fallback:
             alias = f" (@{fallback['alias']})" if fallback.get("alias") else ""
-            lines.append(f"- Fallback model{alias}: `{fallback['provider']}/{fallback['model']}`")
+            lines.append(f"- Fallback model{alias}: `{fallback['provider']}/{fallback['model']}`{_model_suffix(fallback)}")
         if rig.get("media_uploader"):
             lines.append(f"- Media uploader: `{rig['media_uploader']}`")
         for lane, tools in sorted((rig.get("lanes") or {}).items()):
