@@ -33,7 +33,6 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$BASE_REF"
           if git cat-file -e "origin/${BASE_REF}:.github/scripts/spec-lock.py" 2>/dev/null; then
             git show "origin/${BASE_REF}:.github/scripts/spec-lock.py" > "$RUNNER_TEMP/spec-lock.py"
           else
