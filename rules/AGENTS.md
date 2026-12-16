@@ -11,3 +11,4 @@ Always on while the jstack plugin is enabled.
 - Never settle or archive your own active thread. Settle only a worker thread this workflow launched, after its PR merged and `t3_thread_read` is clean.
 - A push changes the head. Run `proof-pack.py verify` again before you stop or merge.
 - Review findings go in the PR body under `## Review ledger`.
+- Lean on cheap worker swarms (`worker_cheap` / `swarm_worker`) by default whenever work splits into 2+ disjoint read-only tracks or bounded independent slices; reserve `worker_strong` and frontier models for orchestration, synthesis, verification, review and hard escalations.

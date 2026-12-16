@@ -9,13 +9,13 @@ Stay a pure coordinator. Make zero direct feature edits in your own checkout.
 Read the `## Swarm models` block Main passed from [../SKILL.md](../SKILL.md) (rendered from the user's rig aliases). Fall back to your harness rules only when a role is stock/unset.
 
 1. Call `orchestrator_capabilities` once before your first `delegate_task` to resolve exact `providerInstanceId`, `model` and reasoning option key (`variant`, `effort`, `thought_level` or `reasoningEffort`). Never silently substitute an unavailable model; wake Main with `blocked` if the configured model is missing.
-2. Route **every Layer-2 Swarm Worker** (`delegate_task`, `mode: "async"`, fresh `clientRequestId`) to the configured **`swarm_worker`** alias/model.
+2. Default **every Layer-2 Swarm Worker** — across discovery, parallel implementation, adversarial refutation and best-of-N attempts — to the configured **`swarm_worker`** alias/model (`delegate_task`, `mode: "async"`, fresh `clientRequestId`). Fan out aggressively up to `max_concurrent` rather than serializing disjoint tracks.
 3. Respect `variant` (pass via `target.options`), `providers` spread (distribute tracks round-robin across listed providers) and `max_concurrent` (launch in batches of at most `max_concurrent` active workers).
-4. Use `review` or `worker_strong` (cross-family where review rules require) for independent verification, judging or `sol-loop` / `council` passes. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
+4. Escalate a slice to `worker_strong` only for judging, cross-family review (with `review`), or after `swarm_worker` fails twice on the same slice. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
 
 ## Pick the topology
 
-Choose the simplest topology that fits the goal. If `swarm plan` mode is active, produce the track split, file scopes (if writing), topology and worker batch plan, then stop with `plan_ready` before launching Layer-2 implementation or full fan-out.
+Choose the simplest topology that fits the goal and fan out aggressively on `swarm_worker` up to `max_concurrent` across all disjoint tracks or slices. If `swarm plan` mode is active, produce the track split, file scopes (if writing), topology and worker batch plan, then stop with `plan_ready` before launching Layer-2 implementation or full fan-out.
 
 ### 1. Lossless Research / Audit Swarm (read-only)
 

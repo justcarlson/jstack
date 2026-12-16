@@ -12,7 +12,7 @@ Each candidate lives on a git ref: `refs/climb/<run>/<cand-id>`. Kept candidates
 
 ### Four lanes
 
-Workers get one lane each, so changes stay orthogonal.
+Workers get one lane each, so changes stay orthogonal. Fan out parallel rung workers on `swarm_worker` / `worker_cheap` (up to `max_concurrent` from `## Roles`) by default; reserve `worker_strong` / `review` for Simplification rungs, Stall L2/L3 diagnostics, and Gate 3 cross-family critics.
 
 1. **Structural/Algorithmic.** Change the algorithm or data layout.
 2. **Systems/Execution.** Change caching, I/O, concurrency or batching.
@@ -53,11 +53,11 @@ Each worker gets one digest, under 2,500 tokens (estimated as `ceil(chars/4)`). 
 A stall is a run of non-improving rungs. `infra_error` never counts.
 
 - **L1 (3 rungs).** Rotate lanes. Seed the next parent from an under-explored stepping stone, not the top scorer.
-- **L2 (6 rungs).** Diagnose before prescribing. A read-only profiler runs the evaluator, reads traces and reports the real bottleneck. No edits. Then write the next hypotheses from that report.
-- **L3 (10 rungs).** Attack the Premise. List the hidden premises behind the last 10 rungs. Convene a cross-family `council` to challenge them. Either pivot the paradigm, or graduate on clean convergence and stop.
+- **L2 (6 rungs).** Diagnose before prescribing. A read-only `worker_strong` / `review` profiler runs the evaluator, reads traces and reports the real bottleneck. No edits. Then write the next hypotheses from that report.
+- **L3 (10 rungs).** Attack the Premise. List the hidden premises behind the last 10 rungs. Convene a cross-family `council` (`worker_strong` / `review`) to challenge them. Either pivot the paradigm, or graduate on clean convergence and stop.
 
 None of these wake Main.
 
 ## Periodic Simplification Pass
 
-Every 6 kept rungs, run a Simplification rung on the best parent following [distill](../../distill/SKILL.md). Question abstractions, cut branches and LOC without moving them into tiny helper files, and verify with `distill-metrics.py compare --fail-on-shell-game`. Keep it under the Simplicity Criterion.
+Every 6 kept rungs, run a Simplification rung on `worker_strong` against the best parent following [distill](../../distill/SKILL.md). Question abstractions, cut branches and LOC without moving them into tiny helper files, and verify with `distill-metrics.py compare --fail-on-shell-game`. Keep it under the Simplicity Criterion.

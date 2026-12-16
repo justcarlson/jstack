@@ -5,7 +5,7 @@ description: Layer-0 quiet-Main router for parallel model-alias swarms. Triggers
 
 # Swarm
 
-Three layers keep Main quiet. Main (this skill) holds intent and taste. One Swarm Orchestrator runs fan-out, verification and synthesis. Layer-2 Swarm Workers run in parallel on the configured `swarm_worker` model alias and return raw dumps or proved slices.
+Three layers keep Main quiet. Main (this skill) holds intent and taste. One Swarm Orchestrator runs aggressive parallel fan-out (up to `max_concurrent`), verification and synthesis. Layer-2 Swarm Workers default every research and implementation slice — across discovery, parallel implementation, adversarial refutation and best-of-N attempts — to `swarm_worker`, returning raw dumps or proved slices; escalate to `worker_strong` only for judging, cross-family review, or after 2 `swarm_worker` failures on the same slice.
 
 ## Detect the mode
 

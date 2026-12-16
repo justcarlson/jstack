@@ -13,7 +13,7 @@ Use it for chartered, multi-rung work. For a short, one-metric loop, use the inl
 
 - **Layer 0, Main.** Pick the mode and charter. Pin the thread when the run is unattended. Start one async Climb Orchestrator and stay quiet. Wake only on `charter_ready` (skip it in full-auto), `goodhart_alert`, `budget_cap`, `done` or `blocked`. Never run rungs, evals or code search.
 - **Layer 1, Climb Orchestrator.** A pure coordinator. Lock the charter. Run [climb.py](scripts/climb.py) for preflight, Gate 0, SPRT, archive, digest and holdout. Dispatch fresh worktree workers across orthogonal lanes. Update one living plan in place. Escalate plateaus. Graduate the verified winner through `full-send` (`prove`, `sol-loop` or `council`, `file-pr`, `babysit-pr`).
-- **Layer 2, stateless workers and critics.** One fresh isolated worktree per rung. Each gets a Frontier Digest under 2,500 tokens and no access to the sealed holdout. Critics: a pre-execution semantic gate (`medium` and `expensive` cost regimes only), a read-only diagnostic profiler (Stall L2) and a cross-family anti-goodhart auditor (Gate 3). Take reviewer models from your instructions.
+- **Layer 2, stateless workers and critics.** One fresh isolated worktree per rung. Default parallel rung workers to `swarm_worker` / `worker_cheap` (up to `max_concurrent` from `## Roles`); each gets a Frontier Digest under 2,500 tokens and no access to the sealed holdout. Reserve `worker_strong` / `review` for Stall L2/L3 diagnostics, Simplification rungs, and Gate 3 cross-family critics (plus the pre-execution semantic gate in `medium` and `expensive` regimes). Take reviewer models from `## Roles` or your instructions.
 
 ## Charter
 
@@ -59,6 +59,12 @@ For a multi-day climb, wrap the loop in a T3 Durable Workflow (`T3.workflow` in 
 ## Graduate
 
 Hold the winner to the `full-send` gates. Run [prove](../prove/SKILL.md) on the head. Review with [sol-loop](../sol-loop/SKILL.md) or [council](../council/SKILL.md). For risky or untrusted work, lease a sandbox with [oc-sandbox](../oc-sandbox/SKILL.md). Hand the final PR to [full-send](../full-send/SKILL.md).
+
+## Roles
+
+<!-- jstack:slot:swarm-roles -->
+Stock defaults, no local swarm roles. Run `jstack-setup` to define model aliases and bind `swarm_orchestrator` and `swarm_worker`, or use the models named in your harness rules.
+<!-- /jstack:slot:swarm-roles -->
 
 ## Traps
 
