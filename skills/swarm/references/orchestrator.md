@@ -65,6 +65,8 @@ Put these rules in every worker brief:
 
 Groups are cosmetic. Touch none for swarms that use only `delegate_task` (children already nest under Layer 1, and a 1-member group hides Main's badges).
 
+Prefer `delegate_task` (`target.projectId`, `isolation: "worktree"`, `mode: "async"`) for cross-repo workers: it wakes you with no `t3_thread_wait` polling. With `t3_thread_launch`, pass `notifyOnCompletion: true` and never loop `t3_thread_wait` on `timedOut: true` without `next`.
+
 Only right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (following [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md)):
 
 1. Resolve one `{ id, name }` group (reuse Main's `group` if passed, else mint a UUID and a name <= 80 chars like `Swarm: <short goal>`).
