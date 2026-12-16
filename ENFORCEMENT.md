@@ -17,6 +17,8 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | Never run `gh auth token` | `hooks/pre-tool-guard.py` | hook + prose |
 | For a wait of many minutes | `hooks/pre-tool-guard.py` | hook + prose; the hook blocks Antigravity's native `schedule`. |
 | Never settle or archive your own active thread | `hooks/pre-tool-guard.py` | hook + prose |
+| Never busy-loop `t3_thread_wait` | judgment | Hooks cannot see a `timedOut` result; skills steer to `notifyOnCompletion` and async delegates. |
+| On `restart-continuation` or a killed | judgment | Needs live PR and test state; no mechanical check. |
 | A push changes the head | `hooks/stop-proof-guard.py` | hook + prose |
 | Review findings go in the PR body | `skills/pr/scripts/check-pr-body.py` | Checks the ledger shape. |
 | Lean on cheap worker swarms | judgment | Model-routing default; no mechanical check. |
