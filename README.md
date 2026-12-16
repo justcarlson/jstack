@@ -107,6 +107,7 @@ The core tstack workflow, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream 
 | `file-pr` | File a short, focused pull request |
 | `pr` | Write PR bodies as Summary, Evidence and Merge Danger, with a visual; ships a CI lint |
 | `prove` | Prove a change works with an L0-L4 evidence ladder and a mechanical proof packet |
+| `model-protocol` | Model stateful protocols with TLA+ (`tla-ts`) or Quint (`quint-connect-ts`), anti-verification-theater rules, twin mutation proofs, and a base-branch spec lock |
 | `leaving-pr-comments` | Mark agent-written GitHub comments as agent-written |
 | `modernize` | Bring an old PR up to date, idea first and branch second |
 | `distill` | Question big-picture abstractions, cut branches and LOC by 2-4x, tighten types with discriminated unions, and wire AI linting rules |
@@ -155,6 +156,7 @@ python3 evals/run_epic_evals.py --self-test  # offline check of the 20 epic beha
 python3 evals/run_hill_climb_evals.py --self-test  # offline check of the 8 hill-climb behavior evals
 python3 skills/hill-climb/scripts/climb.py self-test  # black-box check of the climb engine
 python3 skills/distill/scripts/distill-metrics.py self-test  # black-box check of distill metrics
+python3 skills/model-protocol/scripts/spec-lock.py self-test  # base-branch spec lock and report checks
 uv run --with pytest --with pyyaml pytest -q tests/
 ```
 

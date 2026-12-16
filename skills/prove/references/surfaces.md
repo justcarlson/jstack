@@ -69,7 +69,7 @@ Attach the audio and the transcript, both `--surface audio`.
 
 ## Stateful cores and protocols (`tear`)
 
-Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks.
+Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks. When steps can crash between writes, retry after unknown outcomes, or interleave across sweeps, alarms, or concurrent writers (including Effect + XState lifecycles), model the protocol first with `model-protocol` (`tla-ts` or Quint + `quint-connect-ts`), then pair each guard flip with a real-code twin test proven by `proof-pack.py mutation`.
 
 1. Fake only the network boundary. Keep the clock, scheduler and RNG seeded and under test control. Mock nothing inside the core.
 2. Write the model: a small, obviously correct reference. Generate command sequences and compare the core to the model after each step (property-based and model-based).

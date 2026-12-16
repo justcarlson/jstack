@@ -1093,6 +1093,43 @@ def mix_line(mix: dict) -> str:
     return f"`{mix['bar']}` {parts}"
 
 
+def find_spec_lock(repo: Path) -> Path | None:
+    """Locate spec-lock.py from the sibling model-protocol skill first, then the repo's .github/scripts."""
+    candidates = [repo / ".github" / "scripts" / "spec-lock.py"]
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 2:
+        candidates.insert(0, parents[2] / "model-protocol" / "scripts" / "spec-lock.py")
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def spec_lock_check(repo: Path, base: str | None, report_path: Path | None) -> tuple[list[str], list[str]]:
+    """Run spec-lock.py lock and/or check-report; return (failures, warnings)."""
+    script = find_spec_lock(repo)
+    if script is None:
+        return ["spec-lock: spec-lock.py not found in sibling model-protocol skill or .github/scripts/spec-lock.py"], []
+    failures: list[str] = []
+    warnings: list[str] = []
+    cmds: list[list[str]] = []
+    if base:
+        cmds.append([sys.executable, str(script), "lock", "--repo", str(repo), "--base", base])
+    if report_path is not None:
+        cmd = [sys.executable, str(script), "check-report", str(report_path), "--repo", str(repo)]
+        if base:
+            cmd += ["--base", base]
+        cmds.append(cmd)
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            failures.append(f"spec-lock: failed to run {script.name}: {exc}")
+            continue
+        warnings.extend(ln.strip() for ln in proc.stdout.splitlines() if ln.strip().startswith("::warning::"))
+        if proc.returncode != 0:
+            lines = [ln.strip() for ln in (proc.stderr or proc.stdout).splitlines() if ln.strip()]
+            failures.extend(lines or [f"spec-lock: {cmd[2]} exited {proc.returncode}"])
+    return failures, warnings
+
+
 def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     data = pack.load()
     audit = Audit(pack, args, git_head(args.repo, args.head))
@@ -1104,6 +1141,13 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
     base = getattr(args, "check_test_bar", None)
     if base:
         audit.failures += test_bar_failures(args.repo, base, data.get("test_justification"))
+    spec_base = getattr(args, "check_spec_lock", None)
+    spec_report = getattr(args, "spec_report", None)
+    warnings: list[str] = []
+    if spec_base or spec_report is not None:
+        spec_fail, spec_warn = spec_lock_check(args.repo, spec_base, spec_report)
+        audit.failures += spec_fail
+        warnings += spec_warn
     review = audit.review()
     audit.level(required)
     return {
@@ -1117,6 +1161,7 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         "rows": audit.rows,
         "blocked": blocked,
         "justification": data.get("test_justification"),
+        "warnings": warnings,
         "failures": audit.failures,
         "ok": not audit.failures,
     }
@@ -1154,6 +1199,8 @@ def markdown(report: dict) -> str:
         lines += ["", f"**Review growth justification:** {cell(report['review_justification'], 300)}"]
     for block in report["blocked"]:
         lines += ["", f"**Blocked:** {block['surface']} ({block.get('class')}): {cell(block.get('reason', ''), 160)}"]
+    if report.get("warnings"):
+        lines += ["", "**Warnings:**", *[f"- {cell(w, 200)}" for w in report["warnings"]]]
     if report["failures"]:
         lines += ["", "**Failures:**", *[f"- {cell(f, 200)}" for f in report["failures"]]]
     return "\n".join(lines) + "\n"
@@ -1187,6 +1234,8 @@ def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
             print(f"review churn: {review_line(report['review'])}")
         for block in report["blocked"]:
             print(f"blocked {block['id']}: {block['surface']} ({block.get('class')})")
+        for warning in report.get("warnings", []):
+            print(warning)
         for failure in report["failures"]:
             print(f"error: {failure}", file=sys.stderr)
         print("verified" if report["ok"] else "NOT verified")
@@ -1296,6 +1345,33 @@ class SelfTest:
         self.expect("mutation refuses a missing --find", mutate("none", "x", find="NOPE") == 2)
         self.expect("verify fails on a check that missed its planted bug", self.pp("verify")[0] == 1 and self.stamps()["verified_head_sha"] is None)
 
+    def spec_locking(self) -> None:
+        if find_spec_lock(self.repo) is None:
+            return
+        models = self.repo / "models"
+        models.mkdir()
+        cfg = models / "Proto.cfg"
+        cfg.write_text("SPECIFICATION Spec\nINVARIANTS\n  TypeOK\n  OwedIsFindable\n", encoding="utf-8")
+        self.git("add", "models/Proto.cfg")
+        self.git("commit", "-qm", "add spec")
+        self.git("branch", "-f", "spec-base", "HEAD")
+        self.sha = self.git("rev-parse", "HEAD")
+        self.pp("init", "--force", "--task", "spec-lock-test", "--level", "L1", "--visibility", "private")
+        self.run(*self.check)
+        rpt = self.repo / ".proof" / "spec-report.json"
+        rpt.write_text(json.dumps({"safety": [{"config": "models/Proto.cfg", "status": "checked", "distinct_states": 42, "queue_empty": True}]}))
+        self.expect("verify --check-spec-lock passes on intact spec and report", self.pp("verify", "--check-spec-lock", "spec-base", "--spec-report", str(rpt))[0] == 0)
+        rpt.write_text(json.dumps({
+            "safety": [{"config": "models/Proto.cfg", "status": "checked", "distinct_states": 42, "queue_empty": True}],
+            "liveness": [{"config": "models/ProtoLive.cfg", "status": "not-checked", "reason": "timeout"}],
+        }))
+        w_code, w_out = self.pp("verify", "--check-spec-lock", "spec-base", "--spec-report", str(rpt))
+        self.expect("verify --spec-report surfaces nonfatal liveness warnings", w_code == 0 and "::warning::not-checked:" in w_out)
+        rpt.write_text(json.dumps({"safety": [{"config": "models/Proto.cfg", "status": "not-checked", "reason": "timeout"}]}))
+        self.expect("verify --spec-report fails on not-checked safety", self.pp("verify", "--check-spec-lock", "spec-base", "--spec-report", str(rpt))[0] == 1)
+        cfg.write_text("SPECIFICATION Spec\nINVARIANTS\n  TypeOK\n", encoding="utf-8")
+        self.expect("verify --check-spec-lock fails when an invariant is dropped", self.pp("verify", "--check-spec-lock", "spec-base")[0] == 1)
+
 
 def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
     parents = Path(__file__).resolve().parents
@@ -1304,6 +1380,7 @@ def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
         test.setup()
         test.stamping()
         test.mutating()
+        test.spec_locking()
     for name in test.failures:
         print(f"FAIL {name}", file=sys.stderr)
     print("self-test: ok" if not test.failures else f"self-test: {len(test.failures)} failed")
@@ -1396,6 +1473,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--level", choices=LEVELS, help="override the required level")
     v.add_argument("--allow-blocked", action="store_true", help="list blocked surfaces without failing")
     v.add_argument("--check-test-bar", metavar="BASE_REF", help="fail on test-bar violations in the added lines of BASE_REF...HEAD")
+    v.add_argument("--check-spec-lock", metavar="BASE_REF", help="guard protocol specs and spec-lock.json against BASE_REF via spec-lock.py")
+    v.add_argument("--spec-report", type=Path, metavar="PATH", help="verify a protocol checker JSON report via spec-lock.py check-report")
     v.add_argument("--max-review-churn", type=int, metavar="N", help="fail when review churn passes N LOC without a review-growth justification")
     v.add_argument("--base", metavar="BASE_REF", help="ref for the --markdown diff bar (default: --check-test-bar, the review baseline, origin/main, main)")
     v.add_argument("--markdown", action="store_true", help="print a PR-ready summary")
