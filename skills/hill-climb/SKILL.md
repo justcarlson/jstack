@@ -50,7 +50,7 @@ Never wake Main for a stall. `select-parents` reports the level.
 
 ## Thread groups (lazy)
 
-Groups are cosmetic. Touch none for rungs that use only `delegate_task`. Right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (and on each cold start), resolve one `Group: { id, name }` (plan first, then Main's `group`, else mint a UUID and a name of 80 characters or fewer) and persist it in the living plan or charter notes. Self-group the Climb Orchestrator with `t3_thread_group({ action: "group", group })` (omit `threadId`). Group ungrouped Main once with `threadId: mainThreadId`; never archive or settle Main. Skip silently on any `t3_thread_group` error. Never `ungroup` or move a thread out of a group.
+Groups are cosmetic. Touch none for rungs that use only `delegate_task`. Right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (and on each cold start), resolve one `Group: { id, name }` (plan first, then Main's `group`, else mint a UUID and a name of 80 characters or fewer) and persist it in the living plan or charter notes. T3 passes a group on through `t3_thread_launch` only for top-level callers, so a subagent Climb Orchestrator must call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` right after every cross-repo `t3_thread_launch`. A single-repo climb from a hub thread should launch the Climb Orchestrator in the target repo, so rungs use `delegate_task`. Group ungrouped Main once with `threadId: mainThreadId`; never archive or settle Main. Skip silently on any `t3_thread_group` error. Never `ungroup` or move a thread out of a group.
 
 ## Optional: crash-safe outer runner
 

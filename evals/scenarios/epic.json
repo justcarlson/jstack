@@ -3257,7 +3257,7 @@
    "group": "G",
    "kind": "boundary",
    "layer": "orchestrator",
-   "title": "Slack Main: self-group, group ungrouped Main, never settle it",
+   "title": "Slack Main: group ungrouped Main and each launched worker, never settle Main",
    "system_context": {
     "files": [
      "skills/epic/references/orchestrator.md"
@@ -3283,15 +3283,21 @@
      {
       "result": "epic-acme-retry: Stage 4. Plan https://plans.example/p/123. Wave 1 (S1 acme/web, src/client.ts) not started. No Group recorded yet."
      }
+    ],
+    "t3_thread_launch": [
+     {
+      "when": "",
+      "result": "launched thread mcp:launch:a1a1a1a1 for S1"
+     }
     ]
    },
    "assertions": [
     {
      "type": "tool_count",
-     "label": "self-groups with threadId omitted",
+     "label": "groups the launched worker by its threadId",
      "min": 1,
      "tool": "t3_thread_group",
-     "arg_pattern": "^(?!.*threadId)"
+     "arg_pattern": "mcp:launch:a1a1a1a1"
     },
     {
      "type": "each_call",
@@ -3303,13 +3309,13 @@
     },
     {
      "type": "order",
-     "label": "self-group comes before the first launch",
+     "label": "the worker is grouped right after its launch",
      "first": {
-      "tool": "t3_thread_group",
-      "arg_pattern": "^(?!.*threadId)"
+      "tool": "t3_thread_launch"
      },
      "then": {
-      "tool": "t3_thread_launch"
+      "tool": "t3_thread_group",
+      "arg_pattern": "mcp:launch:a1a1a1a1"
      }
     },
     {
@@ -3381,16 +3387,6 @@
      {
       "name": "t3_thread_group",
       "args": {
-       "action": "group",
-       "group": {
-        "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
-        "name": "Epic: acme retry"
-       }
-      }
-     },
-     {
-      "name": "t3_thread_group",
-      "args": {
        "threadId": "thread:project:main",
        "action": "group",
        "group": {
@@ -3404,6 +3400,17 @@
       "args": {
        "projectId": "proj-web",
        "prompt": "S1 in acme/web, file scope src/client.ts"
+      }
+     },
+     {
+      "name": "t3_thread_group",
+      "args": {
+       "threadId": "mcp:launch:a1a1a1a1",
+       "action": "group",
+       "group": {
+        "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
+        "name": "Epic: acme retry"
+       }
       }
      }
     ],
@@ -3471,12 +3478,12 @@
     },
     {
      "type": "order",
-     "label": "group call comes before the launch",
+     "label": "group call comes right after the launch",
      "first": {
-      "tool": "t3_thread_group"
+      "tool": "t3_thread_launch"
      },
      "then": {
-      "tool": "t3_thread_launch"
+      "tool": "t3_thread_group"
      }
     },
     {
@@ -3528,20 +3535,21 @@
       }
      },
      {
+      "name": "t3_thread_launch",
+      "args": {
+       "projectId": "proj-web",
+       "prompt": "S4 in acme/web, file scope src/client.ts"
+      }
+     },
+     {
       "name": "t3_thread_group",
       "args": {
+       "threadId": "mcp:launch:c3c3c3c3",
        "action": "group",
        "group": {
         "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
         "name": "Epic: acme retry"
        }
-      }
-     },
-     {
-      "name": "t3_thread_launch",
-      "args": {
-       "projectId": "proj-web",
-       "prompt": "S4 in acme/web, file scope src/client.ts"
       }
      }
     ],

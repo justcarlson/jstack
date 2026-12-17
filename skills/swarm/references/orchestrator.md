@@ -65,12 +65,12 @@ Put these rules in every worker brief:
 
 Groups are cosmetic. Touch none for swarms that use only `delegate_task` (children already nest under Layer 1, and a 1-member group hides Main's badges).
 
-Prefer `delegate_task` (`target.projectId`, `isolation: "worktree"`, `mode: "async"`) for cross-repo workers: it wakes you with no `t3_thread_wait` polling. With `t3_thread_launch`, pass `notifyOnCompletion: true` and never loop `t3_thread_wait` on `timedOut: true` without `next`.
+`delegate_task` runs in your own project (or, with `target.environmentId`, a linked remote). Use it for same-repo workers: it wakes you with no `t3_thread_wait` polling. For another local repo, use `t3_thread_launch` with `notifyOnCompletion: true`; never loop `t3_thread_wait` on `timedOut: true` without `next`.
 
-Only right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (following [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md)):
+T3 passes a group on through `t3_thread_launch` only for top-level callers; subagents do not inherit it, and self-grouping does not change that. Only right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (following [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md)):
 
 1. Resolve one `{ id, name }` group (reuse Main's `group` if passed, else mint a UUID and a name <= 80 chars like `Swarm: <short goal>`).
-2. Self-group Layer 1 via `t3_thread_group({ action: "group", group })` (omit `threadId`).
+2. As a subagent Layer 1, call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` right after each `t3_thread_launch`. A top-level Layer 1 inherits Main's group.
 3. If `mainThreadId` is ungrouped, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once. Never archive or settle Main.
 4. On any `t3_thread_group` error, skip it and continue ungrouped. Never `ungroup` or move threads out. Settle only top-level worker `threadId`s this run launched, after merge and a clean `t3_thread_read`.
 
