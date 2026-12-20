@@ -222,8 +222,12 @@ const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
 const PLACEHOLDER_ONLY =
   /^(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|skipped|pending|manual|-+|\.{2,}|<[^>]+>)$/i;
+const LEADING_PLACEHOLDER =
+  /^(?:none|n\/a|na|tbd|todo|nil|untested|unverified|skipped|pending)(?:\s*[,;:.—–-]|$)/i;
 const UNEXECUTED_EVIDENCE =
-  /\b(?:not|never)\s+(?:run|executed|tested|verified|reproduced|applicable)\b|\bno\s+(?:repro|run|evidence|test)\b/i;
+  /\b(?:not|never|did\s+not|didn't|unable\s+to|could\s+not|couldn't)\s+(?:run|executed|tested|verified|reproduced|reproduce|applicable)\b|\bno\s+(?:repro|run|evidence|test|tests)\b/i;
+const SKIPPED_SUMMARY =
+  /^(?:[\w./-]+\s+){0,3}(?:was\s+|is\s+)?(?:skipped|pending|untested|unverified|omitted|deferred)(?:\s+[\w./-]+)?$/i;
 const BARE_REPRO_NONE =
   /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null|(?:not|never)\s+(?:run|executed|tested|verified|applicable)|no\s+(?:repro|run))(?:["'`)]*)(?=\s|$|[.,;)])/i;
 const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi;
@@ -234,7 +238,7 @@ const STATIC_LOC = /^(?:file:\/\/)?[^\s<>,"'`()]+(?::\d+|#L\d+)\b/;
 const SLACK = 3;
 
 function stripEvidenceWrap(raw: string): string {
-  return raw.trim().replace(/^[\s*"'`~_(\[|—–-]+/, "").replace(/[\s*"'`~_)\]|—–-]+$/, "").trim();
+  return raw.trim().replace(/^[\s*"'`~_(\[|—–-]+/, "").replace(/[\s*"'`~_)\]|—–.,;:!?-]+$/, "").trim();
 }
 
 function checkEvidence(id: string, claim: string) {
@@ -247,7 +251,14 @@ function checkEvidence(id: string, claim: string) {
       throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
     const val = stripEvidenceWrap(raw);
     const norm = val.replace(/[*_`~]/g, "").trim();
-    if (!/[A-Za-z0-9]/.test(norm) || PLACEHOLDER_ONLY.test(norm) || UNEXECUTED_EVIDENCE.test(norm) || !CONCRETE_EVIDENCE.test(val))
+    if (
+      !/[A-Za-z0-9]/.test(norm) ||
+      PLACEHOLDER_ONLY.test(norm) ||
+      LEADING_PLACEHOLDER.test(norm) ||
+      UNEXECUTED_EVIDENCE.test(norm) ||
+      SKIPPED_SUMMARY.test(norm) ||
+      !CONCRETE_EVIDENCE.test(val)
+    )
       throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
     hasRun = true;
   }
@@ -256,7 +267,12 @@ function checkEvidence(id: string, claim: string) {
     const raw = m[1].trim();
     const link = /^\[[^\]]*\]\(<?([^)>\s]+)>?\)/.exec(raw)?.[1];
     const target = stripEvidenceWrap(link ?? raw).replace(/[*_`~]/g, "").trim();
-    if (PLACEHOLDER_ONLY.test(target) || UNEXECUTED_EVIDENCE.test(target) || !STATIC_LOC.test(target))
+    if (
+      PLACEHOLDER_ONLY.test(target) ||
+      LEADING_PLACEHOLDER.test(target) ||
+      UNEXECUTED_EVIDENCE.test(target) ||
+      !STATIC_LOC.test(target)
+    )
       throw Error(`${id}: missing concrete evidence; include repro: <cmd/output>, evidence: <run>, or static-proof: <file:line>.`);
     hasStatic = true;
   }
@@ -323,13 +339,14 @@ function place(text: string) {
   return m ? { path: m[1], line: Number(m[2]), claim: claimOf(m[3]) } : undefined;
 }
 
-function parseReview(v: Record<string, any>) {
+function parseReview(v: Record<string, any>, stdinText?: string) {
   const reviewer = String(v.reviewer ?? "").trim(), file = v["review-file"], base = v.base;
   if (!file || !base || !reviewer || !/^[1-9]\d{0,2}$/.test(String(v.round ?? "")))
     throw Error("Provide --review-file --base --reviewer --round (a positive integer)");
   const round = Number(v.round), format = v.format ?? "markdown";
   if (format !== "markdown" && format !== "json") throw Error("Choose --format markdown or json.");
-  const text = readFileSync(file === "-" ? 0 : file, "utf8").replace(/\r\n/g, "\n");
+  const rawText = file === "-" ? (stdinText ?? readFileSync(0, "utf8")) : readFileSync(file, "utf8");
+  const text = rawText.replace(/\r\n/g, "\n");
   // Quoted examples inside code fences are not findings or verdicts.
   let fence = "";
   const lines = text.split("\n").filter((l) => {
@@ -397,13 +414,19 @@ function parseReview(v: Record<string, any>) {
           ...rows.map((r) => `| ${r.id} | ${cell(reviewer)} | ${round} | ${r.severity} | ${r.decision} | ${r.reason} |`),
           "",
         ].join("\n");
-  if (verdict === "APPROVE" && round > 1)
-    console.error(`Round ${round} approved with no new findings. Add the earlier rounds' rows before filing.`);
-  console.log(format === "json" ? JSON.stringify({ verdict, round, reviewer, findings: rows, markdown }) : markdown.trimEnd());
+  const stderr =
+    verdict === "APPROVE" && round > 1
+      ? `Round ${round} approved with no new findings. Add the earlier rounds' rows before filing.\n`
+      : "";
+  const stdout =
+    (format === "json" ? JSON.stringify({ verdict, round, reviewer, findings: rows, markdown }) : markdown.trimEnd()) +
+    "\n";
+  return { stdout, stderr };
 }
 
-function main() {
+function execute(args: string[], stdinText?: string) {
   const { values: v } = parseArgs({
+    args,
     options: {
       "parse-review": { type: "boolean" },
       "allow-pending-proof": { type: "boolean" },
@@ -429,7 +452,7 @@ function main() {
       paths: { type: "string", multiple: true },
     },
   });
-  if (v["parse-review"]) return parseReview(v);
+  if (v["parse-review"]) return parseReview(v, stdinText);
   if (v.mode !== "council" && v.mode !== "sol-loop")
     throw Error("Choose --mode council or sol-loop.");
   if (
@@ -508,15 +531,26 @@ function main() {
         ]
       : []),
   ].join("\n");
-  console.log(
-    JSON.stringify({ target: model, task, metadata: { ...scope, bytes: Buffer.byteLength(task) } }),
-  );
+  return {
+    stdout:
+      JSON.stringify({ target: model, task, metadata: { ...scope, bytes: Buffer.byteLength(task) } }) + "\n",
+    stderr: "",
+  };
 }
-try {
-  main();
-} catch (error) {
-  console.error(
-    error instanceof Error ? error.message.split("\n")[0] : "Review context unavailable",
-  );
-  process.exitCode = 1;
+
+export function runCli(args: string[], stdinText?: string): { status: number; stdout: string; stderr: string } {
+  try {
+    const out = execute(args, stdinText);
+    return { status: 0, stdout: out.stdout, stderr: out.stderr };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.split("\n")[0] : "Review context unavailable";
+    return { status: 1, stdout: "", stderr: msg + "\n" };
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const res = runCli(process.argv.slice(2));
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  process.exitCode = res.status;
 }

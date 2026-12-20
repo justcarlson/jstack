@@ -95,7 +95,7 @@ jobs:
               uv venv --python "$(command -v python3)" "$venv"
               uv pip install --python "$venv/bin/python" pytest==9.0.1 pytest-xdist==3.8.0 pyyaml==6.0.3
             fi
-            "$venv/bin/pytest" -n 4 --dist worksteal -q tests/
+            "$venv/bin/pytest" -n 4 --dist worksteal -p no:cacheprovider -q tests/
           }
 
           lane_static_and_gitleaks() {
