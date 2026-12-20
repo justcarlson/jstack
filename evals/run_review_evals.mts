@@ -1,6 +1,6 @@
 // Run both review contracts from clean, dependency-free copies of the installed skills.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -277,51 +277,60 @@ try {
     parse("S1 [should] src/app.py:4, near the hunk, repro: pytest\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").status,
     0,
   );
-  const refuse = (text: string, pattern: RegExp, ...extra: string[]) => {
-    const r = parse(text, ...extra);
+  const parseAsync = (text: string, ...extra: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise, reject) => {
+      const child = spawn(
+        process.execPath,
+        [script, "--parse-review", "--review-file", "-", "--base", "fixture-base", "--reviewer", "opus", "--round", "1", ...extra],
+        { cwd: repo },
+      );
+      let stdout = "", stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("error", reject);
+      child.on("close", (status) => resolvePromise({ status, stdout, stderr }));
+      child.stdin.end(text);
+    });
+  const refuse = async (text: string, pattern: RegExp, ...extra: string[]) => {
+    const r = await parseAsync(text, ...extra);
     assert.equal(r.status, 1, text);
     assert.match(r.stderr, pattern, text);
   };
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\n", /Missing a final VERDICT/);
-  refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/);
-  refuse("S1 [nit] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
-  refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/);
-  refuse("S1 [should] src/app.py:12, claim, repro: none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, repro none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, missing guard, repro:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, missing guard, evidence:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, repro: TBD\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, evidence: n/a\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/);
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Accepted");
-  // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
-  refuse("S1 [should] wrong/dir/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] /etc/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
-  assert.equal(
-    parse("S1 [should] app.py:10, bare name, static-proof: src/app.py:10\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").status,
-    0,
-  );
-  // A deleted file is grounded in its old lines, not the first few.
-  assert.equal(
-    parse("D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n", "--decision", "D1=Accepted:fixed").status,
-    0,
-  );
-  refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/);
-  // Quoted examples in code fences are not verdicts or findings.
-  const fenced = parse(
-    "Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n",
-  );
-  assert.equal(fenced.status, 0, fenced.stderr);
-  assert.match(fenced.stdout, /No findings\./);
-  refuse("S1 [should] README.md:1, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] src/app.py:99, claim, repro: x\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:0, claim, repro: x\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/);
-  refuse("VERDICT: CHANGES\n", /needs at least one finding/);
-  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x");
-  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined");
+  await Promise.all([
+    refuse("S1 [should] src/app.py:12, claim, repro: pytest\n", /Missing a final VERDICT/),
+    refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/),
+    refuse("S1 [nit] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/),
+    refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/),
+    refuse("S1 [should] src/app.py:12, claim, repro: none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim, repro none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, missing guard, repro:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, missing guard, evidence:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim, repro: TBD\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim, evidence: n/a\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x"),
+    refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/),
+    refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Accepted"),
+    // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
+    refuse("S1 [should] wrong/dir/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/),
+    refuse("S1 [should] /etc/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/),
+    refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/),
+    refuse("S1 [should] README.md:1, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/),
+    refuse("S1 [should] src/app.py:99, claim, repro: x\nVERDICT: CHANGES\n", /not within/),
+    refuse("S1 [should] src/app.py:0, claim, repro: x\nVERDICT: CHANGES\n", /not within/),
+    refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/),
+    refuse("VERDICT: CHANGES\n", /needs at least one finding/),
+    refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x"),
+    refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined"),
+    parseAsync("S1 [should] app.py:10, bare name, static-proof: src/app.py:10\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").then((r) => assert.equal(r.status, 0)),
+    // A deleted file is grounded in its old lines, not the first few.
+    parseAsync("D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n", "--decision", "D1=Accepted:fixed").then((r) => assert.equal(r.status, 0)),
+    // Quoted examples in code fences are not verdicts or findings.
+    parseAsync("Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n").then((r) => {
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /No findings\./);
+    }),
+  ]);
   console.log(
     "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files, stale proof and review ledger parsing",
   );

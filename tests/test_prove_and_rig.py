@@ -49,7 +49,7 @@ FAKE_CGNAT = "100" + ".101.102.103"
 
 def cli(script: Path, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run([sys.executable, "-I", str(script), *map(str, args)], cwd=cwd, env=merged, capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, "-I", "-S", str(script), *map(str, args)], cwd=cwd, env=merged, capture_output=True, text=True, check=False)
 
 
 # proof-pack ---------------------------------------------------------------
