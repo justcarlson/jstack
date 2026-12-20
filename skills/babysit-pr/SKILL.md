@@ -73,20 +73,20 @@ message. Never post or say "still waiting".
 
 ### Merge
 
-When `proof-pack.py verify`, `check-pr-body.py` and cross-family `APPROVE`
-pass on the final HEAD, enable auto-merge so the PR merges as soon as CI turns
-green: `gh pr merge --squash --auto`, or in T3 Code `pull_request_merge` with
-`method: "squash"`, `expectedHeadSha` (the head you proved) and `auto: true`.
-A push voids proof: prove again. With merge authority (the user asked, or you
-own the repo and `rules/AGENTS.md` allows it), merge with
-`gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub. Callers
-without merge authority, such as `full-stop` and Layer-2 workers, never merge:
-report the PR ready.
+With merge authority (the user asked, or you own the repo and `rules/AGENTS.md`
+allows it), once every non-CI gate passes on the final HEAD (`proof-pack.py
+verify`, `check-pr-body.py`, cross-family `APPROVE`, completed bot reviews,
+resolved threads, no blocking human review — leaving only required CI pending),
+enable auto-merge: `gh pr merge --squash --auto`, or in T3 Code
+`pull_request_merge` with `method: "squash"`, `expectedHeadSha` and
+`auto: true`. Disable auto-merge (`gh pr merge --disable-auto`) before pushing
+any later commit. A push voids proof: prove again. When ready, merge with
+`gh pr merge --squash`. Without merge authority (`full-stop`, Layer-2 workers),
+never merge or set auto-merge: report the PR ready.
 
-For a stack, pass `stack: true` to merge the PR and every layer below it:
-prove each layer's head first. `auto: true` merges on green checks, including
-after a later push. It does not run `proof-pack.py verify`: prove again after
-every push, and do not set `auto` until you have.
+For a stack, pass `stack: true` to merge all layers: prove each layer's head
+first. `auto: true` does not run `proof-pack.py verify`; disable it before any
+push and never set it until all non-CI gates pass on the proved head.
 
 ## GitHub rate limits
 

@@ -130,6 +130,17 @@ const outside = (root: string, path: string) => {
   return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
 };
 
+const PROOF_LOCK = /^\.(?:pack|exec|label-[0-9a-f]{12})\.lock$/;
+const PROOF_STAGING = /^(?:\.tmp-\d+-[A-Za-z0-9_-]+\.log|\.pack\.[A-Za-z0-9_-]+\.tmp)$/;
+
+function isPendingProofPath(dir: string, full: string): boolean {
+  const rel = relative(dir, full);
+  if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return false;
+  if (PROOF_STAGING.test(rel)) return true;
+  const parts = rel.split(sep);
+  return parts.length === 2 && parts[0] === "logs" && parts[1].endsWith(".log") && !parts[1].startsWith(".");
+}
+
 function clean(root: string, proof: string, head: string, allowPendingProof: boolean) {
   if (basename(proof) !== "pack.json") throw Error("Expected a proof pack.json.");
   const pack = JSON.parse(readFileSync(proof, "utf8"));
@@ -143,11 +154,20 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
   const allowDir = dir !== root && !outside(root, dir);
   if (allowDir) {
     allowed.add(proof);
-    const lock = resolve(dir, ".pack.lock");
-    if (existsSync(lock) && realpathSync(lock) === lock) allowed.add(lock);
-    for (const entry of [...pack.steps, ...pack.artifacts]) {
+    for (const entry of [
+      ...(pack.steps ?? []),
+      ...(pack.artifacts ?? []),
+      ...(pack.replays ?? []),
+    ]) {
       const file = resolve(dirname(dir), entry.log ?? entry.path);
       if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file);
+    }
+    for (const mut of pack.mutations ?? []) {
+      for (const key of ["planted_log", "restored_log"]) {
+        if (!mut[key]) continue;
+        const file = resolve(dirname(dir), mut[key]);
+        if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file);
+      }
     }
   }
   for (const row of git(
@@ -159,13 +179,18 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
   ).split("\0")) {
     if (!row) continue;
     const full = resolve(root, row.slice(3));
+    const relToDir = allowDir ? relative(dir, full) : "";
+    const isLock =
+      allowDir &&
+      PROOF_LOCK.test(relToDir) &&
+      existsSync(full) &&
+      realpathSync(full) === full;
     const pendingInProof =
       allowPendingProof &&
       allowDir &&
-      row.startsWith("?? ") &&
-      !outside(dir, full) &&
-      (!existsSync(full) || !outside(dir, realpathSync(full)));
-    if (!(row.startsWith("?? ") && (allowed.has(full) || pendingInProof)))
+      isPendingProofPath(dir, full) &&
+      (!existsSync(full) || realpathSync(full) === full);
+    if (!(row.startsWith("?? ") && (allowed.has(full) || isLock || pendingInProof)))
       throw Error("Uncommitted work. Use the manual brief with untracked paths.");
   }
 }
@@ -401,6 +426,8 @@ function main() {
   git("merge-base", "--is-ancestor", previous, head);
   const proof = realpathSync(v.proof);
   const allowPendingProof = Boolean(v["allow-pending-proof"]);
+  if (allowPendingProof && (v.previous || v.ledger))
+    throw Error("--allow-pending-proof is only allowed on Round 1 (without --previous or --ledger).");
   clean(root, proof, head, allowPendingProof);
   const scope = summary(previous, head, paths);
   if (!scope.files) throw Error("Review scope contains no changes.");

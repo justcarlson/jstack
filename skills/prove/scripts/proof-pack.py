@@ -50,6 +50,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -292,6 +293,41 @@ class Pack:
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
+    @contextlib.contextmanager
+    def exec_lock(self, exclusive: bool = False) -> Iterator[None]:
+        """Coordinate active runs/replays (LOCK_SH) against mutations and verify (LOCK_EX)."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        with (self.dir / ".exec.lock").open("a+") as fh:
+            fcntl.flock(fh.fileno(), mode)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    @contextlib.contextmanager
+    def try_exec_lock(self) -> Iterator[None]:
+        """Acquire exclusive execution lock without blocking; raises BlockingIOError if busy."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with (self.dir / ".exec.lock").open("a+") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    @contextlib.contextmanager
+    def label_lock(self, label: str) -> Iterator[None]:
+        """Reject overlapping concurrent runs that share the same step label."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(label.encode("utf-8")).hexdigest()[:12]
+        with (self.dir / f".label-{digest}.lock").open("a+") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
     def next_number(self, prefix: str, key: str) -> int:
         max_n = len(self.data.get(key, []))
         for rec in self.data.get(key, []):
@@ -318,6 +354,7 @@ def cmd_init(args: argparse.Namespace, pack: Pack) -> int:
         visibility = args.visibility if args.visibility != "auto" else detect_visibility(args.repo)
         pack.data = {
             "schema": SCHEMA,
+            "generation": uuid.uuid4().hex,
             "task": redact_text(args.task),
             "created": now(),
             "head_sha": git_head(args.repo, args.head),
@@ -627,35 +664,64 @@ def command_argv(raw: list[str], name: str) -> list[str] | None:
     return argv
 
 
-def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
+def begin_generation(pack: Pack) -> str:
+    """Read current packet generation and clear any stale verified stamp under the pack lock."""
     with pack.lock():
+        data = pack.load()
+        generation = data.get("generation", "")
+        if "verified_head_sha" in data or "verified_tree_hash" in data:
+            clear_verified(data)
+            pack.save()
+    return generation
+
+
+def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
+    if not pack.file.exists():
         pack.load()
     argv = command_argv(args.cmd, "run")
     if argv is None:
         return 2
-    label = args.label or re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:40] or "step"
-    head = git_head(args.repo, args.head)
-    rec, text = capture(argv, args.cwd, args.timeout)
-    rec["head_sha"] = head
-    tmp = stage_output(pack, text)
-    try:
-        with pack.lock():
-            data = pack.load()
-            seq, log_path = next_log_target(pack, data, "steps", "s", "", label)
-            rec.update(commit_log(pack, tmp, log_path))
-            tmp = None
-            step = {"id": f"s{seq}", "label": label, "level": args.level, **rec, "allow_empty": bool(args.allow_empty)}
-            if args.expect_fail:
-                step["expect_fail"] = True
-            data.setdefault("steps", []).append(step)
-            if head and not args.expect_fail:
-                data["head_sha"] = head
-            clear_verified(pack.data)
-            pack.save()
-    finally:
-        if tmp is not None:
-            with contextlib.suppress(OSError):
-                tmp.unlink()
+    if args.label:
+        label = args.label
+    else:
+        base = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:32] or "step"
+        label = f"{base}-{hashlib.sha256(json.dumps(argv).encode()).hexdigest()[:6]}" if len(argv) > 1 else base
+    with pack.exec_lock(exclusive=False):
+        try:
+            label_guard = pack.label_lock(label)
+            label_guard.__enter__()
+        except BlockingIOError:
+            print(f"error: another run with label {label!r} is already in progress; pass distinct --label values", file=sys.stderr)
+            return 2
+        try:
+            generation = begin_generation(pack)
+            head = git_head(args.repo, args.head)
+            rec, text = capture(argv, args.cwd, args.timeout)
+            rec["head_sha"] = head
+            tmp = stage_output(pack, text)
+            try:
+                with pack.lock():
+                    data = pack.load()
+                    if data.get("generation", "") != generation:
+                        print("error: packet was re-initialized while run was in progress; discarding stale result", file=sys.stderr)
+                        return 1
+                    seq, log_path = next_log_target(pack, data, "steps", "s", "", label)
+                    rec.update(commit_log(pack, tmp, log_path))
+                    tmp = None
+                    step = {"id": f"s{seq}", "label": label, "level": args.level, **rec, "allow_empty": bool(args.allow_empty)}
+                    if args.expect_fail:
+                        step["expect_fail"] = True
+                    data.setdefault("steps", []).append(step)
+                    if head and not args.expect_fail:
+                        data["head_sha"] = head
+                    clear_verified(pack.data)
+                    pack.save()
+            finally:
+                if tmp is not None:
+                    with contextlib.suppress(OSError):
+                        tmp.unlink()
+        finally:
+            label_guard.__exit__(None, None, None)
     head, code = step["head_sha"], step["exit_code"]
     # --expect-fail wants a real failure: a timeout or a missing command is not one.
     reproduced = bool(args.expect_fail) and failed_for_real(step)
@@ -687,7 +753,7 @@ def in_repo(repo: Path, arg: str) -> bool:
 
 
 def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
-    with pack.lock():
+    if not pack.file.exists():
         pack.load()
     argv = command_argv(args.cmd, "replay")
     if argv is None:
@@ -704,45 +770,50 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    head = git_head(args.repo, args.head)
-    with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
-        tar = Path(tmp) / "tree.tar"
-        tree = Path(tmp) / "tree"
+    with pack.exec_lock(exclusive=False):
+        generation = begin_generation(pack)
+        head = git_head(args.repo, args.head)
+        with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
+            tar = Path(tmp) / "tree.tar"
+            tree = Path(tmp) / "tree"
+            try:
+                git_out(args.repo, "archive", "--format=tar", "-o", str(tar), commit)
+            except RuntimeError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            with tarfile.open(tar) as archive:
+                archive.extractall(tree, filter="data")
+            for rel in overlays:
+                dest = tree / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(args.repo / rel, dest)
+            paths = [a.partition("::")[0] for a in argv[1:] if not a.startswith("-")]
+            missing = [p for p in paths if in_repo(args.repo, p) and not (tree / p).exists()]
+            if missing:
+                print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
+                return 2
+            rec, text = capture(argv, tree, args.timeout)
+        rec["head_sha"] = head
+        if NEEDS_GIT.search(text):
+            rec["needs_git"] = True
+        tmp_log = stage_output(pack, text)
         try:
-            git_out(args.repo, "archive", "--format=tar", "-o", str(tar), commit)
-        except RuntimeError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-        with tarfile.open(tar) as archive:
-            archive.extractall(tree, filter="data")
-        for rel in overlays:
-            dest = tree / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(args.repo / rel, dest)
-        paths = [a.partition("::")[0] for a in argv[1:] if not a.startswith("-")]
-        missing = [p for p in paths if in_repo(args.repo, p) and not (tree / p).exists()]
-        if missing:
-            print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
-            return 2
-        rec, text = capture(argv, tree, args.timeout)
-    rec["head_sha"] = head
-    if NEEDS_GIT.search(text):
-        rec["needs_git"] = True
-    tmp_log = stage_output(pack, text)
-    try:
-        with pack.lock():
-            data = pack.load()
-            seq, log_path = next_log_target(pack, data, "replays", "r", "r", f"replay-{commit[:12]}")
-            rec.update(commit_log(pack, tmp_log, log_path))
-            tmp_log = None
-            rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
-            data.setdefault("replays", []).append(rec)
-            clear_verified(pack.data)
-            pack.save()
-    finally:
-        if tmp_log is not None:
-            with contextlib.suppress(OSError):
-                tmp_log.unlink()
+            with pack.lock():
+                data = pack.load()
+                if data.get("generation", "") != generation:
+                    print("error: packet was re-initialized while replay was in progress; discarding stale result", file=sys.stderr)
+                    return 1
+                seq, log_path = next_log_target(pack, data, "replays", "r", "r", f"replay-{commit[:12]}")
+                rec.update(commit_log(pack, tmp_log, log_path))
+                tmp_log = None
+                rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
+                data.setdefault("replays", []).append(rec)
+                clear_verified(pack.data)
+                pack.save()
+        finally:
+            if tmp_log is not None:
+                with contextlib.suppress(OSError):
+                    tmp_log.unlink()
     sys.stdout.write(text)
     if rec.get("needs_git"):
         print("error: the check needs git history, which a replay copy does not have; it cannot replay", file=sys.stderr)
@@ -753,7 +824,9 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
 
 def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
     """Plant a bug, prove the check goes red, restore the exact bytes, prove it goes green."""
-    with pack.lock():
+    if not pack.file.exists():
+        pack.load()
+    with pack.exec_lock(exclusive=True), pack.lock():
         data = pack.load()
         argv = command_argv(args.cmd, "mutation")
         if argv is None:
@@ -1319,40 +1392,58 @@ def markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
-    with pack.lock():
-        report = evaluate(pack, args)
-        # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
-        # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
-        stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
-        before = dict(pack.data)
-        for key in ("verified_head_sha", "verified_tree_hash"):
-            pack.data.pop(key, None)
-        pack.data.update({k: v for k, v in stamp.items() if v})
-        if stamp:
-            pack.data["head_sha"] = report["head"]
-        if pack.data != before:
-            pack.save()
-    if args.markdown:
+def print_verify_report(report: dict, as_markdown: bool) -> None:
+    if as_markdown:
         sys.stdout.write(markdown(report))
-    else:
-        print(f"task: {report['task']}")
-        print(f"head: {short(report['head'])}  level: {report['reached'] or 'none'} reached, {report['required']} required")
-        for row in report["rows"]:
-            print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['id']} {row['level']} {cell(row['what'], 60)}: {row['result']}")
-        if report.get("justification"):
-            print(f"test justification: {report['justification']}")
-        if report.get("mix"):
-            print(f"diff mix: {mix_line(report['mix'])}")
-        if report.get("review"):
-            print(f"review churn: {review_line(report['review'])}")
-        for block in report["blocked"]:
-            print(f"blocked {block['id']}: {block['surface']} ({block.get('class')})")
-        for warning in report.get("warnings", []):
-            print(warning)
-        for failure in report["failures"]:
-            print(f"error: {failure}", file=sys.stderr)
-        print("verified" if report["ok"] else "NOT verified")
+        return
+    print(f"task: {report['task']}")
+    print(f"head: {short(report['head'])}  level: {report['reached'] or 'none'} reached, {report['required']} required")
+    for row in report["rows"]:
+        print(f"{'ok  ' if row['ok'] else 'FAIL'} {row['id']} {row['level']} {cell(row['what'], 60)}: {row['result']}")
+    if report.get("justification"):
+        print(f"test justification: {report['justification']}")
+    if report.get("mix"):
+        print(f"diff mix: {mix_line(report['mix'])}")
+    if report.get("review"):
+        print(f"review churn: {review_line(report['review'])}")
+    for block in report["blocked"]:
+        print(f"blocked {block['id']}: {block['surface']} ({block.get('class')})")
+    for warning in report.get("warnings", []):
+        print(warning)
+    for failure in report["failures"]:
+        print(f"error: {failure}", file=sys.stderr)
+    print("verified" if report["ok"] else "NOT verified")
+
+
+def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
+    if not pack.file.exists():
+        pack.load()
+    try:
+        exec_guard = pack.try_exec_lock()
+        exec_guard.__enter__()
+    except BlockingIOError:
+        begin_generation(pack)
+        print("error: active proof-pack run, replay, or mutation is still in progress", file=sys.stderr)
+        if not args.markdown:
+            print("NOT verified")
+        return 1
+    try:
+        with pack.lock():
+            report = evaluate(pack, args)
+            # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
+            # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
+            stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
+            before = dict(pack.data)
+            for key in ("verified_head_sha", "verified_tree_hash"):
+                pack.data.pop(key, None)
+            pack.data.update({k: v for k, v in stamp.items() if v})
+            if stamp:
+                pack.data["head_sha"] = report["head"]
+            if pack.data != before:
+                pack.save()
+    finally:
+        exec_guard.__exit__(None, None, None)
+    print_verify_report(report, args.markdown)
     return 0 if report["ok"] else 1
 
 
@@ -1444,22 +1535,46 @@ class SelfTest:
 
     def concurrent(self) -> None:
         script = Path(__file__).resolve()
-        labels = ["conc-a", "conc-b", "conc-c"]
-        before = len(json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8")).get("steps", []))
-        procs = [
-            subprocess.Popen(
-                [
-                    sys.executable, str(script), "run", "--repo", str(self.repo), "--dir", str(self.repo / ".proof"),
-                    "--label", label, "--cwd", str(self.repo), "--", sys.executable, "-c",
-                    f"import time; time.sleep(0.4); print({label!r})",
-                ],
+
+        def spawn(pack_dir: Path, *cmd: str) -> subprocess.Popen[str]:
+            return subprocess.Popen(
+                [sys.executable, str(script), *cmd[:1], "--repo", str(self.repo), "--dir", str(pack_dir), *cmd[1:]],
                 cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            for label in labels
-        ]
-        for proc in procs:
-            proc.communicate(timeout=30)
-        self.expect("three concurrent runs exit 0", all(proc.returncode == 0 for proc in procs))
+
+        def wait_file(path: Path, timeout: float = 10.0) -> bool:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if path.exists():
+                    return True
+                time.sleep(0.02)
+            return False
+
+        # 1. Real synchronization barrier: fails if command execution were serialized under a lock.
+        labels = ["conc-a", "conc-b", "conc-c"]
+        before = len(json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8")).get("steps", []))
+        with tempfile.TemporaryDirectory(prefix="proof-barrier-") as btmp:
+            bdir = Path(btmp)
+            barrier_code = (
+                "import pathlib, sys, time\n"
+                "d, name, n = pathlib.Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])\n"
+                "(d / f'{name}.ready').write_text('1')\n"
+                "end = time.monotonic() + 10\n"
+                "while len(list(d.glob('*.ready'))) < n:\n"
+                "  if time.monotonic() > end: raise SystemExit(9)\n"
+                "  time.sleep(0.02)\n"
+                "print(name)\n"
+            )
+            procs = [
+                spawn(
+                    self.repo / ".proof", "run", "--label", label, "--cwd", str(self.repo), "--",
+                    sys.executable, "-c", barrier_code, str(bdir), label, str(len(labels)),
+                )
+                for label in labels
+            ]
+            for proc in procs:
+                proc.communicate(timeout=30)
+        self.expect("three concurrent runs overlap at barrier and exit 0", all(proc.returncode == 0 for proc in procs))
         data = json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8"))
         steps = [step for step in data.get("steps", []) if step.get("label") in labels]
         logs = {step.get("log") for step in steps}
@@ -1474,7 +1589,61 @@ class SelfTest:
                 for step in steps
             ),
         )
-        self.expect("verify passes after concurrent runs and ignores .pack.lock", self.pp("verify")[0] == 0)
+        self.expect("verify passes after concurrent runs and ignores lock files", self.pp("verify")[0] == 0)
+
+        # 2. Verify blocks while a run is active, duplicate overlapping labels fail, generation rejects stale writes,
+        # mutation excludes active runs, and distinct unlabeled commands keep distinct default labels.
+        iso = self.repo / ".proof-conc"
+        with tempfile.TemporaryDirectory(prefix="proof-gate-") as gtmp:
+            gdir = Path(gtmp)
+            init_p = spawn(iso, "init", "--task", "conc", "--level", "L1", "--visibility", "public")
+            init_p.communicate(timeout=15)
+            started, release = gdir / "started", gdir / "release"
+            hold_code = (
+                "import pathlib, sys, time\n"
+                "s, r, app = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])\n"
+                "s.write_text('1')\n"
+                "end = time.monotonic() + 10\n"
+                "while not r.exists():\n"
+                "  if time.monotonic() > end: raise SystemExit(9)\n"
+                "  time.sleep(0.02)\n"
+                "assert 'VALUE = 1' in app.read_text()\n"
+                "print('held')\n"
+            )
+            bg = spawn(iso, "run", "--label", "hold", "--cwd", str(self.repo), "--", sys.executable, "-c", hold_code, str(started), str(release), str(self.app))
+            got_start = wait_file(started)
+            ver_active = spawn(iso, "verify")
+            ver_active.communicate(timeout=15)
+            dup = spawn(iso, "run", "--label", "hold", "--cwd", str(self.repo), "--", sys.executable, "-c", "print('dup')")
+            dup.communicate(timeout=15)
+            mut = spawn(iso, "mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE = 2", "--label", "excl", "--", *self.check)
+            time.sleep(0.15)
+            self.expect("mutation waits while a run holds the checkout", mut.poll() is None and "VALUE = 1" in self.app.read_text())
+            release.write_text("go")
+            bg.communicate(timeout=30)
+            mut.communicate(timeout=30)
+            self.expect("verify refuses while a run is active and duplicate overlapping label is rejected", got_start and ver_active.returncode == 1 and dup.returncode == 2 and bg.returncode == 0 and mut.returncode == 0)
+
+            # Stale generation rejected after init --force.
+            s2, r2 = gdir / "s2", gdir / "r2"
+            stale = spawn(iso, "run", "--label", "gen", "--cwd", str(self.repo), "--", sys.executable, "-c", hold_code, str(s2), str(r2), str(self.app))
+            got_s2 = wait_file(s2)
+            reinit = spawn(iso, "init", "--force", "--task", "fresh", "--level", "L1", "--visibility", "public")
+            reinit.communicate(timeout=15)
+            r2.write_text("go")
+            stale.communicate(timeout=30)
+            fresh_data = json.loads((iso / "pack.json").read_text(encoding="utf-8"))
+            self.expect("init --force generation discards stale in-flight run", got_s2 and reinit.returncode == 0 and stale.returncode == 1 and not fresh_data.get("steps"))
+
+            # Unlabeled sh commands with different args get distinct default labels so a pass cannot hide a failure.
+            p_fail = spawn(iso, "run", "--cwd", str(self.repo), "--", "sh", "-c", "echo fail; exit 3")
+            p_ok = spawn(iso, "run", "--cwd", str(self.repo), "--", "sh", "-c", "echo ok")
+            p_fail.communicate(timeout=15)
+            p_ok.communicate(timeout=15)
+            ver_unlabeled = spawn(iso, "verify")
+            ver_unlabeled.communicate(timeout=15)
+            self.expect("unlabeled distinct commands get distinct labels and preserve failures", p_fail.returncode == 3 and p_ok.returncode == 0 and ver_unlabeled.returncode == 1)
+        shutil.rmtree(iso, ignore_errors=True)
 
     def mutating(self) -> None:
         def mutate(label: str, replace: str, *extra: str, find: str = "VALUE = 1") -> int:

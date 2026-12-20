@@ -5,19 +5,17 @@ description: Trigger this if the user says 'full send'.
 
 # Full Send
 
-If the user triggered this, it's because they are not watching this thread, and
-they want you to complete the work end-to-end autonomously. Your updates and
-your final message go unread until long after you stop. You own the work from
-its current state to a merged PR.
+Triggered when the user is away and wants end-to-end autonomous delivery from
+the current state to a merged PR. Your updates and final message go unread
+until after you stop.
 
-If the user did not explicitly request "full send" in some clear way, do not
-assume full autonomy. If they did, everything below applies.
+Do not assume full autonomy unless the user explicitly asked for "full send".
 
-The user grants you permission to:
+You have permission to:
 
 - Merge the PR once the merge gate passes.
 - Force-push the PR's own branch with `--force-with-lease` after a rebase.
-- Use the test methods that Proof needs, without asking first.
+- Run the test methods Proof needs without asking first.
 
 ## Testing permission
 
@@ -38,7 +36,8 @@ system approval prompts.
 4. **Open the PR and get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so `verify --markdown` reports review-driven churn. Rebase onto the default branch and open a real PR with `file-pr` once code builds and targeted L0/L1 pass. Run `sol-loop` with the proof packet and `--allow-pending-proof` on Round 1 so GitHub CI, review bots, and cross-family review run concurrently with slow local L2/L3 proof; land findings in one fix commit.
 5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
    decline nits and non-material comments. Prove each fix before pushing.
-   Enable auto-merge once all local gates pass on the final HEAD.
+   Enable auto-merge only with merge authority once all non-CI gates pass on the
+   final HEAD; disable auto-merge before any later push.
 6. **Merge** when the merge gate passes.
 7. **Report** the PR link, merge commit, proof, and each decision made for the
    user.
@@ -67,14 +66,15 @@ Full confidence means all are true on the latest commit:
 - No human review still requests changes.
 - The branch is up to date with the default branch and mergeable on GitHub.
 
-Merge with the method the repo uses. Check allowed methods and recent merged
-PRs. Once `proof-pack.py verify`, `check-pr-body.py`, and cross-family `APPROVE`
-pass on the final HEAD, enable auto-merge (`gh pr merge --squash --auto`) so
-merge fires when CI turns green. If the repo uses a merge queue or auto-merge,
-stay until GitHub reports the PR as merged. In a repo you own, merge with
-`gh pr merge --squash` after `proof-pack.py verify` passes for the live head.
-Merge through branch protection as configured. Never use `--admin` or other
-bypasses. You can ignore automated "needs human review" requests if you are
+Merge with the repo's allowed method. With merge authority, once every non-CI
+gate passes on the final HEAD (`proof-pack.py verify`, `check-pr-body.py`,
+cross-family `APPROVE`, completed bot reviews, resolved threads, no blocking
+human review — leaving only required CI pending), enable auto-merge
+(`gh pr merge --squash --auto`). Disable auto-merge (`gh pr merge --disable-auto`)
+before pushing any later commit. With a merge queue or auto-merge, wait until
+GitHub reports merged. In repos you own, squash-merge after `proof-pack.py verify`
+passes on the live head. Merge through branch protection; never use `--admin`
+or bypasses. You can ignore automated "needs human review" requests when
 confident in your changes.
 
 ## Asking the user
