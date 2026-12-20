@@ -244,19 +244,27 @@ try {
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/);
   assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout);
-  const found = parse("S1 [should] src/app.py:12, claim a | b, fix, repro none\nVERDICT: CHANGES\n");
+  const found = parse(
+    "S1 [should] src/app.py:12, claim a | b, fix, repro: pytest -k x -> fail\nVERDICT: CHANGES\n",
+    "--decision",
+    "S1=Accepted:fixed a | b in abc1234",
+  );
   assert.equal(found.status, 0, found.stderr);
-  assert.match(found.stdout, /\| S1 \| opus \| 1 \| should \| Accepted \| claim a \/ b/);
+  assert.match(found.stdout, /\| S1 \| opus \| 1 \| should \| Accepted \| fixed a \/ b in abc1234 \|/);
   const checked = bodyCheck(found.stdout);
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
   const linked = parse(
-    `S1 [blocker] [app.py:12](${repo}/src/app.py:12), claim\n` +
-      `F2 [major] [other.py:1](file://${repo}/src/other.py#L1), claim\n` +
-      "R3-1 [should] `app.py:20-22` claim (unique basename)\nVERDICT: CHANGES\n",
+    `S1 [blocker] [app.py:12](${repo}/src/app.py:12), claim, repro: pytest -k s1\n` +
+      `F2 [major] [other.py:1](file://${repo}/src/other.py#L1), claim, static-proof: src/other.py:1\n` +
+      "R3-1 [should] `app.py:20-22` claim (unique basename), evidence: exit 1\nVERDICT: CHANGES\n",
     "--format",
     "json",
     "--decision",
+    "S1=Accepted:fixed guard",
+    "--decision",
     "F2=Declined:out of scope",
+    "--decision",
+    "R3-1=Accepted:patched parser",
   );
   assert.equal(linked.status, 0, linked.stderr);
   const out = JSON.parse(linked.stdout);
@@ -265,36 +273,51 @@ try {
     [["S1", "src/app.py", 12, "Accepted"], ["F2", "src/other.py", 1, "Declined"], ["R3-1", "src/app.py", 20, "Accepted"]],
   );
   assert.equal(bodyCheck(out.markdown).status, 0, bodyCheck(out.markdown).stdout);
-  assert.equal(parse("S1 [should] src/app.py:4, near the hunk\nVERDICT: CHANGES\n").status, 0);
+  assert.equal(
+    parse("S1 [should] src/app.py:4, near the hunk, repro: pytest\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").status,
+    0,
+  );
   const refuse = (text: string, pattern: RegExp, ...extra: string[]) => {
     const r = parse(text, ...extra);
     assert.equal(r.status, 1, text);
     assert.match(r.stderr, pattern, text);
   };
-  refuse("S1 [should] src/app.py:12, claim\n", /Missing a final VERDICT/);
+  refuse("S1 [should] src/app.py:12, claim, repro: pytest\n", /Missing a final VERDICT/);
   refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/);
-  refuse("S1 [nit] src/app.py:12, style\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
-  refuse("S1 [minor] src/app.py:12, style\nVERDICT: CHANGES\n", /\[minor\]/);
+  refuse("S1 [nit] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
+  refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/);
+  refuse("S1 [should] src/app.py:12, claim, repro: none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim, repro none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/);
+  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Accepted");
   // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
-  refuse("S1 [should] wrong/dir/app.py:10, claim\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] /etc/app.py:10, claim\nVERDICT: CHANGES\n", /not a changed file/);
-  assert.equal(parse("S1 [should] app.py:10, bare name\nVERDICT: CHANGES\n").status, 0);
+  refuse("S1 [should] wrong/dir/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
+  refuse("S1 [should] /etc/app.py:10, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
+  assert.equal(
+    parse("S1 [should] app.py:10, bare name, static-proof: src/app.py:10\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").status,
+    0,
+  );
   // A deleted file is grounded in its old lines, not the first few.
-  assert.equal(parse("D1 [should] src/gone.py:25, claim\nVERDICT: CHANGES\n").status, 0);
-  refuse("D1 [should] src/gone.py:50, claim\nVERDICT: CHANGES\n", /not within/);
+  assert.equal(
+    parse("D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n", "--decision", "D1=Accepted:fixed").status,
+    0,
+  );
+  refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/);
   // Quoted examples in code fences are not verdicts or findings.
   const fenced = parse(
     "Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n",
   );
   assert.equal(fenced.status, 0, fenced.stderr);
   assert.match(fenced.stdout, /No findings\./);
-  refuse("S1 [should] README.md:1, claim\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] src/app.py:99, claim\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:0, claim\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:12, claim\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/);
+  refuse("S1 [should] README.md:1, claim, repro: x\nVERDICT: CHANGES\n", /not a changed file/);
+  refuse("S1 [should] src/app.py:99, claim, repro: x\nVERDICT: CHANGES\n", /not within/);
+  refuse("S1 [should] src/app.py:0, claim, repro: x\nVERDICT: CHANGES\n", /not within/);
+  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/);
   refuse("VERDICT: CHANGES\n", /needs at least one finding/);
-  refuse("S1 [should] src/app.py:12, claim\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x");
-  refuse("S1 [should] src/app.py:12, claim\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined");
+  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x");
+  refuse("S1 [should] src/app.py:12, claim, repro: x\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined");
   console.log(
     "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files, stale proof and review ledger parsing",
   );

@@ -7,6 +7,14 @@ description: "Turn agent-facing prose into code: list rules and skills by bytes,
 
 Each byte of always-on text costs every turn of every session. A rule in prose only works when the model reads it and obeys. A hook, a lint, a type or a test works each time. This skill moves claims from prose into code and deletes the rest.
 
+## Twice-means-a-check (`correct` ladder)
+
+If the same mistake or correction happens twice, promote it up the ladder instead of patching prose again:
+
+`architecture -> types/lint -> test -> prose (last resort)`
+
+Never leave duplicate prose beside a mechanical check or copy-paste a policy block across two skills. Keep one canonical owner and enforce it with a validator.
+
 ## Loop
 
 1. **Inventory.** List the agent-facing text in scope with its bytes. Start with always-on text (`rules/AGENTS.md`, a root `AGENTS.md` or `CLAUDE.md`), then skill bodies, then references. Sort by bytes times how often it loads. When scanning multiple skills, rules or folders, fan out parallel read-only `worker_cheap` / `swarm_worker` tracks (Lossless Swarm raw dumps on disk); the lead synthesizes and spot-checks before acting.

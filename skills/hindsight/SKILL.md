@@ -79,6 +79,15 @@ scrubbed line only in a private report, and only if `privacy` is
 `local-quotes`. Never paste raw prompts, home paths, hostnames or secrets into
 a PR, a public report or a chat.
 
+## Weekly waste audit
+
+Run one weekly pass (30-day window) across four signals and fix each at the lowest tier (`no-prose` ladder):
+
+1. **CI speed (`ci_runs`):** check p50/p90 wall clock and top slow steps per repo; run `ci-retro` on any regression.
+2. **Review waste (`review_findings_current`):** measure zero-accept PR review rate and decline rate by reviewer/category; tighten risk-tier gates or drop noisy checks.
+3. **Codex post-merge leaks:** count PRs merged while `chatgpt-codex-connector` was still pending or had unresolved findings; verify `pr-wait --until ready` gates merge.
+4. **Prose & test budget drift:** run `validate_skills.py` (`size-budget.json` totals for descriptions, bodies, and `rules/AGENTS.md`) and `test-budget.py`; delete dead prose/tests and ratchet ceilings down.
+
 ## Post-session `/learn`
 
 After a session that hit a non-obvious snag, extract 1-3 lines of learning. Write each into the narrowest directory `AGENTS.md` that covers it, not the root rules. Skip anything a hook, lint or test could enforce; build that instead (see `no-prose`).

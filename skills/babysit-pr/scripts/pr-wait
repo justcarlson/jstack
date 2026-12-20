@@ -11,10 +11,11 @@ Progress and errors that do not end the run go to stderr.
 --until
   green       required checks passed on the current head (every CI check when
               the base branch requires none)
-  ready      green, Greptile or Macroscope reviewed the current head, and no
-              review thread is unresolved (default). When no gating bot has
-              ever reviewed the PR, ready falls back to green: a repo without
-              Greptile or Macroscope can finish.
+  ready      green, every active gating review bot (Codex Code Review via
+              chatgpt-codex-connector, or Greptile/Macroscope when installed)
+              finished on the current head with no unresolved findings or
+              review threads (default). When no gating bot is active on the PR,
+              ready falls back to green.
   any-change  stop after the first poll that prints an event
 
 Exit codes
@@ -29,8 +30,8 @@ Events
   - all checks finished on the head (one summary line)
   - a new comment, review, thread, or thread reply from someone other than the
     PR author or the gh user
-  - Greptile, Macroscope, or CodeRabbit finished on the head, or a Greptile or
-    Macroscope summary changed after that
+  - Codex (chatgpt-codex-connector), Greptile, Macroscope, or CodeRabbit
+    finished on the head, or a gating bot summary changed after that
   - the base branch moved and the new commits touch files in this PR
   - merge state became BEHIND or DIRTY
   - the PR merged or closed
@@ -61,8 +62,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
-GATING_BOTS = ("greptile", "macroscope")
+BOT_MATCHERS: tuple[tuple[str, str], ...] = (
+    ("codex", "chatgpt-codex-connector"),
+    ("greptile", "greptile"),
+    ("macroscope", "macroscope"),
+    ("coderabbit", "coderabbit"),
+)
+GATING_BOTS = ("codex", "greptile", "macroscope")
 ADVISORY_BOTS = ("coderabbit",)
+CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s*(\{.*?\})\s*-->", re.DOTALL)
+CODEX_DONE_STATUSES = frozenset({"completed", "complete", "done", "skipped"})
 # CI and deploy bots report through checks. Their PR comments are status reports.
 STATUS_BOTS = ("github-actions", "vercel", "netlify", "railway", "cloudflare")
 STATE_DIR = Path.home() / ".local" / "state" / "pr-wait"
@@ -153,7 +162,53 @@ def gh_lines(args: list[str]) -> list[str]:
 def bot_name(text: str | None) -> str | None:
     """Which review bot a login or check name belongs to, if any."""
     lowered = (text or "").lower()
-    return next((bot for bot in GATING_BOTS + ADVISORY_BOTS if bot in lowered), None)
+    return next((bot for bot, needle in BOT_MATCHERS if needle in lowered), None)
+
+
+def parse_codex_state(body: str) -> Json | None:
+    """Parse `<!-- codex-review-state:v1 {...} -->` from a Codex review comment."""
+    match = CODEX_STATE_RE.search(body or "")
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    cr = data.get("code_review")
+    state = cr if isinstance(cr, dict) else data
+    if not isinstance(state, dict):
+        return None
+    status = str(state.get("status") or "").strip().lower()
+    commit_sha = str(state.get("commit_sha") or "").strip().lower()
+    if not status and not commit_sha:
+        return None
+    return {
+        "status": status,
+        "commit_sha": commit_sha,
+        "has_unresolved_findings": bool(state.get("has_unresolved_findings", False)),
+    }
+
+
+def codex_commit_matches(commit_sha: str, head: str) -> bool:
+    sha, target = commit_sha.strip().lower(), head.strip().lower()
+    return bool(sha) and (sha == target or (len(sha) >= 7 and target.startswith(sha)))
+
+
+def latest_codex_state(nodes: Sequence[Json], head: str) -> tuple[Json | None, str]:
+    """Newest Codex state comment; prefers one matching `head`, else newest stale state."""
+    fallback: tuple[Json | None, str] = (None, "")
+    for node in reversed(nodes):
+        parsed = parse_codex_state(node.get("body") or "")
+        if not parsed:
+            continue
+        url = str(node.get("url") or "")
+        if codex_commit_matches(parsed["commit_sha"], head):
+            return parsed, url
+        if fallback[0] is None:
+            fallback = (parsed, url)
+    return fallback
 
 
 def who(node: Json) -> tuple[str, bool]:
@@ -482,27 +537,46 @@ class Watcher:
                 kind = "new thread" if index == 0 else "thread reply"
                 self.emit(f"c:{comment['id']}", f"{kind} from {login} on {where}: {snippet(comment['body'])} {comment['url']}")
 
-        # Review bots on the current head. A bot with checks is done when they
-        # finish. Otherwise it is done once it reviews the head commit or its
-        # summary names the head.
+        # Review bots on the current head. Codex uses its codex-review-state:v1
+        # comment when present. Other bots use checks, a review on head, or a
+        # summary naming head.
         bot_status: dict[str, str] = {}
         reviewed: list[str] = []
+        seen_gating: set[str] = set()
+        codex_blocked_url = ""
         for bot in GATING_BOTS + ADVISORY_BOTS:
             own_checks = {name: c for name, c in checks.items() if bot_name(name) == bot}
             summaries = [c for c in comments if bot_name(who(c)[0]) == bot]
             own_reviews = [r for r in reviews if bot_name(who(r)[0]) == bot]
             on_head = any((r.get("commit") or {}).get("oid") == head for r in own_reviews)
-            if own_checks:
+            codex_state, codex_url = latest_codex_state([*summaries, *own_reviews], head) if bot == "codex" else (None, "")
+            codex_unresolved = False
+            if bot == "codex" and codex_state is not None:
+                same_head = codex_commit_matches(codex_state["commit_sha"], head)
+                done = same_head and codex_state["status"] in CODEX_DONE_STATUSES
+                codex_unresolved = done and codex_state["has_unresolved_findings"]
+                if codex_unresolved:
+                    codex_blocked_url = codex_url or pr["url"]
+            elif own_checks:
                 done = all(c["bucket"] != "pending" for c in own_checks.values())
             else:
-                done = on_head or any(short in s["body"] for s in summaries)
+                done = on_head or (bot != "codex" and any(short in s["body"] for s in summaries))
             seen = bool(own_checks or summaries or own_reviews)
             # Remember that a gating bot exists on this PR, across restarts:
             # a bot that reviewed an earlier head still gates, since it is
             # installed and just has not reviewed this head yet.
             if bot in GATING_BOTS and seen:
+                seen_gating.add(bot)
                 self.state["gating_seen"] = True
-            if bot in ADVISORY_BOTS and own_checks:
+            if bot == "codex" and codex_state is not None:
+                same_head = codex_commit_matches(codex_state["commit_sha"], head)
+                if done:
+                    bot_status[bot] = f"{bot} done{' (unresolved findings)' if codex_unresolved else ''}"
+                elif not same_head and codex_state["commit_sha"]:
+                    bot_status[bot] = f"{bot} stale ({codex_state['commit_sha'][:7]})"
+                else:
+                    bot_status[bot] = f"{bot} {codex_state['status'] or 'pending'}"
+            elif bot in ADVISORY_BOTS and own_checks:
                 desc = next(iter(own_checks.values()))
                 bot_status[bot] = f"{bot} {desc['description'] or desc['bucket']} (advisory)"
             elif seen:
@@ -514,6 +588,7 @@ class Watcher:
                     reviewed.append(bot)
                 failed = [name for name, c in own_checks.items() if c["bucket"] in FAILED]
                 detail = "; ".join(filter(None, [
+                    "unresolved findings" if codex_unresolved else "",
                     next((v for v in map(verdict, (s["body"] for s in summaries)) if v), ""),
                     f"failed: {', '.join(failed)}" if failed else "",
                 ]))
@@ -521,7 +596,8 @@ class Watcher:
                 self.emit(key, f"{bot} finished on {short}{': ' + detail if detail else ''}{tag}")
             if bot in GATING_BOTS:
                 for s in summaries:
-                    new, old = digest(s["body"]), self.state["summaries"].get(s["id"])
+                    raw_tag = json.dumps(parse_codex_state(s["body"]), sort_keys=True) if bot == "codex" else ""
+                    new, old = digest(s["body"] + raw_tag), self.state["summaries"].get(s["id"])
                     self.state["summaries"][s["id"]] = new
                     if was_done and old and old != new:
                         text = verdict(s["body"]) or snippet(s["body"])
@@ -561,7 +637,7 @@ class Watcher:
             if self.required
             else "",
             ", ".join(bot_status[b] for b in GATING_BOTS + ADVISORY_BOTS if b in bot_status)
-            or "no Greptile or Macroscope yet",
+            or "no review bot yet",
             f"{len(unresolved)} unresolved threads",
             f"merge state {merge_state}",
         ]
@@ -579,10 +655,13 @@ class Watcher:
             if green and self.until == "green":
                 self.reported.add(checks_key)
                 self.finish(0, [f"green on {short}: {summary}{self.behind(base, base_oid, head)}"])
-            # ready waits for Greptile or Macroscope, never for CodeRabbit.
-            if green and reviewed:
+            # ready waits for every active gating bot (Codex, Greptile, Macroscope), never for CodeRabbit.
+            all_gating_done = bool(reviewed) and seen_gating <= set(reviewed)
+            if green and all_gating_done:
                 if unresolved:
                     self.finish(1, [f"blocked by {len(unresolved)} unresolved threads on {short}: {' '.join(unresolved)}"])
+                if codex_blocked_url:
+                    self.finish(1, [f"blocked by codex unresolved findings on {short}: {codex_blocked_url}"])
                 if merge_state == "BEHIND":
                     self.finish(1, [behind_line])
                 self.reported.add(checks_key)
@@ -597,7 +676,7 @@ class Watcher:
                     self.finish(1, [behind_line])
                 self.reported.add(checks_key)
                 self.finish(0, [f"ready on {short}: {summary}{self.behind(base, base_oid, head)} "
-                                f"(no Greptile or Macroscope on this PR)"])
+                                f"(no Codex, Greptile, or Macroscope on this PR)"])
         if all_done and (stable or self.baseline):
             self.emit(checks_key, f"checks finished on {short}: {summary}")
         if self.until == "any-change" and self.events:

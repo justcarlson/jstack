@@ -4,23 +4,19 @@ Full-auto activates when the user says `epic full auto <goal>`, `full-auto epic`
 
 The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md)). Main only briefs it and relays the 5 wake reasons. Full-auto keeps every other rule and changes five things:
 
-1. **No Stage 2 human pause.** A mandatory multi-model `council` plan review replaces sign-off.
+1. **No Stage 2 human pause.** Log assumptions, chosen defaults, and risks in the living plan and enter Stage 3 directly (`council` is explicit-only, run only if requested).
 2. **Continuous vertical slices.** Ship usable end-to-end value wave by wave.
 3. **Hill-climb loop.** Run open-ended or multi-day goals rung by rung against a checkable exit predicate.
 4. **Multi-day resilience.** Fresh workers, durable checkpoints, side-effect audits.
 5. **Strict autonomy boundary.** Decide and log reversible calls. Pause only on a hard gate.
 
-## Council self-approval (before Stage 3)
+## Plan self-check (before Stage 3)
 
 All of this runs inside Layer 1. Main does not wake.
 
 1. Run Stage 1 and publish the living plan.
-2. Run multi-model `council` on the plan. Ask reviewers to challenge assumptions, stress-test scope and cut weak or unnecessary pieces.
-3. If Round 1 returns a blocker, revise the plan in place and run `council` again with fresh delegates. Cap: 2 rounds. Do not wake Main for either round.
-4. Record every assumption, chosen default and `council` verdict in the plan.
-5. Enter Stage 3 with no human sign-off.
-
-Never start Stage 3 before the plan passes `council`.
+2. Challenge assumptions, cut weak or unnecessary scope, and record every chosen default and risk in the plan. Run `council` only if the user explicitly requested it (cap: 2 rounds, no Main wake).
+3. Enter Stage 3 with no human sign-off.
 
 ## Vertical slices
 
@@ -37,7 +33,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 2. Move rung by rung: research or design, implement, prove, merge, live verify, update the plan, reassess.
 3. Keep a decision ledger in the plan, one row per rung: rung id, hypothesis, change, before and after evidence, verdict (`kept` or `reverted`).
 4. Make one focused change per rung. Keep it only if it advances the predicate and the regression gate stays green.
-5. Push past the first plateau by pivoting category, re-reading source or convening `council`. Stop when the predicate holds or only marginal ideas remain. Surface a real dead end with `blocked`. Do not spin.
+5. Push past the first plateau by pivoting category or re-reading source (convene `council` only if explicitly requested). Stop when the predicate holds or only marginal ideas remain. Surface a real dead end with `blocked`. Do not spin.
 
 ## Multi-day resilience
 
@@ -54,7 +50,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 If 2 attempts sharing one premise fail the same gate (test, CI, live probe or review), stop patching symptoms.
 
 1. Write down the hidden premise both attempts assumed.
-2. Test it directly on the real system, or convene `council` to challenge it.
+2. Test it directly on the real system (or convene `council` only if explicitly requested).
 3. Write a third fix only after the premise is proven or replaced.
 
 Record the premise and its test in the living plan. Do not wake Main for it.

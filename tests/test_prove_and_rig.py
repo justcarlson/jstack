@@ -661,7 +661,7 @@ def test_review_churn_is_report_first_rebase_neutral_and_gated(work: Path):
     assert "review churn 0 LOC" in verify("--max-review-churn", "0").stdout  # a rebase moves nothing
     (work / "app.py").write_text("keep = 1\n" + NEW_CODE.replace("new_", "renamed_"))
     seen = verify()
-    assert seen.returncode == 0 and "(delta +0/-0, review churn 20 LOC)" in seen.stdout  # an in-place rewrite is churn
+    assert seen.returncode == 0 and "(delta +0/-0, review churn 20 LOC)" in seen.stdout and "exceeds default 15 LOC" in seen.stdout  # an in-place rewrite is churn and warns over default threshold
     gated = verify("--max-review-churn", "5")
     assert gated.returncode == 1 and "no review-growth justification" in gated.stdout
     assert p(*NOTE, "tidied things up").returncode == 2

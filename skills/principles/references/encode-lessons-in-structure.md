@@ -1,14 +1,15 @@
 # Encode lessons in structure
 
-Apply when: the same mistake comes back, or a review finds a class of bug.
+Apply when: the same mistake happens twice, or a review finds a class of bug.
 
-- Turn the lesson into code that fails: a type, a lint, a hook or a test.
+- **Twice-means-a-check** ladder: `architecture -> types/lint -> test -> prose last`.
+- Never patch prose a second time; turn the lesson into code that fails.
 - Prove the new check on a real past commit that had the mistake.
-- Then delete the prose rule it replaces, where every client runs the check.
-- A rule that only lives in prose depends on the model reading it.
+- Delete the prose rule it replaces wherever every client runs the check; never
+  leave duplicate prose beside a check.
 
 Check: `proof-pack.py init --guard`, then `proof-pack.py replay --commit <sha>`.
 `verify` fails until the check fails at that commit and passes on HEAD.
 
-Counter-signal: a judgment call with no mechanical test. Keep it short, and
-say it is judgment.
+Counter-signal: a judgment call with no mechanical test. Keep one short canonical
+line and mark it `judgment`.

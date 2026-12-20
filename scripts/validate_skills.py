@@ -13,8 +13,10 @@ Checks:
 - .github/workflows/ci.yml runs the PR-body lint from skills/pr/scripts/check-pr-body.py;
 - no CLAUDE.md at the repo root;
 - every skill appears in README.md;
-- description and body sizes stay within size-budget.json, and the total of all
-  descriptions stays at its ratchet;
+- description, body and rules sizes stay within size-budget.json, and total
+  description, body and rules bytes stay at their ratchets;
+- no skill duplicates canonical boilerplate owned by another skill;
+- no dead references under skills/*/references/ or unwired scripts under skills/*/scripts/;
 - each principles card stays small, keeps its shape and is linked once from the index;
 - every rules/AGENTS.md bullet has a row in ENFORCEMENT.md that names an
   enforcer path that exists, or says `judgment`.
@@ -36,9 +38,29 @@ BODY_CAP = 6144
 BUDGET_FILE = "size-budget.json"
 METRICS = ("description_bytes", "body_bytes")
 TOTAL = "total_description_bytes"
+TOTAL_BODY = "total_body_bytes"
+RULES_BYTES = "rules_bytes"
 CARD_LINES = 20
 CARD_BYTES = 1200
 CARD_FIELDS = ("Apply when:", "Check:", "Counter-signal:")
+CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "sol-loop",
+        (
+            "every finding starts as **decline**",
+            "never upgrade a nit to",
+            "once `verdict: approve` arrives",
+        ),
+    ),
+    (
+        "full-send",
+        (
+            "disable auto-merge (`gh pr merge --disable-auto`)",
+            "once every non-ci gate passes on the final head",
+        ),
+    ),
+)
+NON_SCRIPT_NAMES = frozenset({"README.md", "package.json", "__init__.py"})
 
 
 class FrontmatterError(ValueError):
@@ -150,8 +172,14 @@ def measure(root: Path) -> dict[str, dict[str, int]]:
     return sizes
 
 
-def build_budget(sizes: dict[str, dict[str, int]]) -> dict:
-    caps = {"description_bytes": DESCRIPTION_CAP, "body_bytes": BODY_CAP, TOTAL: total_descriptions(sizes)}
+def build_budget(sizes: dict[str, dict[str, int]], root: Path | None = None) -> dict:
+    caps = {
+        "description_bytes": DESCRIPTION_CAP,
+        "body_bytes": BODY_CAP,
+        TOTAL: total_descriptions(sizes),
+        TOTAL_BODY: total_bodies(sizes),
+        RULES_BYTES: rules_bytes(root if root is not None else ROOT),
+    }
     grandfathered = {}
     for name, size in sorted(sizes.items()):
         over = {m: size[m] for m in METRICS if size[m] > caps[m]}
@@ -171,6 +199,22 @@ def total_descriptions(sizes: dict[str, dict[str, int]]) -> int:
     return sum(size["description_bytes"] for size in sizes.values())
 
 
+def total_bodies(sizes: dict[str, dict[str, int]]) -> int:
+    return sum(size["body_bytes"] for size in sizes.values())
+
+
+def rules_bytes(root: Path) -> int:
+    rules = root / "rules" / "AGENTS.md"
+    return len(rules.read_bytes()) if rules.is_file() else 0
+
+
+def _check_ratchet(errors: list[str], key: str, actual: int, ceiling: object, hint: str) -> None:
+    if not isinstance(ceiling, int) or actual > ceiling:
+        errors.append(f"skills: {key} {actual} > ratchet {ceiling}; {hint}")
+    elif actual < ceiling:
+        errors.append(f"{BUDGET_FILE}: {key} shrank to {actual}; lower the ratchet (--write-budget)")
+
+
 def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
     path = root / BUDGET_FILE
     if not path.is_file():
@@ -181,11 +225,9 @@ def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
     for metric, want in (("description_bytes", DESCRIPTION_CAP), ("body_bytes", BODY_CAP)):
         if caps.get(metric) != want:
             errors.append(f"{BUDGET_FILE}: caps.{metric} must be {want}")
-    total, ceiling = total_descriptions(sizes), caps.get(TOTAL)
-    if not isinstance(ceiling, int) or total > ceiling:
-        errors.append(f"skills: {TOTAL} {total} > ratchet {ceiling}; shorten descriptions")
-    elif total < ceiling:
-        errors.append(f"{BUDGET_FILE}: {TOTAL} shrank to {total}; lower the ratchet (--write-budget)")
+    _check_ratchet(errors, TOTAL, total_descriptions(sizes), caps.get(TOTAL), "shorten descriptions")
+    _check_ratchet(errors, TOTAL_BODY, total_bodies(sizes), caps.get(TOTAL_BODY), "trim skill prose")
+    _check_ratchet(errors, RULES_BYTES, rules_bytes(root), caps.get(RULES_BYTES), "trim rules/AGENTS.md")
     grand = budget.get("grandfathered", {})
     errors.extend(f"{BUDGET_FILE}: grandfathered skill {name} does not exist" for name in sorted(set(grand) - set(sizes)))
     for name, size in sorted(sizes.items()):
@@ -480,6 +522,54 @@ def check_deps(deps: dict[str, tuple[str, ...]], skill_names: set[str]) -> list[
     return errors
 
 
+def check_duplicate_boilerplate(root: Path) -> list[str]:
+    """Fail when another skill copies canonical policy prose owned by one skill."""
+    errors: list[str] = []
+    for d in skill_dirs(root):
+        skill_md = d / "SKILL.md"
+        if not skill_md.is_file():
+            continue
+        text = skill_md.read_text(encoding="utf-8").lower()
+        for owner, phrases in CANONICAL_PHRASES:
+            if d.name == owner:
+                continue
+            errors.extend(
+                f"skills/{d.name}/SKILL.md: duplicates canonical {owner} boilerplate ({phrase!r}); reference `{owner}` instead"
+                for phrase in phrases
+                if phrase in text
+            )
+    return errors
+
+
+def check_wiring(root: Path, deps: dict[str, tuple[str, ...]], readme: str, ci_text: str) -> list[str]:
+    """Fail on dead reference docs, unwired scripts, or unwired protocol skill gates."""
+    errors: list[str] = []
+    for d in skill_dirs(root):
+        md_text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(d.rglob("*.md")))
+        refs = d / "references"
+        if refs.is_dir():
+            errors.extend(
+                f"skills/{d.name}/references/{ref.name}: dead reference not named in skills/{d.name}/"
+                for ref in sorted(refs.glob("*.md"))
+                if ref.name not in md_text
+            )
+        scripts_dir = d / "scripts"
+        if scripts_dir.is_dir():
+            for sc in sorted(scripts_dir.rglob("*")):
+                if not sc.is_file() or "__pycache__" in sc.parts or sc.suffix == ".pyc" or sc.name in NON_SCRIPT_NAMES:
+                    continue
+                if sc.name not in md_text and sc.name not in readme:
+                    rel = sc.relative_to(root).as_posix()
+                    errors.append(f"{rel}: unwired script not referenced in skills/{d.name}/ or README.md")
+    if (root / "skills" / "model-protocol").is_dir():
+        in_deps = "model-protocol" in deps or any("model-protocol" in v for v in deps.values())
+        if not in_deps:
+            errors.append("skills/model-protocol: missing from scripts/install.py DEPS")
+        if "skills/model-protocol/scripts/spec-lock.py self-test" not in ci_text:
+            errors.append(".github/workflows/ci.yml must run skills/model-protocol/scripts/spec-lock.py self-test")
+    return errors
+
+
 def validate(root: Path) -> list[str]:
     skills = root / "skills"
     errors = [f"{path.relative_to(root)}: symlinks are not allowed under skills/" for path in sorted(skills.rglob("*")) if path.is_symlink()]
@@ -490,9 +580,10 @@ def validate(root: Path) -> list[str]:
         errors += check_skill(d, deps.get(d.name, ()), readme)
     errors += check_manifests(root)
     ci = root / ".github/workflows/ci.yml"
-    if not ci.is_file() or "skills/pr/scripts/check-pr-body.py" not in ci.read_text():
+    ci_text = ci.read_text(encoding="utf-8") if ci.is_file() else ""
+    if "skills/pr/scripts/check-pr-body.py" not in ci_text:
         errors.append(".github/workflows/ci.yml must run the PR-body lint from skills/pr/scripts/check-pr-body.py")
-    errors += check_cards(root) + check_enforcement(root)
+    errors += check_cards(root) + check_enforcement(root) + check_duplicate_boilerplate(root) + check_wiring(root, deps, readme, ci_text)
     if (root / "CLAUDE.md").exists():
         errors.append("CLAUDE.md must not exist at the repo root; keep rosters in your own config")
     if not errors:
@@ -507,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.write_budget:
-        budget = build_budget(measure(root))
+        budget = build_budget(measure(root), root)
         (root / BUDGET_FILE).write_text(json.dumps(budget, indent=2) + "\n")
         print(f"wrote {BUDGET_FILE}: {len(budget['grandfathered'])} grandfathered skill(s)")
         return 0

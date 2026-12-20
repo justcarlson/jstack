@@ -199,7 +199,7 @@ function rules(mode: string, allowPendingProof = false) {
   const bar = fileURLToPath(new URL("../../references/test-bar.md", import.meta.url));
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
-    "Check intent, callers and proof. Only verified [blocker]/[should] bugs here. No nits or post-approval notes.",
+    "Check intent, callers and proof. Only verified [blocker]/[should] bugs hit on this target. Leave out anything you did not verify against real code/runs. No findings is a valid result. No nits or post-approval notes.",
     (allowPendingProof
       ? "Local proof is running in parallel; do not block on pending proof (mocked proof still blocks, and proof-pack.py verify gates merge)."
       : "Missing, stale or mocked proof blocks approval.") +
@@ -207,8 +207,8 @@ function rules(mode: string, allowPendingProof = false) {
       bar +
       ".",
     mode === "council"
-      ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Include file:line and repro."
-      : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, repro or none.",
+      ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Every finding needs file:line and run evidence (repro command/output or static-proof: <file:line>); never repro: none."
+      : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, evidence (repro command/output or static-proof: <file:line>; never repro: none).",
   ];
 }
 
@@ -220,6 +220,9 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
+const REPRO_NONE = /\brepro\s*[:=]?\s*(?:none|n\/a)\b/i;
+const EVIDENCE_RUN = /\b(?:repro|evidence)\s*[:=]?\s*\S/i;
+const EVIDENCE_STATIC = /\bstatic-proof\s*:\s*\S+:\d+/i;
 const SLACK = 3;
 
 type Finding = { id: string; severity: string; file: string; line: number; claim: string };
@@ -315,6 +318,10 @@ function parseReview(v: Record<string, any>) {
     if (!path) throw Error(`${id}: ${spot.path} is not a changed file in the diff.`);
     if (spot.line < 1 || !ranges.get(path)!.some(([a, b]) => spot.line >= a && spot.line <= b))
       throw Error(`${id}: ${path}:${spot.line} is not within ${SLACK} lines of a changed hunk.`);
+    if (REPRO_NONE.test(spot.claim))
+      throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro command/output) or static-proof: <file:line>.`);
+    if (!EVIDENCE_RUN.test(spot.claim) && !EVIDENCE_STATIC.test(spot.claim))
+      throw Error(`${id}: missing concrete evidence; include a repro command/output or static-proof: <file:line>.`);
     findings.push({ id, severity, file: path, line: spot.line, claim: spot.claim });
   }
   if (verdict === "APPROVE" && findings.length) throw Error("VERDICT: APPROVE cannot carry findings.");
@@ -327,13 +334,19 @@ function parseReview(v: Record<string, any>) {
     if (!findings.some((f) => f.id === m[1])) throw Error(`--decision names unknown finding ${m[1]}.`);
     overrides.set(m[1], { decision: m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(), reason: (m[3] ?? "").trim() });
   }
-  const fallback = String(v["default-decision"] ?? "Accepted").toLowerCase();
-  if (!DECISIONS.has(fallback)) throw Error("--default-decision must be Accepted, Declined or Deferred.");
+  const fallbackRaw = v["default-decision"];
+  const fallback = fallbackRaw === undefined ? undefined : String(fallbackRaw).toLowerCase();
+  if (fallback !== undefined && !DECISIONS.has(fallback))
+    throw Error("--default-decision must be Accepted, Declined or Deferred.");
   const cell = (s: string) => s.replace(/\s+/g, " ").replaceAll("|", "/").trim();
   const rows = findings.map((f) => {
-    const o = overrides.get(f.id) ?? { decision: fallback[0].toUpperCase() + fallback.slice(1), reason: "" };
-    const reason = cell(o.reason || (o.decision === "Accepted" ? f.claim : "")).slice(0, 200);
-    if (o.decision !== "Accepted" && !reason) throw Error(`${f.id}: a ${o.decision} finding needs a reason.`);
+    const o =
+      overrides.get(f.id) ??
+      (fallback ? { decision: fallback[0].toUpperCase() + fallback.slice(1), reason: "" } : undefined);
+    if (!o)
+      throw Error(`${f.id}: missing explicit decision; pass --decision ${f.id}=Accepted|Declined|Deferred:<reason>.`);
+    const reason = cell(o.reason).slice(0, 200);
+    if (!reason) throw Error(`${f.id}: a ${o.decision} finding needs a reason (fix/evidence).`);
     if (f.severity === "blocker" && o.decision === "Deferred") throw Error(`${f.id}: a blocker cannot be deferred.`);
     return { ...f, decision: o.decision, reason };
   });

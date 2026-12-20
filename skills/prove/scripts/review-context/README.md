@@ -47,20 +47,24 @@ validation or grants approval. Use the manual brief for uncommitted work.
 
 Validate a finished review and build its PR-body ledger. The reviewer ends with
 one `VERDICT: APPROVE` or `VERDICT: CHANGES` line and lists findings as
-`S1 [should] path/file.py:42, claim, fix, repro`. The location may also be a
-Markdown link (`[file.py:42](/abs/file.py:42)` or `file:///abs/file.py#L42`).
+`S1 [should] path/file.py:42, claim, fix, repro: <cmd/output>` (or
+`static-proof: <file:line>` for compile/type/dead-code bugs; never `repro: none`).
+The location may also be a Markdown link (`[file.py:42](/abs/file.py:42)` or
+`file:///abs/file.py#L42`).
 
 ```sh
 node "$PROVE/scripts/review-context/review-brief.ts" --parse-review \
   --review-file review.md --base "$BASE" --reviewer "$NAME" --round 1 \
   [--head HEAD] [--format markdown|json] \
-  [--default-decision Accepted] [--decision S2=Declined:reason]
+  --decision S1=Accepted:fix-ref --decision S2=Declined:reason
 ```
 
 `--review-file -` reads stdin. It exits 1 unless there is exactly one verdict,
 every finding is `blocker`, `major` or `should` (never `nit`, `minor` or
-`low`), each file is in `git diff <base> <head>` and each line sits within 3
-lines of a changed hunk, `APPROVE` has no findings and `CHANGES` has some.
-Round 1 `APPROVE` prints `No findings.`. Otherwise it prints a `## Review
-ledger` table that `skills/pr/scripts/check-pr-body.py` accepts. Add the
-earlier rounds' rows yourself. A declined or deferred row needs a reason.
+`low`), cites concrete evidence (`repro`/`evidence` or `static-proof: <file:line>`,
+never `repro: none`), each file is in `git diff <base> <head>` and each line sits
+within 3 lines of a changed hunk, `APPROVE` has no findings and `CHANGES` has
+some. Every finding requires an explicit `--decision ID=Accepted|Declined|Deferred:<reason>`
+with a non-empty reason (no silent `Accepted` default). Round 1 `APPROVE` prints
+`No findings.`. Otherwise it prints a `## Review ledger` table that
+`skills/pr/scripts/check-pr-body.py` accepts. Add the earlier rounds' rows yourself.
