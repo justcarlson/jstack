@@ -220,14 +220,16 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
-const PLACEHOLDER_EVIDENCE =
-  /\b(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|skipped|pending|manual|not\s+(?:run|executed|tested|verified|reproduced|applicable)|no\s+(?:repro|run|evidence|test))\b|<[^>]+>/i;
+const PLACEHOLDER_ONLY =
+  /^(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|skipped|pending|manual|-+|\.{2,}|<[^>]+>)$/i;
+const UNEXECUTED_EVIDENCE =
+  /\b(?:not|never)\s+(?:run|executed|tested|verified|reproduced|applicable)\b|\bno\s+(?:repro|run|evidence|test)\b/i;
 const BARE_REPRO_NONE =
-  /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null|not\s+(?:run|executed|tested|verified|applicable)|no\s+(?:repro|run))(?:["'`)]*)(?=\s|$|[.,;)])/i;
+  /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null|(?:not|never)\s+(?:run|executed|tested|verified|applicable)|no\s+(?:repro|run))(?:["'`)]*)(?=\s|$|[.,;)])/i;
 const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi;
 const STATIC_FIELD = /\bstatic-proof\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi;
 const CONCRETE_EVIDENCE =
-  /`[^`]+`|https?:\/\/\S+|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\b[A-Za-z0-9._-]+\.[a-z0-9]{1,5}(?::\d+)?\b|--[a-z0-9]|\bexit\s+\d+\b|\b(?:status|code|http)\s*\d{3}\b|->|=>|\b(?:pytest|node|python3?|npm|npx|uvx?|git|gh|curl|sh|bash|go|cargo|bun|make|just|ruff|actionlint|shellcheck|fail(?:ed|s|ure)?|error|exception|traceback|assert|panic|timeout)\b/i;
+  /`[^`]+`|https?:\/\/\S+|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\b[A-Za-z0-9._-]+\.[a-z0-9]{1,5}(?::\d+)?\b|--[a-z0-9]|\bexit\s+\d+\b|\b(?:status|code|http)\s*\d{3}\b|->|=>|\b(?:pytest|node|python3?|npm|npx|uvx?|git|gh|curl|bash|cargo|bun|ruff|actionlint|shellcheck|fail(?:ed|s|ure)?|error|exception|traceback|assert|panic|timeout)\b/i;
 const STATIC_LOC = /^(?:file:\/\/)?[^\s<>,"'`()]+(?::\d+|#L\d+)\b/;
 const SLACK = 3;
 
@@ -245,7 +247,7 @@ function checkEvidence(id: string, claim: string) {
       throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
     const val = stripEvidenceWrap(raw);
     const norm = val.replace(/[*_`~]/g, "").trim();
-    if (!/[A-Za-z0-9]/.test(norm) || PLACEHOLDER_EVIDENCE.test(norm) || !CONCRETE_EVIDENCE.test(val))
+    if (!/[A-Za-z0-9]/.test(norm) || PLACEHOLDER_ONLY.test(norm) || UNEXECUTED_EVIDENCE.test(norm) || !CONCRETE_EVIDENCE.test(val))
       throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
     hasRun = true;
   }
@@ -254,7 +256,7 @@ function checkEvidence(id: string, claim: string) {
     const raw = m[1].trim();
     const link = /^\[[^\]]*\]\(<?([^)>\s]+)>?\)/.exec(raw)?.[1];
     const target = stripEvidenceWrap(link ?? raw).replace(/[*_`~]/g, "").trim();
-    if (PLACEHOLDER_EVIDENCE.test(target) || !STATIC_LOC.test(target))
+    if (PLACEHOLDER_ONLY.test(target) || UNEXECUTED_EVIDENCE.test(target) || !STATIC_LOC.test(target))
       throw Error(`${id}: missing concrete evidence; include repro: <cmd/output>, evidence: <run>, or static-proof: <file:line>.`);
     hasStatic = true;
   }
