@@ -195,7 +195,10 @@ try {
   rmSync(stray);
   commit();
   assert.match(brief("sol-loop").stderr, /Stale proof/);
+  const pendingTmp = join(repo, ".proof/.tmp-pending.log");
+  writeFileSync(pendingTmp, "running");
   const pendingProof = brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2");
+  rmSync(pendingTmp);
   assert.equal(pendingProof.status, 0, pendingProof.stderr);
   const pendingOut = JSON.parse(pendingProof.stdout);
   for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.py verify before merge"])

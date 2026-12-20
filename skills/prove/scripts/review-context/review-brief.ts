@@ -140,8 +140,11 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
     execFileSync("python3", [verifier, "verify", "--dir", dir], { stdio: "pipe" });
   }
   const allowed = new Set<string>();
-  if (dir !== root && !outside(root, dir)) {
+  const allowDir = dir !== root && !outside(root, dir);
+  if (allowDir) {
     allowed.add(proof);
+    const lock = resolve(dir, ".pack.lock");
+    if (existsSync(lock) && realpathSync(lock) === lock) allowed.add(lock);
     for (const entry of [...pack.steps, ...pack.artifacts]) {
       const file = resolve(dirname(dir), entry.log ?? entry.path);
       if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file);
@@ -154,17 +157,30 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
     "--untracked-files=all",
     "--ignore-submodules=none",
   ).split("\0")) {
-    if (row && !(row.startsWith("?? ") && allowed.has(resolve(root, row.slice(3)))))
+    if (!row) continue;
+    const full = resolve(root, row.slice(3));
+    const pendingInProof =
+      allowPendingProof &&
+      allowDir &&
+      row.startsWith("?? ") &&
+      !outside(dir, full) &&
+      (!existsSync(full) || !outside(dir, realpathSync(full)));
+    if (!(row.startsWith("?? ") && (allowed.has(full) || pendingInProof)))
       throw Error("Uncommitted work. Use the manual brief with untracked paths.");
   }
 }
 
-function rules(mode: string) {
+function rules(mode: string, allowPendingProof = false) {
   const bar = fileURLToPath(new URL("../../references/test-bar.md", import.meta.url));
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
     "Check intent, callers and proof. Only verified [blocker]/[should] bugs here. No nits or post-approval notes.",
-    "Missing, stale or mocked proof blocks approval. Test bar: " + bar + ".",
+    (allowPendingProof
+      ? "Local proof is running in parallel; do not block on pending proof (mocked proof still blocks, and proof-pack.py verify gates merge)."
+      : "Missing, stale or mocked proof blocks approval.") +
+      " Test bar: " +
+      bar +
+      ".",
     mode === "council"
       ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Include file:line and repro."
       : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, repro or none.",
@@ -384,19 +400,20 @@ function main() {
   git("merge-base", "--is-ancestor", base, previous);
   git("merge-base", "--is-ancestor", previous, head);
   const proof = realpathSync(v.proof);
-  clean(root, proof, head, Boolean(v["allow-pending-proof"]));
+  const allowPendingProof = Boolean(v["allow-pending-proof"]);
+  clean(root, proof, head, allowPendingProof);
   const scope = summary(previous, head, paths);
   if (!scope.files) throw Error("Review scope contains no changes.");
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
   const task = [
-    ...rules(v.mode),
+    ...rules(v.mode, allowPendingProof),
     "Repo: " + root,
     "Intent: " + v.intent,
     "Out of scope: " + v["out-of-scope"],
     "Base: " + base,
     "Head: " + head,
     "Proof: " + proof,
-    ...(v["allow-pending-proof"]
+    ...(allowPendingProof
       ? ["Local proof is running in parallel and must pass proof-pack.py verify before merge."]
       : []),
     "Scratch: " + scratch,
