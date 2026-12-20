@@ -29,10 +29,16 @@ STOP = ROOT / "hooks" / "stop-proof-guard.py"
 
 def call(script: Path, payload: object, env: dict[str, str] | None = None) -> tuple[int, str]:
     raw = payload if isinstance(payload, str) else json.dumps(payload)
-    proc = subprocess.run(
-        [sys.executable, str(script)], input=raw, capture_output=True, text=True, check=False, env=env, timeout=30
-    )
+    if script == PRE:
+        return hook_evals.run_raw(raw, env)
+    proc = subprocess.run([sys.executable, "-S", str(script)], input=raw, capture_output=True, text=True, check=False, env=env, timeout=30)
     return proc.returncode, proc.stdout.strip()
+
+
+def test_pre_tool_guard_subprocess_smoke():
+    for payload, want in ((cc_shell("gh auth token"), "deny"), (ag_shell("echo ok"), "allow")):
+        proc = subprocess.run([sys.executable, "-S", str(PRE)], input=json.dumps(payload), capture_output=True, text=True, check=False, timeout=15)
+        assert proc.returncode == 0 and want in proc.stdout
 
 
 def ag(name: str, args: dict) -> dict:

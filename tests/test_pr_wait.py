@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -33,20 +36,8 @@ def make_watcher(prw, gating_seen=False):
     return watcher
 
 
-def stub_poll_inputs(prw, watcher, monkeypatch, *, merge_state="CLEAN", reviews=None, check_bucket="pass"):
-    pr = {
-        "state": "OPEN",
-        "url": "https://github.com/o/r/pull/7",
-        "headRefOid": "a" * 40,
-        "baseRefName": "main",
-        "mergeStateStatus": merge_state,
-        "author": {"login": "me"},
-        "viewer": "me",
-        "baseRef": {"target": {"oid": "b" * 40}},
-        "comments": {"nodes": []},
-        "reviews": {"nodes": list(reviews or [])},
-        "reviewThreads": {"nodes": []},
-    }
+def stub_poll_inputs(prw, watcher, monkeypatch, *, merge_state="CLEAN", reviews=None, comments=None, threads=None, check_bucket="pass"):
+    pr = {"state": "OPEN", "url": "https://github.com/o/r/pull/7", "headRefOid": "a" * 40, "baseRefName": "main", "mergeStateStatus": merge_state, "author": {"login": "me"}, "viewer": "me", "baseRef": {"target": {"oid": "b" * 40}}, "comments": {"nodes": list(comments or [])}, "reviews": {"nodes": list(reviews or [])}, "reviewThreads": {"nodes": list(threads or [])}}
     checks = {"ci": {"name": "ci", "bucket": check_bucket, "link": "https://x/ci", "description": ""}}
     monkeypatch.setattr(watcher, "fetch_pr", lambda: pr)
     monkeypatch.setattr(watcher, "fetch_checks", lambda: checks)
@@ -71,21 +62,14 @@ def test_timeout_retries_then_succeeds(prw, monkeypatch):
 
 
 def test_repeated_timeouts_raise_transient_error(prw, monkeypatch):
-    def fake_run(cmd, **kwargs):
-        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-
-    monkeypatch.setattr(prw.subprocess, "run", fake_run)
+    monkeypatch.setattr(prw.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, kw["timeout"])))
     with pytest.raises(prw.GhError) as caught:
         prw.gh(["api", "x"])
-    assert caught.value.transient is True
-    assert prw.GH_TIMEOUT_SECONDS == 120
+    assert caught.value.transient is True and prw.GH_TIMEOUT_SECONDS == 120
 
 
 def test_required_checks_reraises_transient_error(prw, monkeypatch):
-    def boom(_args):
-        raise prw.GhError("HTTP 502 Bad Gateway", True)
-
-    monkeypatch.setattr(prw, "gh_lines", boom)
+    monkeypatch.setattr(prw, "gh_lines", lambda _a: (_ for _ in ()).throw(prw.GhError("HTTP 502 Bad Gateway", True)))
     with pytest.raises(prw.GhError) as caught:
         prw.required_checks("o/r", "main")
     assert caught.value.transient is True
@@ -93,10 +77,7 @@ def test_required_checks_reraises_transient_error(prw, monkeypatch):
 
 @pytest.mark.parametrize("msg", ["HTTP 404 Not Found", "HTTP 403 Forbidden"])
 def test_required_checks_skips_non_transient_errors(prw, monkeypatch, msg):
-    def non_transient(_args):
-        raise prw.GhError(msg, False)
-
-    monkeypatch.setattr(prw, "gh_lines", non_transient)
+    monkeypatch.setattr(prw, "gh_lines", lambda _a: (_ for _ in ()).throw(prw.GhError(msg, False)))
     assert prw.required_checks("o/r", "main") == set()
 
 
@@ -106,15 +87,10 @@ def test_required_checks_skips_non_transient_errors(prw, monkeypatch, msg):
 def test_failed_baseline_does_not_save_state(prw, monkeypatch):
     watcher = make_watcher(prw)
     assert watcher.baseline is True
-
-    def boom():
-        raise prw.GhError("HTTP 502", True)
-
-    monkeypatch.setattr(watcher, "poll", boom)
+    monkeypatch.setattr(watcher, "poll", lambda: (_ for _ in ()).throw(prw.GhError("HTTP 502", True)))
     with pytest.raises(SystemExit) as caught:
         watcher.run()
-    assert caught.value.code == 1
-    assert not watcher.path.exists()
+    assert caught.value.code == 1 and not watcher.path.exists()
 
 
 def test_recorded_baseline_saves_state(prw, monkeypatch):
@@ -123,9 +99,7 @@ def test_recorded_baseline_saves_state(prw, monkeypatch):
     stub_poll_inputs(prw, watcher, monkeypatch, merge_state="DIRTY")
     with pytest.raises(SystemExit) as caught:
         watcher.poll()
-    assert caught.value.code == 1
-    assert watcher.recorded is True
-    assert watcher.path.exists()
+    assert caught.value.code == 1 and watcher.recorded is True and watcher.path.exists()
 
 
 # --- patch 08: --until ready with and without a gating bot -----------------
@@ -140,23 +114,53 @@ def test_ready_finishes_when_no_gating_bot_ever_reviewed(prw, monkeypatch, capsy
     assert caught.value.code == 0
     out = capsys.readouterr().out
     assert "ready on aaaaaaa" in out
-    assert "no Greptile or Macroscope on this PR" in out
+    assert "no Codex, Greptile, or Macroscope on this PR" in out
+
+
+def codex_node(status, sha="a" * 40, unresolved=False, cid="c1", ts="2026-01-01T00:00:10Z", review=False):
+    payload = f'{{"code_review":{{"status":"{status}","commit_sha":"{sha}","has_unresolved_findings":{str(unresolved).lower()}}}}}'
+    node = {"id": cid, "url": f"https://github.com/o/r/pull/7#{cid}", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}, "body": f"Codex review\n<!-- codex-review-state:v1 {payload} -->"}
+    return {**node, "state": "COMMENTED", "submittedAt": ts, "commit": {"oid": sha}} if review else {**node, "updatedAt": ts}
+
+
+def run_cli_with_recorded_gh(tmp_path, pr_payload, checks_payload):
+    """Black-box CLI test with recorded gh responses; exits after two polls unless pr-wait exits first."""
+    state, pr_file, chk_file, shim = tmp_path / "calls.txt", tmp_path / "pr.json", tmp_path / "checks.json", tmp_path / "gh"
+    pr_file.write_text(json.dumps({"data": {"viewer": {"login": "me"}, "repository": {"pullRequest": pr_payload}}}))
+    chk_file.write_text(json.dumps(checks_payload))
+    shim.write_text(f"#!{sys.executable}\nimport pathlib, sys\na = sys.argv[1:]\nif a[:2] == ['pr', 'view']: print('{{\"number\":7}}')\nelif a[:2] == ['api', 'graphql']:\n    c = pathlib.Path({str(state)!r}); n = int(c.read_text()) if c.exists() else 0; c.write_text(str(n + 1))\n    if n >= 2: print('stopped after 2 polls', file=sys.stderr); sys.exit(1)\n    print(pathlib.Path({str(pr_file)!r}).read_text())\nelif a[:2] == ['pr', 'checks']: print(pathlib.Path({str(chk_file)!r}).read_text())\nelif a[:2] == ['api', 'repos/o/r/rules/branches/main']: print('ci-ok')\nelif a[:2] == ['api', 'repos/o/r/compare/' + 'b'*40 + '...' + 'a'*40]: print('0')\n")
+    shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
+    env = {**os.environ, "HOME": str(tmp_path), "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"}
+    runner = "import runpy, sys, time; time.sleep = lambda _s: None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    return subprocess.run([sys.executable, "-c", runner, str(SCRIPT), "7", "--repo", "o/r", "--until", "ready"], env=env, capture_output=True, text=True, timeout=20, check=False)
+
+
+@pytest.mark.parametrize(
+    ("comments", "reviews", "threads", "expected_code", "needle"),
+    [
+        ([codex_node("in_progress")], [], [], 1, "stopped after 2 polls"),
+        ([codex_node("completed", sha="0" * 40)], [], [], 1, "comment '@codex review' to re-run"),
+        ([codex_node("completed", unresolved=False)], [], [], 0, "ready on aaaaaaa"),
+        ([codex_node("completed", unresolved=True)], [], [], 1, "blocked by codex unresolved findings"),
+        ([codex_node("completed", unresolved=False)], [], [{"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"id": "t1", "url": "https://github.com/o/r/pull/7#t1", "body": "bug", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}]}}], 1, "blocked by 1 unresolved threads"),
+        ([codex_node("in_progress", cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 1, "stopped after 2 polls"),
+        ([codex_node("completed", unresolved=False, cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", unresolved=True, cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 0, "ready on aaaaaaa"),
+    ],
+)
+def test_codex_review_states_via_cli(tmp_path, comments, reviews, threads, expected_code, needle):
+    pr = {"state": "OPEN", "url": "https://github.com/o/r/pull/7", "headRefOid": "a" * 40, "baseRefName": "main", "mergeStateStatus": "CLEAN", "author": {"login": "me"}, "baseRef": {"target": {"oid": "b" * 40}}, "comments": {"nodes": comments}, "reviews": {"nodes": reviews}, "reviewThreads": {"nodes": threads}}
+    checks = [{"name": "ci-ok", "bucket": "pass", "link": "https://x/ci", "description": ""}, {"name": "codex-lint", "bucket": "pass", "link": "https://x/l", "description": ""}]
+    proc = run_cli_with_recorded_gh(tmp_path, pr, checks)
+    assert proc.returncode == expected_code and needle in proc.stdout, proc.stdout + proc.stderr
 
 
 def test_ready_keeps_waiting_when_gating_bot_was_seen(prw, monkeypatch, capsys):
     watcher = make_watcher(prw, gating_seen=False)
-    prior_review = {
-        "id": "r1",
-        "author": {"login": "greptile-apps"},
-        "state": "COMMENTED",
-        "commit": {"oid": "0" * 40},
-        "body": "earlier review",
-        "url": "https://github.com/o/r/pull/7#pullrequestreview-1",
-    }
+    prior_review = {"id": "r1", "author": {"login": "greptile-apps"}, "state": "COMMENTED", "commit": {"oid": "0" * 40}, "body": "earlier review", "url": "https://github.com/o/r/pull/7#pullrequestreview-1"}
     stub_poll_inputs(prw, watcher, monkeypatch, reviews=[prior_review])
     watcher.poll()
     assert watcher.state["gating_seen"] is True
-    watcher.poll()  # no SystemExit: still waiting for the bot to review this head
+    watcher.poll()
     assert "ready on" not in capsys.readouterr().out
 
 
@@ -200,33 +204,14 @@ def test_unknown_workflow_state_keeps_the_guard(prw, monkeypatch, capsys):
 
 
 def test_has_pr_workflows_reads_triggers(prw, monkeypatch):
-    files = {
-        ".github/workflows/a.yml": "on:\n  push:\n    branches: [main]\n",
-        ".github/workflows/b.yml": "# pull_request is off\non: workflow_dispatch\n",
-        ".github/workflows/d.yml": (
-            "on:\n  push:\n    branches: [main]\nconcurrency:\n  group: ${{ github.event_name == 'pull_request' }}\n"
-            "jobs:\n  x:\n    if: github.event_name == 'pull_request'\n"
-        ),
-        "dynamic/dependabot": "unused",
-    }
-
-    def fake_gh_lines(_args):
-        return list(files)
-
-    def fake_gh(args, allow=(0,)):
-        return subprocess.CompletedProcess(args, 0, files[args[-1].split("contents/")[1]], "")
-
-    monkeypatch.setattr(prw, "gh_lines", fake_gh_lines)
-    monkeypatch.setattr(prw, "gh", fake_gh)
+    files = {".github/workflows/a.yml": "on:\n  push:\n    branches: [main]\n", ".github/workflows/b.yml": "# pull_request is off\non: workflow_dispatch\n", ".github/workflows/d.yml": "on:\n  push:\n    branches: [main]\nconcurrency:\n  group: ${{ github.event_name == 'pull_request' }}\njobs:\n  x:\n    if: github.event_name == 'pull_request'\n", "dynamic/dependabot": "unused"}
+    monkeypatch.setattr(prw, "gh_lines", lambda _a: list(files))
+    monkeypatch.setattr(prw, "gh", lambda args, allow=(0,): subprocess.CompletedProcess(args, 0, files[args[-1].split("contents/")[1]], ""))
     assert prw.has_pr_workflows("o/r") is False
     files[".github/workflows/c.yml"] = "on:\n  pull_request:\n    types: [opened]\n"
-    assert prw.has_pr_workflows("o/r") is True
-    assert prw.runs_on_pull_request("on: [push, pull_request]\n") is True
+    assert prw.has_pr_workflows("o/r") is True and prw.runs_on_pull_request("on: [push, pull_request]\n") is True
 
 
 def test_has_pr_workflows_api_error_is_unknown(prw, monkeypatch):
-    def boom(_args):
-        raise prw.GhError("HTTP 403", False)
-
-    monkeypatch.setattr(prw, "gh_lines", boom)
+    monkeypatch.setattr(prw, "gh_lines", lambda _a: (_ for _ in ()).throw(prw.GhError("HTTP 403", False)))
     assert prw.has_pr_workflows("o/r") is None

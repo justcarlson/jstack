@@ -1,6 +1,6 @@
 ---
 name: babysit-pr
-description: Monitor a pull request through review and CI. Use when the user asks to monitor, watch, or babysit a PR.
+description: Watch a PR through CI and review bots. Use to monitor, watch, or babysit a PR.
 ---
 
 # Babysit PR
@@ -52,11 +52,13 @@ threads, PR closed), and 2 on bad input. A repo with no required
 checks and no `pull_request` workflow counts as 0-CI and finishes after two
 stable polls; `--allow-no-ci` forces that.
 
-- `ready` (default): required checks green, Greptile or Macroscope reviewed the
-  head — or no gating bot has ever reviewed the PR — and no unresolved threads.
-  Use this to babysit.
-- `green`: required checks only. Use it when you only care about checks, not
-  review bots.
+- `ready` (default): required checks green, every active gating review bot
+  finished on the current head (GitHub Codex Code Review via
+  `chatgpt-codex-connector` checking `<!-- codex-review-state:v1 {...} -->`
+  `status`, `commit_sha`, and `has_unresolved_findings`; Greptile/Macroscope
+  when installed, ignored when absent), and zero unresolved review threads.
+  Falls back to `green` when no gating bot is active on the PR.
+- `green`: required checks only.
 - `any-change`: exit on the first event.
 
 In Claude Code, run it with the Monitor tool (`timeout_ms: 3600000`), so each
@@ -73,45 +75,17 @@ message. Never post or say "still waiting".
 
 ### Merge
 
-With merge authority (the user asked, or you own the repo and `rules/AGENTS.md`
-allows it), once every non-CI gate passes on the final HEAD (`proof-pack.py
-verify`, `check-pr-body.py`, cross-family `APPROVE`, completed bot reviews,
-resolved threads, no blocking human review — leaving only required CI pending),
-enable auto-merge: `gh pr merge --squash --auto`, or in T3 Code
-`pull_request_merge` with `method: "squash"`, `expectedHeadSha` and
-`auto: true`. Disable auto-merge (`gh pr merge --disable-auto`) before pushing
-any later commit. A push voids proof: prove again. When ready, merge with
-`gh pr merge --squash`. Without merge authority (`full-stop`, Layer-2 workers),
-never merge or set auto-merge: report the PR ready.
-
-For a stack, pass `stack: true` to merge all layers: prove each layer's head
-first. `auto: true` does not run `proof-pack.py verify`; disable it before any
-push and never set it until all non-CI gates pass on the proved head.
+Follow `full-send`'s canonical Merge gate (including auto-merge and stack rules). A push voids proof: prove again. Without merge authority (`full-stop`, Layer-2 workers), never merge or set auto-merge.
 
 ## GitHub rate limits
 
-`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When it is used
-up, use REST (separate limit): `gh api repos/<owner>/<repo>/pulls/<n>` and
-`.../commits/<sha>/check-runs`.
+`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When it is used up, use REST: `gh api repos/<owner>/<repo>/pulls/<n>` and `.../commits/<sha>/check-runs`.
 
 ## Reviews
 
-Only act on checks and comments newer than the latest push. Every bot or
-reviewer comment starts as **decline** until you verify against the source that
-it is a real bug in the intended path on the real target.
+Act only on checks and comments newer than the latest push. Follow `sol-loop`'s canonical decline-by-default triage: fix only verified bugs in the intended path; decline nits, style, rare/hypothetical cases, and extra guards with a one-line written reason (via `leaving-pr-comments`) and resolve the thread.
 
-A factually true point about another platform or hardware, a rare or
-hypothetical edge case, an unused flag, an extra guard, style, or extra tests
-is a **decline** — never fix or bundle it, even while editing the same file.
-Prefer fixes that delete or narrow code over adding new state, helpers, or
-options.
-
-If the repo has
-`.macroscope/check-run-agents/*.md`, read those rules before replying to
-Macroscope. CodeRabbit is advisory: never wait for it or hold a merge for it.
-
-When declining a finding, reply with a one-line written reason (via
-`leaving-pr-comments`) and resolve the thread.
+Wait for GitHub Codex Review (`chatgpt-codex-connector`) whenever it is active on the PR; do not merge before its `codex-review-state:v1` completes cleanly on the current head with zero unresolved threads. Read `.macroscope/check-run-agents/*.md` before replying to Macroscope if present. CodeRabbit is advisory: never wait for it.
 
 ## Base branch and merging
 

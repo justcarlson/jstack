@@ -11,7 +11,7 @@ Three layers keep Main quiet. Main (this skill) holds intent and taste. One Orch
 
 - **`epic <goal>`**: Stages 1–2 only. The Orchestrator publishes one decision-ready plan and stops. No issues, worktrees or PRs.
 - **`ship epic`** (or `ship epic <plan-url>`, or a go-ahead on an active `epic` thread): Stages 3–6, to production.
-- **`epic full auto <goal>`** (or `full-auto epic`, or an explicit autonomy order such as "run until done"): the plan self-approves through `council`, then Stages 3–6.
+- **`epic full auto <goal>`** (or `full-auto epic`, or an explicit autonomy order such as "run until done"): the plan self-checks and enters Stages 3–6 directly (`council` is explicit-only).
 
 Cost or effort talk ("unlimited budget", "go big") never changes the mode. Default `epic` stays at Stage 2.
 

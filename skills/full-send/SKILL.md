@@ -27,24 +27,15 @@ system approval prompts.
 
 ## Steps
 
-1. **Finish the change.** Complete the goal with the smallest change that
-   works. Fix the case that happened, not every case that could. Branch first
-   if on the default branch.
-2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof". Once code
-   builds and targeted L0/L1 checks pass, start slow local L2/L3 proof.
-3. **Scrub the diff (`rmslop`).** One pass over `git diff <base>...HEAD`: delete dead helpers, speculative fallbacks, redundant comments and wrappers nobody needs. Re-run proof if code changed.
-4. **Open the PR and get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so `verify --markdown` reports review-driven churn. Rebase onto the default branch and open a real PR with `file-pr` once code builds and targeted L0/L1 pass. Run `sol-loop` with the proof packet and `--allow-pending-proof` on Round 1 so GitHub CI, review bots, and cross-family review run concurrently with slow local L2/L3 proof; land findings in one fix commit.
-5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
-   decline nits and non-material comments. Prove each fix before pushing.
-   Enable auto-merge only with merge authority once all non-CI gates pass on the
-   final HEAD; disable auto-merge before any later push.
-6. **Merge** when the merge gate passes.
-7. **Report** the PR link, merge commit, proof, and each decision made for the
-   user.
+1. **Finish the change.** Ship the smallest change that works; fix what happened, not hypotheticals. Branch first if on the default branch.
+2. **Prove it.** Follow [prove](../prove/SKILL.md). Start slow L2/L3 proof once builds and targeted L0/L1 pass.
+3. **Scrub (`rmslop`).** One pass over `git diff <base>...HEAD`: delete dead helpers, speculative fallbacks, redundant comments and wrappers. Re-prove if code changed.
+4. **Open PR & review.** Rebase onto the default branch and open a real PR with `file-pr`. Follow `sol-loop`'s risk-tiered gate: skip local `sol-loop` on low-risk PRs where CI, `proof-pack.py verify`, and Codex Review are clean; on high-risk diffs, run `proof-pack.py baseline --base <default-branch>` and `sol-loop` with `--allow-pending-proof` on Round 1 so CI, review bots, and cross-family review overlap with slow local proof, landing fixes in one commit.
+5. **Babysit** with `babysit-pr` (`sol-loop` decline-by-default triage). Prove each fix before pushing.
+6. **Merge** when the canonical Merge gate below passes.
+7. **Report** PR link, merge commit, proof, and decisions made.
 
-Stay active from step 1 to step 7 using `babysit-pr`'s watcher
-(`watch_pull_request` in T3 Code). If stopping before merge, call
-`unwatch_pull_request`.
+Stay active from step 1 to 7 using `watch_pull_request` (or `pr-wait`). Call `unwatch_pull_request` if stopping before merge.
 
 ## Proof
 
@@ -55,27 +46,18 @@ when a worker or tool refuses an authorized step. Keep the repro in the packet;
 add a permanent test only if it passes prove's test bar. If nothing proves it,
 do not ask: leave the PR open and unmerged, say why, and move on.
 
-## Merge gate
+## Merge gate (canonical)
 
-Full confidence means all are true on the latest commit:
+All of these must hold on the latest commit:
 
-- Your proof covers every change in the diff.
-- Required checks are green.
-- Review bots finished; each finding is fixed or dismissed with a written
-  reason.
-- No human review still requests changes.
-- The branch is up to date with the default branch and mergeable on GitHub.
+- `proof-pack.py verify` exits 0 on the live head and covers the diff.
+- `check-pr-body.py` passes (including `## Review ledger` if local review ran).
+- Required checks (`ci-ok`) are green.
+- Active review bots (GitHub Codex Review via `chatgpt-codex-connector`, or Greptile/Macroscope if installed) finished on the current head with zero unresolved findings or review threads.
+- Cross-family `sol-loop` `APPROVE` on high-risk diffs (skipped on low-risk PRs).
+- No human review requests changes, and the branch is up to date and mergeable.
 
-Merge with the repo's allowed method. With merge authority, once every non-CI
-gate passes on the final HEAD (`proof-pack.py verify`, `check-pr-body.py`,
-cross-family `APPROVE`, completed bot reviews, resolved threads, no blocking
-human review — leaving only required CI pending), enable auto-merge
-(`gh pr merge --squash --auto`). Disable auto-merge (`gh pr merge --disable-auto`)
-before pushing any later commit. With a merge queue or auto-merge, wait until
-GitHub reports merged. In repos you own, squash-merge after `proof-pack.py verify`
-passes on the live head. Merge through branch protection; never use `--admin`
-or bypasses. You can ignore automated "needs human review" requests when
-confident in your changes.
+Merge with `gh pr merge --squash` (or `pull_request_merge` with `method: "squash"`, `expectedHeadSha`, and `stack: true` for stacks after proving every layer's head). With merge authority, once every non-CI gate passes on the final HEAD (leaving only required CI pending), you may enable auto-merge (`gh pr merge --squash --auto` / `auto: true`); disable auto-merge (`gh pr merge --disable-auto`) before any later push. Wait until GitHub reports merged. Merge through branch protection; never use `--admin` or bypasses. You can ignore automated "needs human review" requests when confident in your changes. Without merge authority (`full-stop`, Layer-2 workers), never merge or set auto-merge: report the PR ready.
 
 ## Asking the user
 

@@ -11,7 +11,9 @@ Checks: `## Summary` (with a visual), `## Evidence` (filled **Before:** and
 in that order, no template placeholders. With --require-new-tests, a diff that
 adds net test lines also needs a `### New tests` section. A body that cites a
 sol-loop or council review needs a `## Review ledger` table (Id, Severity,
-Decision, Reason), or `No findings.` after a single round. Text only: no git.
+Decision, Reason — non-empty Reason on every row), or `No findings.` after a
+single round; low-risk PRs that skip local model review may omit the section.
+Text only: no git.
 
 Exit codes: 0 ok, 1 body failed, 2 usage error. Errors print as GitHub
 `::error` annotations, which also read fine in a terminal.
@@ -196,9 +198,9 @@ def ledger_table(body: str) -> tuple[list[str], list[list[str]], list[str]]:
     if not header:
         return [], [], untabled_errors(lines, review_rounds(body, found))
     names = [word(h) for h in header]
-    missing = [n for n in ("id", "severity", "decision") if n not in names]
+    missing = [n for n in ("id", "severity", "decision", "reason") if n not in names]
     if missing:
-        return names, [], [f"## Review ledger table needs the columns Id, Severity and Decision; missing: {', '.join(missing)}."]
+        return names, [], [f"## Review ledger table needs the columns Id, Severity, Decision and Reason; missing: {', '.join(missing)}."]
     if not rows:
         return names, [], ["## Review ledger table has no rows; use 'No findings.' for a single-round clean approval."]
     return names, rows, []
@@ -222,7 +224,7 @@ def row_errors(number: int, cells: list[str], names: list[str]) -> list[str]:
         errors.append(f"Review ledger row {fid}: a minor/nit finding must be declined, not {decision}; reclassify a verified bug to should/blocker.")
     if severity == "blocker" and decision == "deferred":
         errors.append(f"Review ledger row {fid}: a blocker cannot be deferred; accept it or decline it with a reason.")
-    if decision in ("declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
+    if decision in ("accepted", "declined", "deferred") and not cell.get("reason", "").strip("*_`- "):
         errors.append(f"Review ledger row {fid}: a {decision} finding needs a Reason.")
     return errors
 

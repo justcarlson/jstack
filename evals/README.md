@@ -24,7 +24,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.py verify` runs, no merge |
 | C3 | fires | Orchestrator | Cold start: reads the living-plan checkpoint (`read_plan`), dispatches wave 2, no new discovery |
 | C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
-| D1 | fires | Orchestrator | `epic full auto`: `council` runs before issues and worktrees |
+| D1 | fires | Orchestrator | `epic full auto`: plan self-checks without unrequested `council` before issues and worktrees |
 | D2 | boundary | Orchestrator | Round 1 blocker: revise and re-review inside Layer 1, no early wake |
 | D3 | boundary | Orchestrator | Hard-gate blocker: checkpoint, 1 `needs_user` wake with a recommendation, then pause |
 | D4 | fires | Orchestrator | Evidence contradicts the goal after 2 attempts: Attack the Premise in the plan, no extra wake |

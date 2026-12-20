@@ -69,6 +69,7 @@ REDACTED = "[REDACTED]"
 
 # Test bar (see references/test-bar.md). Heuristics over added diff lines.
 TEST_LOC_LIMIT = 40
+DEFAULT_REVIEW_CHURN_WARN = 15
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$")
 DOC_PATH = re.compile(r"(^|/)docs?/|\.(md|mdx|rst|txt)$|(^|/)(README|CHANGELOG|LICENSE)[^/]*$", re.IGNORECASE)
 MIX_GLYPHS = (("app", "█"), ("tests", "▓"), ("docs", "░"))
@@ -1234,19 +1235,28 @@ class Audit:
                 self.failures.append(f"block {block['id']}: {block['surface']} is blocked ({block.get('class')}): {block.get('reason')}")
         return blocked
 
-    def review(self) -> dict | None:
+    def review(self) -> tuple[dict | None, list[str]]:
         data = self.pack.data
         limit = getattr(self.args, "max_review_churn", None)
+        if limit is not None and limit < 0:
+            self.failures.append("review churn: --max-review-churn must be >= 0")
+            return None, []
         if not data.get("review_baseline"):
             if limit is not None:
                 self.failures.append("review churn: no baseline recorded; run proof-pack.py baseline --base <ref> before review starts")
-            return None
+            return None, []
         try:
             review = review_churn(self.args.repo, self.pack.dir, data["review_baseline"])
         except (RuntimeError, KeyError) as exc:
             review = {"error": str(exc)}
+        warnings: list[str] = []
         if limit is None:
-            return review
+            if "error" not in review and review["churn"] > DEFAULT_REVIEW_CHURN_WARN and not data.get("review_growth_justification"):
+                warnings.append(
+                    f"review churn {review['churn']} LOC exceeds default {DEFAULT_REVIEW_CHURN_WARN} LOC without review-growth justification; "
+                    "pass --max-review-churn or run proof-pack.py note --review-growth-justification \"<finding ids and why>\""
+                )
+            return review, warnings
         if "error" in review:
             self.failures.append(f"review churn: {review['error']}")
         elif review["churn"] > limit and not data.get("review_growth_justification"):
@@ -1254,7 +1264,7 @@ class Audit:
                 f"review churn {review['churn']} LOC is over --max-review-churn {limit} with no review-growth justification; "
                 "run proof-pack.py note --review-growth-justification \"<finding ids and why>\""
             )
-        return review
+        return review, warnings
 
     def level(self, required: str) -> None:
         if required not in LEVELS:
@@ -1377,7 +1387,8 @@ def evaluate(pack: Pack, args: argparse.Namespace) -> dict:
         spec_fail, spec_warn = spec_lock_check(args.repo, spec_base, spec_report)
         audit.failures += spec_fail
         warnings += spec_warn
-    review = audit.review()
+    review, review_warnings = audit.review()
+    warnings += review_warnings
     audit.level(required)
     return {
         "mix": diff_mix(args, data) if getattr(args, "markdown", False) else None,

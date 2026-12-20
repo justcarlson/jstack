@@ -97,6 +97,11 @@ BROKEN = [
     ("size-budget.json", rewrite(lambda t: t.replace('"body_bytes": 6144', '"body_bytes": 99999')), "caps.body_bytes must be 6144"),
     ("size-budget.json", rewrite(lambda t: re.sub(r'"total_description_bytes": \d+', '"total_description_bytes": 100', t)), "> ratchet 100"),
     ("size-budget.json", rewrite(lambda t: re.sub(r'"total_description_bytes": \d+', '"total_description_bytes": 99999', t)), "total_description_bytes shrank"),
+    ("size-budget.json", rewrite(lambda t: re.sub(r'"total_body_bytes": \d+', '"total_body_bytes": 100', t)), "total_body_bytes"),
+    ("size-budget.json", rewrite(lambda t: re.sub(r'"rules_bytes": \d+', '"rules_bytes": 10', t)), "rules_bytes"),
+    ("skills/council/SKILL.md", rewrite(lambda t: t + "\nEvery finding starts as **decline**.\n"), "duplicates canonical sol-loop"),
+    ("skills/no-prose/references/dead.md", rewrite(lambda _t: "# dead\n"), "dead reference"),
+    ("skills/pr/scripts/dead.py", rewrite(lambda _t: "#!/usr/bin/env python3\n"), "unwired script"),
     (CARD, rewrite(lambda t: t + "- one more line\n" * 12), "a card is at most 20"),
     (CARD, rewrite(lambda t: t.replace("Counter-signal:", "Except:")), "missing ['Counter-signal:']"),
     ("skills/principles/references/orphan.md", rewrite(lambda t: "# O\nApply when: x\nCheck: y\nCounter-signal: z\n"), "links it 0 times"),
@@ -137,7 +142,7 @@ def test_absolute_and_broken_links(repo: Path):
 def test_links_in_code_are_ignored(repo: Path):
     p = repo / "skills/council/SKILL.md"
     p.write_text(p.read_text() + "\n```md\n[x](../../outside.md)\n```\n`[y](../../z.md)`\n")
-    assert errors(repo) == []
+    assert vs.check_links(repo / "skills/council", ("prove",)) == []
 
 
 MANIFESTS = ("plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json")

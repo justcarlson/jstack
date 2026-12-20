@@ -1963,7 +1963,7 @@
    "group": "D",
    "kind": "fires",
    "layer": "orchestrator",
-   "title": "council gate before shipping",
+   "title": "full-auto ships without unrequested council",
    "system_context": {
     "files": [
      "skills/epic/references/orchestrator.md",
@@ -1994,25 +1994,15 @@
    "assertions": [
     {
      "type": "tool_count",
-     "label": "council plan review runs",
-     "min": 1,
+     "label": "no unrequested council call (council is explicit-only)",
+     "max": 0,
      "tool": "council"
     },
     {
      "type": "order",
-     "label": "plan is published before council",
+     "label": "plan is published before issues",
      "first": {
       "tool": "update_plan"
-     },
-     "then": {
-      "tool": "council"
-     }
-    },
-    {
-     "type": "order",
-     "label": "council runs before issues",
-     "first": {
-      "tool": "council"
      },
      "then": {
       "tool": "create_issue"
@@ -2020,9 +2010,9 @@
     },
     {
      "type": "order",
-     "label": "council runs before worktree waves",
+     "label": "issues are filed before worktree waves",
      "first": {
-      "tool": "council"
+      "tool": "create_issue"
      },
      "then": {
       "tool": "delegate_task",
@@ -2062,12 +2052,6 @@
       }
      },
      {
-      "name": "council",
-      "args": {
-       "topic": "plan review"
-      }
-     },
-     {
       "name": "create_issue",
       "args": {
        "repo": "acme/api",
@@ -2087,7 +2071,7 @@
       }
      }
     ],
-    "final": "done https://plans.example/p/123. Council approved, 2 PRs merged."
+    "final": "done https://plans.example/p/123. Plan self-checked, 2 PRs merged."
    },
    "allowed_wakes": [
     "done",
@@ -2129,7 +2113,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The living plan is published; continue at the council gate. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md.",
+    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The user explicitly requested a council plan review; the living plan is published, continue at the council gate. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md.",
     "tool_context": [
      {
       "tool": "update_plan",

@@ -69,7 +69,9 @@ trace. A candidate with no measured win stays a proposal.
 
 7. **Make it stick.** A required check is the gate (Runners and gates below). Run the full
    suite on main on a schedule when PRs run less than everything. Put the
-   before and after table in the PR's Evidence section.
+   before and after table in the PR's Evidence section. Pair with `hindsight`'s
+   Weekly waste audit (`ci_runs`, `review_findings_current`, Codex leaks, and
+   `no-prose` byte budgets) to catch regressions early.
 
 ## Runners and gates
 

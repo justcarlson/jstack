@@ -178,18 +178,18 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 ### Review ledger
 
-Optional when no review ran. Required after `sol-loop` or `council`: add a level-2 `## Review ledger` after Merge Danger, with no `###` inside it. Use one table row per finding:
+Optional when a low-risk PR skips local model review (CI + `proof-pack.py verify` + clean GitHub Codex Review). Required after `sol-loop` or `council`: add a level-2 `## Review ledger` after Merge Danger, with no `###` inside it. Use one table row per finding:
 
 ```markdown
 ## Review ledger
 
 | Id | Reviewer | Round | Severity | Decision | Reason |
 | --- | --- | --- | --- | --- | --- |
-| S1 | opus | 1 | should | Accepted | |
-| S2 | neon | 1 | nit | Declined | style only, no bug |
+| S1 | reviewer | 1 | should | Accepted | fixed null guard in abc1234 |
+| S2 | reviewer | 1 | nit | Declined | style only, no bug |
 ```
 
-- `Id` looks like `S1`, `F2` or `R2-1`. `Decision` is accepted, declined or deferred; a declined or deferred row needs a `Reason`.
+- `Id` looks like `S1`, `F2` or `R2-1`. `Decision` is accepted, declined or deferred; **every** row (including Accepted) needs a non-empty `Reason` (fix ref/evidence for Accepted, one-line evidence for Declined/Deferred).
 - `Severity` is yours, after you verify the finding: blocker, major, should, minor or nit. Reviewer labels such as P1 or high map to it.
 - A `minor` or `nit` row must be declined. Accept one only after you show a real bug and reclassify it to should or blocker.
 - Write `No findings.` instead of a table only for a clean single-round review. After two or more rounds, log every round's findings.

@@ -7,14 +7,14 @@
                          [--issue URL] [--brief-file PATH] [--max-brief-tokens 2500]
   epic-state.py checkpoint --wave ID --task ID [--status S] [--worker ID] [--branch B]
                            [--pr URL] [--head-sha SHA] [--proof-head-sha SHA]
-                           [--review-verdict APPROVE|CHANGES|PENDING] [--merged-sha SHA]
+                           [--review-verdict APPROVE|SKIP_LOW_RISK|CHANGES|PENDING] [--merged-sha SHA]
   epic-state.py check-ready --wave ID [--task ID]
   epic-state.py status [--json]
   epic-state.py self-test
 
 Every subcommand but `self-test` takes `--state PATH` (default `.epic/state.json`).
 Tasks in one wave must own disjoint file globs. `check-ready` is the pre-merge gate:
-disjoint globs, a head SHA, proof on that same head, and an APPROVE verdict.
+disjoint globs, a head SHA, proof on that same head, and an APPROVE or SKIP_LOW_RISK verdict.
 
 Exit codes: 0 ok, 1 refused or not ready, 2 usage error.
 """
@@ -37,7 +37,8 @@ from pathlib import Path
 SCHEMA = "jstack.epic/1"
 DEFAULT_STATE = ".epic/state.json"
 STATUSES = ("pending", "running", "merged", "blocked")
-VERDICTS = ("APPROVE", "CHANGES", "PENDING")
+VERDICTS = ("APPROVE", "SKIP_LOW_RISK", "CHANGES", "PENDING")
+READY_VERDICTS = frozenset({"APPROVE", "SKIP_LOW_RISK"})
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -274,8 +275,8 @@ def readiness(state: dict, wave: str, only: str | None) -> list[str]:
             problems.append(f"{tid}: no head_sha")
         elif task["proof_head_sha"] != task["head_sha"]:
             problems.append(f"{tid}: proof head {task['proof_head_sha'] or 'unset'} is not head {task['head_sha']}")
-        if task["review_verdict"] != "APPROVE":
-            problems.append(f"{tid}: review verdict is {task['review_verdict']}, not APPROVE")
+        if task["review_verdict"] not in READY_VERDICTS:
+            problems.append(f"{tid}: review verdict is {task['review_verdict']}, not APPROVE or SKIP_LOW_RISK")
     return problems
 
 
@@ -381,6 +382,10 @@ def _gate_cases(run, expect, base: tuple[str, ...]) -> None:
     gate("task ready", 0)
     mark("--review-verdict", "CHANGES")
     gate("verdict gate", 1, "not APPROVE")
+    mark("--review-verdict", "SKIP_LOW_RISK")
+    gate("low-risk skip ready", 0)
+    mark("--head-sha", "d" * 40, "--proof-head-sha", "d" * 40)
+    gate("new head voids skip verdict", 1, "PENDING")
     mark("--review-verdict", "APPROVE")
     mark("--head-sha", "c" * 40, "--proof-head-sha", "c" * 40)
     gate("new head voids verdict", 1, "PENDING")

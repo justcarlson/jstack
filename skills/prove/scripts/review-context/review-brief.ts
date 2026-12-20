@@ -199,7 +199,7 @@ function rules(mode: string, allowPendingProof = false) {
   const bar = fileURLToPath(new URL("../../references/test-bar.md", import.meta.url));
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
-    "Check intent, callers and proof. Only verified [blocker]/[should] bugs here. No nits or post-approval notes.",
+    "Check intent, callers and proof. Only verified [blocker]/[should] bugs hit on this target. Leave out anything you did not verify against real code/runs. No findings is a valid result. No nits or post-approval notes.",
     (allowPendingProof
       ? "Local proof is running in parallel; do not block on pending proof (mocked proof still blocks, and proof-pack.py verify gates merge)."
       : "Missing, stale or mocked proof blocks approval.") +
@@ -207,8 +207,8 @@ function rules(mode: string, allowPendingProof = false) {
       bar +
       ".",
     mode === "council"
-      ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Include file:line and repro."
-      : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, repro or none.",
+      ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Every finding needs file:line and run evidence (repro command/output or static-proof: <file:line>); never repro: none."
+      : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, evidence (repro command/output or static-proof: <file:line>; never repro: none).",
   ];
 }
 
@@ -220,7 +220,65 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
+const PLACEHOLDER_ONLY =
+  /^(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|skipped|pending|manual|-+|\.{2,}|<[^>]+>)$/i;
+const LEADING_PLACEHOLDER =
+  /^(?:none|n\/a|na|tbd|todo|nil|untested|unverified|skipped|pending)(?:\s*[,;:.—–-]|$)/i;
+const UNEXECUTED_EVIDENCE =
+  /\b(?:not|never|did\s+not|didn't|unable\s+to|could\s+not|couldn't)\s+(?:run|executed|tested|verified|reproduced|reproduce|applicable)\b|\bno\s+(?:repro|run|evidence|test|tests)\b/i;
+const SKIPPED_SUMMARY =
+  /^(?:[\w./-]+\s+){0,3}(?:was\s+|is\s+)?(?:skipped|pending|untested|unverified|omitted|deferred)(?:\s+[\w./-]+)?$/i;
+const BARE_REPRO_NONE =
+  /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null|(?:not|never)\s+(?:run|executed|tested|verified|applicable)|no\s+(?:repro|run))(?:["'`)]*)(?=\s|$|[.,;)])/i;
+const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi;
+const STATIC_FIELD = /\bstatic-proof\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi;
+const CONCRETE_EVIDENCE =
+  /`[^`]+`|https?:\/\/\S+|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\b[A-Za-z0-9._-]+\.[a-z0-9]{1,5}(?::\d+)?\b|--[a-z0-9]|\bexit\s+\d+\b|\b(?:status|code|http)\s*\d{3}\b|->|=>|\b(?:pytest|node|python3?|npm|npx|uvx?|git|gh|curl|bash|cargo|bun|ruff|actionlint|shellcheck|fail(?:ed|s|ure)?|error|exception|traceback|assert|panic|timeout)\b/i;
+const STATIC_LOC = /^(?:file:\/\/)?[^\s<>,"'`()]+(?::\d+|#L\d+)\b/;
 const SLACK = 3;
+
+function stripEvidenceWrap(raw: string): string {
+  return raw.trim().replace(/^[\s*"'`~_(\[|—–-]+/, "").replace(/[\s*"'`~_)\]|—–.,;:!?-]+$/, "").trim();
+}
+
+function checkEvidence(id: string, claim: string) {
+  if (BARE_REPRO_NONE.test(claim))
+    throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
+  let hasRun = false;
+  for (const m of claim.matchAll(EVIDENCE_FIELD)) {
+    const raw = m[1].trim();
+    if (!raw || /^[,;|]/.test(raw))
+      throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
+    const val = stripEvidenceWrap(raw);
+    const norm = val.replace(/[*_`~]/g, "").trim();
+    if (
+      !/[A-Za-z0-9]/.test(norm) ||
+      PLACEHOLDER_ONLY.test(norm) ||
+      LEADING_PLACEHOLDER.test(norm) ||
+      UNEXECUTED_EVIDENCE.test(norm) ||
+      SKIPPED_SUMMARY.test(norm) ||
+      !CONCRETE_EVIDENCE.test(val)
+    )
+      throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
+    hasRun = true;
+  }
+  let hasStatic = false;
+  for (const m of claim.matchAll(STATIC_FIELD)) {
+    const raw = m[1].trim();
+    const link = /^\[[^\]]*\]\(<?([^)>\s]+)>?\)/.exec(raw)?.[1];
+    const target = stripEvidenceWrap(link ?? raw).replace(/[*_`~]/g, "").trim();
+    if (
+      PLACEHOLDER_ONLY.test(target) ||
+      LEADING_PLACEHOLDER.test(target) ||
+      UNEXECUTED_EVIDENCE.test(target) ||
+      !STATIC_LOC.test(target)
+    )
+      throw Error(`${id}: missing concrete evidence; include repro: <cmd/output>, evidence: <run>, or static-proof: <file:line>.`);
+    hasStatic = true;
+  }
+  if (!hasRun && !hasStatic)
+    throw Error(`${id}: missing concrete evidence; include repro: <cmd/output>, evidence: <run>, or static-proof: <file:line>.`);
+}
 
 type Finding = { id: string; severity: string; file: string; line: number; claim: string };
 
@@ -281,13 +339,14 @@ function place(text: string) {
   return m ? { path: m[1], line: Number(m[2]), claim: claimOf(m[3]) } : undefined;
 }
 
-function parseReview(v: Record<string, any>) {
+function parseReview(v: Record<string, any>, stdinText?: string) {
   const reviewer = String(v.reviewer ?? "").trim(), file = v["review-file"], base = v.base;
   if (!file || !base || !reviewer || !/^[1-9]\d{0,2}$/.test(String(v.round ?? "")))
     throw Error("Provide --review-file --base --reviewer --round (a positive integer)");
   const round = Number(v.round), format = v.format ?? "markdown";
   if (format !== "markdown" && format !== "json") throw Error("Choose --format markdown or json.");
-  const text = readFileSync(file === "-" ? 0 : file, "utf8").replace(/\r\n/g, "\n");
+  const rawText = file === "-" ? (stdinText ?? readFileSync(0, "utf8")) : readFileSync(file, "utf8");
+  const text = rawText.replace(/\r\n/g, "\n");
   // Quoted examples inside code fences are not findings or verdicts.
   let fence = "";
   const lines = text.split("\n").filter((l) => {
@@ -315,6 +374,7 @@ function parseReview(v: Record<string, any>) {
     if (!path) throw Error(`${id}: ${spot.path} is not a changed file in the diff.`);
     if (spot.line < 1 || !ranges.get(path)!.some(([a, b]) => spot.line >= a && spot.line <= b))
       throw Error(`${id}: ${path}:${spot.line} is not within ${SLACK} lines of a changed hunk.`);
+    checkEvidence(id, spot.claim);
     findings.push({ id, severity, file: path, line: spot.line, claim: spot.claim });
   }
   if (verdict === "APPROVE" && findings.length) throw Error("VERDICT: APPROVE cannot carry findings.");
@@ -327,13 +387,19 @@ function parseReview(v: Record<string, any>) {
     if (!findings.some((f) => f.id === m[1])) throw Error(`--decision names unknown finding ${m[1]}.`);
     overrides.set(m[1], { decision: m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(), reason: (m[3] ?? "").trim() });
   }
-  const fallback = String(v["default-decision"] ?? "Accepted").toLowerCase();
-  if (!DECISIONS.has(fallback)) throw Error("--default-decision must be Accepted, Declined or Deferred.");
+  const fallbackRaw = v["default-decision"];
+  const fallback = fallbackRaw === undefined ? undefined : String(fallbackRaw).toLowerCase();
+  if (fallback !== undefined && !DECISIONS.has(fallback))
+    throw Error("--default-decision must be Accepted, Declined or Deferred.");
   const cell = (s: string) => s.replace(/\s+/g, " ").replaceAll("|", "/").trim();
   const rows = findings.map((f) => {
-    const o = overrides.get(f.id) ?? { decision: fallback[0].toUpperCase() + fallback.slice(1), reason: "" };
-    const reason = cell(o.reason || (o.decision === "Accepted" ? f.claim : "")).slice(0, 200);
-    if (o.decision !== "Accepted" && !reason) throw Error(`${f.id}: a ${o.decision} finding needs a reason.`);
+    const o =
+      overrides.get(f.id) ??
+      (fallback ? { decision: fallback[0].toUpperCase() + fallback.slice(1), reason: "" } : undefined);
+    if (!o)
+      throw Error(`${f.id}: missing explicit decision; pass --decision ${f.id}=Accepted|Declined|Deferred:<reason>.`);
+    const reason = cell(o.reason).slice(0, 200);
+    if (!reason) throw Error(`${f.id}: a ${o.decision} finding needs a reason (fix/evidence).`);
     if (f.severity === "blocker" && o.decision === "Deferred") throw Error(`${f.id}: a blocker cannot be deferred.`);
     return { ...f, decision: o.decision, reason };
   });
@@ -348,13 +414,19 @@ function parseReview(v: Record<string, any>) {
           ...rows.map((r) => `| ${r.id} | ${cell(reviewer)} | ${round} | ${r.severity} | ${r.decision} | ${r.reason} |`),
           "",
         ].join("\n");
-  if (verdict === "APPROVE" && round > 1)
-    console.error(`Round ${round} approved with no new findings. Add the earlier rounds' rows before filing.`);
-  console.log(format === "json" ? JSON.stringify({ verdict, round, reviewer, findings: rows, markdown }) : markdown.trimEnd());
+  const stderr =
+    verdict === "APPROVE" && round > 1
+      ? `Round ${round} approved with no new findings. Add the earlier rounds' rows before filing.\n`
+      : "";
+  const stdout =
+    (format === "json" ? JSON.stringify({ verdict, round, reviewer, findings: rows, markdown }) : markdown.trimEnd()) +
+    "\n";
+  return { stdout, stderr };
 }
 
-function main() {
+function execute(args: string[], stdinText?: string) {
   const { values: v } = parseArgs({
+    args,
     options: {
       "parse-review": { type: "boolean" },
       "allow-pending-proof": { type: "boolean" },
@@ -380,7 +452,7 @@ function main() {
       paths: { type: "string", multiple: true },
     },
   });
-  if (v["parse-review"]) return parseReview(v);
+  if (v["parse-review"]) return parseReview(v, stdinText);
   if (v.mode !== "council" && v.mode !== "sol-loop")
     throw Error("Choose --mode council or sol-loop.");
   if (
@@ -459,15 +531,26 @@ function main() {
         ]
       : []),
   ].join("\n");
-  console.log(
-    JSON.stringify({ target: model, task, metadata: { ...scope, bytes: Buffer.byteLength(task) } }),
-  );
+  return {
+    stdout:
+      JSON.stringify({ target: model, task, metadata: { ...scope, bytes: Buffer.byteLength(task) } }) + "\n",
+    stderr: "",
+  };
 }
-try {
-  main();
-} catch (error) {
-  console.error(
-    error instanceof Error ? error.message.split("\n")[0] : "Review context unavailable",
-  );
-  process.exitCode = 1;
+
+export function runCli(args: string[], stdinText?: string): { status: number; stdout: string; stderr: string } {
+  try {
+    const out = execute(args, stdinText);
+    return { status: 0, stdout: out.stdout, stderr: out.stderr };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.split("\n")[0] : "Review context unavailable";
+    return { status: 1, stdout: "", stderr: msg + "\n" };
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const res = runCli(process.argv.slice(2));
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  process.exitCode = res.status;
 }
