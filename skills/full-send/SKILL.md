@@ -32,13 +32,13 @@ system approval prompts.
 1. **Finish the change.** Complete the goal with the smallest change that
    works. Fix the case that happened, not every case that could. Branch first
    if on the default branch.
-2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof".
-3. **Get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so
-   `verify --markdown` reports review-driven churn, then use `sol-loop` with
-   the proof packet.
-4. **Scrub the diff (`rmslop`).** One pass over `git diff <base>...HEAD`: delete dead helpers, speculative fallbacks, redundant comments and wrappers nobody needs. Re-run proof if code changed. Then **file the PR** with `file-pr` after rebasing onto the default branch.
+2. **Prove it.** Follow [prove](../prove/SKILL.md). See "Proof". Once code
+   builds and targeted L0/L1 checks pass, start slow local L2/L3 proof.
+3. **Scrub the diff (`rmslop`).** One pass over `git diff <base>...HEAD`: delete dead helpers, speculative fallbacks, redundant comments and wrappers nobody needs. Re-run proof if code changed.
+4. **Open the PR and get feedback.** Run `proof-pack.py baseline --base <default-branch>` first so `verify --markdown` reports review-driven churn. Rebase onto the default branch and open a real PR with `file-pr` once code builds and targeted L0/L1 pass. Run `sol-loop` with the proof packet and `--allow-pending-proof` on Round 1 so GitHub CI, review bots, and cross-family review run concurrently with slow local L2/L3 proof; land findings in one fix commit.
 5. **Babysit the PR** with `babysit-pr`. Fix verified bugs and CI failures;
    decline nits and non-material comments. Prove each fix before pushing.
+   Enable auto-merge once all local gates pass on the final HEAD.
 6. **Merge** when the merge gate passes.
 7. **Report** the PR link, merge commit, proof, and each decision made for the
    user.
@@ -50,31 +50,32 @@ Stay active from step 1 to step 7 using `babysit-pr`'s watcher
 ## Proof
 
 Gather direct evidence per [prove](../prove/SKILL.md). `proof-pack.py verify`
-must exit 0 on the current head before `sol-loop` or `file-pr`; paste
-`verify --markdown` into PR Evidence. Follow `prove`'s fallback and stop rules
+must exit 0 on the final head before merge; paste `verify --markdown` into PR
+Evidence. Follow `prove`'s fallback and stop rules
 when a worker or tool refuses an authorized step. Keep the repro in the packet;
-add a permanent test only if it passes prove's test bar. If nothing proves the change,
+add a permanent test only if it passes prove's test bar. If nothing proves it,
 do not ask: leave the PR open and unmerged, say why, and move on.
 
 ## Merge gate
 
-Full confidence means all of these are true on the latest commit:
+Full confidence means all are true on the latest commit:
 
 - Your proof covers every change in the diff.
 - Required checks are green.
-- Review bots have finished, and each finding is fixed or dismissed with a
-  written reason.
+- Review bots finished; each finding is fixed or dismissed with a written
+  reason.
 - No human review still requests changes.
-- The branch is up to date with the default branch, and GitHub reports it as
-  mergeable.
+- The branch is up to date with the default branch and mergeable on GitHub.
 
-Merge with the method the repo uses. Check the allowed methods and recent merged
-PRs. If the repo uses a merge queue or auto-merge, stay until GitHub reports the
-PR as merged. In a repo you own, merge with `gh pr merge --squash` after
-`proof-pack.py verify` passes for the live head. Merge through branch protection
-as configured. Never use `--admin`
-or other bypasses. You can ignore automated reviews that request "needs human
-review" if you have high confidence in your changes.
+Merge with the method the repo uses. Check allowed methods and recent merged
+PRs. Once `proof-pack.py verify`, `check-pr-body.py`, and cross-family `APPROVE`
+pass on the final HEAD, enable auto-merge (`gh pr merge --squash --auto`) so
+merge fires when CI turns green. If the repo uses a merge queue or auto-merge,
+stay until GitHub reports the PR as merged. In a repo you own, merge with
+`gh pr merge --squash` after `proof-pack.py verify` passes for the live head.
+Merge through branch protection as configured. Never use `--admin` or other
+bypasses. You can ignore automated "needs human review" requests if you are
+confident in your changes.
 
 ## Asking the user
 

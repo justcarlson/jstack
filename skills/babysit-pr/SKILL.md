@@ -7,16 +7,15 @@ description: Monitor a pull request through review and CI. Use when the user ask
 
 ## Waiting
 
-Never write your own watcher, polling loop, or `sleep` loop. Use one watcher
-per PR: `watch_pull_request` in T3 Code, `pr-wait` everywhere else. Never run
-both on the same PR. Every watcher on a GitHub account shares one rate limit.
+Never write a watcher, polling loop, or `sleep` loop. Use one watcher per PR:
+`watch_pull_request` in T3 Code, `pr-wait` elsewhere. Never run both on one PR.
+Every watcher on a GitHub account shares one rate limit.
 
 ### In T3 Code: `watch_pull_request`
 
-Handle the existing checks and comments first. Then call
-`watch_pull_request` and end your turn. T3 Code wakes you with a message when
-a check fails, the required checks pass, someone comments or reviews, or the
-branch conflicts.
+Handle existing checks and comments first. Then call `watch_pull_request` and
+end your turn. T3 Code wakes you when a check fails, required checks pass,
+someone comments or reviews, or the branch conflicts.
 
 - **Only the thread that owns the PR watches it.** If you are a delegated
   child task (a reviewer, a Sol round, any `delegate_task` child), never call
@@ -24,9 +23,8 @@ branch conflicts.
   working on.
 - **A wake is news, not a merge decision.** Check the merge gate yourself.
 - **Unwatch when you hand off.** A watched thread stays in Working and out of
-  the user's inbox. When you stop (ready, blocked, or asking the user a question),
-  call `unwatch_pull_request` first. A merge or close ends the watch on its
-  own.
+  the user's inbox. When you stop (ready, blocked, or asking a question), call
+  `unwatch_pull_request` first. A merge or close ends the watch itself.
 - **"Stopped watching, could not read it"** usually means the GitHub rate
   limit is used up. Run `gh api rate_limit --jq .resources.graphql`. If
   `remaining` is near 0, wait for `reset` with one background command, then
@@ -41,16 +39,16 @@ with `t3 workflow show <run>`. It replaces the watcher. NEVER run a global
 
 ### Everywhere else: `pr-wait`
 
-Wait with `scripts/pr-wait` from this skill's directory (use its absolute
-path). Delegated children use it too, where native watches are not allowed.
+Wait with `scripts/pr-wait` from this skill's directory (absolute path).
+Delegated children use it too, where native watches are not allowed.
 
 ```bash
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
 ```
 
-It prints one line per real event. It exits 0 when the `--until` condition is
-met or the PR merges, 1 when it needs you (a required check failed, conflicts,
-unresolved threads, PR closed), and 2 on bad input. A repo with no required
+It prints one line per real event. It exits 0 when `--until` is met or the PR
+merges, 1 when it needs you (a required check failed, conflicts, unresolved
+threads, PR closed), and 2 on bad input. A repo with no required
 checks and no `pull_request` workflow counts as 0-CI and finishes after two
 stable polls; `--allow-no-ci` forces that.
 
@@ -65,29 +63,30 @@ In Claude Code, run it with the Monitor tool (`timeout_ms: 3600000`), so each
 line wakes you. Without a monitor, run it as one long command. It ends on its
 own.
 
-Start it again after you push, after you handle an exit 1, and after a resume.
-It remembers what it already reported, so nothing that arrived in between is
-lost. If it says another pid already watches the PR, do not start a second one.
-Kill the old one only if its events do not reach you.
+Restart it after you push, after an exit 1, and after a resume. It remembers
+what it already reported, so nothing in between is lost. If it reports another
+pid watches the PR, do not start a second one. Kill the old one only if its
+events do not reach you.
 
 With either watcher: when an event needs no action, end your turn without a
 message. Never post or say "still waiting".
 
 ### Merge
 
-When checks and reviews pass, run `check-pr-body.py` and `proof-pack.py verify`
-for the live head. A push voids proof: prove again. With merge authority (the
-user asked, or you own the repo and `rules/AGENTS.md` allows it), merge with
+When `proof-pack.py verify`, `check-pr-body.py` and cross-family `APPROVE`
+pass on the final HEAD, enable auto-merge so the PR merges as soon as CI turns
+green: `gh pr merge --squash --auto`, or in T3 Code `pull_request_merge` with
+`method: "squash"`, `expectedHeadSha` (the head you proved) and `auto: true`.
+A push voids proof: prove again. With merge authority (the user asked, or you
+own the repo and `rules/AGENTS.md` allows it), merge with
 `gh pr merge --squash`. Elsewhere, tell the human to merge in GitHub. Callers
 without merge authority, such as `full-stop` and Layer-2 workers, never merge:
 report the PR ready.
 
-In T3 Code, `pull_request_merge` also merges. Pass `method: "squash"` and
-`expectedHeadSha`, the head you proved. For a stack, pass `stack: true` to
-merge the PR and every layer below it: prove each layer's head first.
-`auto: true` merges on green checks, including after a later push. It does not
-run `proof-pack.py verify`: prove again after every push, and do not set `auto`
-until you have.
+For a stack, pass `stack: true` to merge the PR and every layer below it:
+prove each layer's head first. `auto: true` merges on green checks, including
+after a later push. It does not run `proof-pack.py verify`: prove again after
+every push, and do not set `auto` until you have.
 
 ## GitHub rate limits
 
@@ -116,18 +115,18 @@ When declining a finding, reply with a one-line written reason (via
 
 ## Base branch and merging
 
-Keep an eye on changes to `main` and rebase when needed. `pr-wait` reports when
-new base commits touch this PR's files, and when the PR becomes BEHIND or DIRTY.
-`watch_pull_request` reports conflicts only, so check for BEHIND yourself
-before you call the PR ready.
-If an overlapping PR makes this one obsolete, stop monitoring, report it to the
-user, and ask before closing the PR unless closure was explicitly authorized.
+Watch changes to `main` and rebase when needed. `pr-wait` reports when new base
+commits touch this PR's files and when it becomes BEHIND or DIRTY.
+`watch_pull_request` reports conflicts only, so check BEHIND before calling the
+PR ready.
+If an overlapping PR makes this one obsolete, stop monitoring and ask before
+closing it unless closure was authorized.
 
 Stop when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the
-latest head. Without merge authority (see Merge), report that the PR is ready.
-Right before a merge, run `git fetch` and check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits that landed
-after the last green run touch this PR's files. Rebase, push, and wait for green
-again.
+latest head. Without merge authority (see Merge), report the PR ready. Right
+before merge, run `git fetch` and recheck. Never merge when BEHIND or DIRTY, or
+when base commits after the last green run touch this PR's files. Rebase, push,
+and wait for green again.
 
 ## Layer-2 worker
 

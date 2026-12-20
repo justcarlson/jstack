@@ -195,6 +195,12 @@ try {
   rmSync(stray);
   commit();
   assert.match(brief("sol-loop").stderr, /Stale proof/);
+  const pendingProof = brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2");
+  assert.equal(pendingProof.status, 0, pendingProof.stderr);
+  const pendingOut = JSON.parse(pendingProof.stdout);
+  for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.py verify before merge"])
+    assert(pendingOut.task.includes(word), word);
+  assert.equal(pendingOut.metadata.files, 2);
 
   // --parse-review: validate reviewer output against the diff and emit a checkable ledger.
   mkdirSync(join(repo, "src"));

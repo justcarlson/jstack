@@ -130,13 +130,15 @@ const outside = (root: string, path: string) => {
   return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
 };
 
-function clean(root: string, proof: string, head: string) {
+function clean(root: string, proof: string, head: string, allowPendingProof: boolean) {
   if (basename(proof) !== "pack.json") throw Error("Expected a proof pack.json.");
   const pack = JSON.parse(readFileSync(proof, "utf8"));
-  if (pack.head_sha !== head) throw Error("Stale proof packet.");
   const dir = dirname(proof);
-  const verifier = fileURLToPath(new URL("../proof-pack.py", import.meta.url));
-  execFileSync("python3", [verifier, "verify", "--dir", dir], { stdio: "pipe" });
+  if (!allowPendingProof) {
+    if (pack.head_sha !== head) throw Error("Stale proof packet.");
+    const verifier = fileURLToPath(new URL("../proof-pack.py", import.meta.url));
+    execFileSync("python3", [verifier, "verify", "--dir", dir], { stdio: "pipe" });
+  }
   const allowed = new Set<string>();
   if (dir !== root && !outside(root, dir)) {
     allowed.add(proof);
@@ -314,6 +316,7 @@ function main() {
   const { values: v } = parseArgs({
     options: {
       "parse-review": { type: "boolean" },
+      "allow-pending-proof": { type: "boolean" },
       "review-file": { type: "string" },
       head: { type: "string" },
       round: { type: "string" },
@@ -381,7 +384,7 @@ function main() {
   git("merge-base", "--is-ancestor", base, previous);
   git("merge-base", "--is-ancestor", previous, head);
   const proof = realpathSync(v.proof);
-  clean(root, proof, head);
+  clean(root, proof, head, Boolean(v["allow-pending-proof"]));
   const scope = summary(previous, head, paths);
   if (!scope.files) throw Error("Review scope contains no changes.");
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -393,6 +396,9 @@ function main() {
     "Base: " + base,
     "Head: " + head,
     "Proof: " + proof,
+    ...(v["allow-pending-proof"]
+      ? ["Local proof is running in parallel and must pass proof-pack.py verify before merge."]
+      : []),
     "Scratch: " + scratch,
     [
       "Review: git --literal-pathspecs diff --no-ext-diff --no-textconv",
