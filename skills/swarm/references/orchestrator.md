@@ -30,11 +30,12 @@ Use for codebase audits, log/telemetry digs, doc comparisons or broad discovery 
 
 Use when the goal splits into disjoint, non-overlapping code slices (`isolation: "worktree"`).
 
-1. Partition work into non-overlapping file scopes; serialize shared-file dependencies into a follow-up wave.
+1. Partition work into non-overlapping file scopes. Consolidate cohesive disjoint slices into the fewest reviewable PRs: fan out up to `max_concurrent` slices and integrate them into 1–2 cohesive PRs instead of one tiny PR per slice. Serialize shared-file dependencies into a follow-up wave.
 2. Launch parallel `swarm_worker` leaves in isolated worktrees. Give each worker an explicit file scope, set `JSTACK_ALLOWED_GLOBS` (comma-separated globs) to enforce writes inside its slice, and require `proof-pack.py verify` before it reports.
 3. **Orchestrator gate:** a worker's "done" is a claim. Follow [prove](../../prove/SKILL.md): check `proof-pack.py verify` on each worker head, re-run at least one L1+ check yourself, and inspect artifacts.
-4. Run cross-family review ([sol-loop](../../sol-loop/SKILL.md) or [council](../../council/SKILL.md) for architecture/security/multi-repo risk; One-Step Diff Review fast path for small mechanically proved slices).
-5. Integrate/ship sequentially through [full-send](../../full-send/SKILL.md), [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (or hand back the verified diff/PR if the brief asked not to merge). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
+4. Run cross-family review ([sol-loop](../../sol-loop/SKILL.md) or [council](../../council/SKILL.md) for architecture/security/multi-repo risk; One-Step Diff Review fast path for small mechanically proved slices). Open PRs early once targeted checks pass so PR CI, review bots, local L2/L3 proof and cross-family review overlap.
+5. Pipeline follow-up waves. While the current PR waits on CI (`watch_pull_request` or `pr-wait`), immediately launch the next disjoint wave of `swarm_worker` leaves in isolated worktrees, stacked on the open PR when dependent or from `origin/main` when independent, instead of idling; use stacked squash merge (`pull_request_merge` with `stack: true`) where supported.
+6. Integrate/ship sequentially through [full-send](../../full-send/SKILL.md), [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (or hand back the verified diff/PR if the brief asked not to merge). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
 
 ### 3. Adversarial Refutation Swarm
 

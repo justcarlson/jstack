@@ -130,19 +130,44 @@ const outside = (root: string, path: string) => {
   return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
 };
 
-function clean(root: string, proof: string, head: string) {
+const PROOF_LOCK = /^\.(?:pack|exec|verify|label-[0-9a-f]{12})\.lock$/;
+const PROOF_STAGING = /^(?:\.tmp-\d+-[A-Za-z0-9_-]+\.log|\.pack\.[A-Za-z0-9_-]+\.tmp)$/;
+
+function isPendingProofPath(dir: string, full: string): boolean {
+  const rel = relative(dir, full);
+  if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return false;
+  if (PROOF_STAGING.test(rel)) return true;
+  const parts = rel.split(sep);
+  return parts.length === 2 && parts[0] === "logs" && parts[1].endsWith(".log") && !parts[1].startsWith(".");
+}
+
+function clean(root: string, proof: string, head: string, allowPendingProof: boolean) {
   if (basename(proof) !== "pack.json") throw Error("Expected a proof pack.json.");
   const pack = JSON.parse(readFileSync(proof, "utf8"));
-  if (pack.head_sha !== head) throw Error("Stale proof packet.");
   const dir = dirname(proof);
-  const verifier = fileURLToPath(new URL("../proof-pack.py", import.meta.url));
-  execFileSync("python3", [verifier, "verify", "--dir", dir], { stdio: "pipe" });
+  if (!allowPendingProof) {
+    if (pack.head_sha !== head) throw Error("Stale proof packet.");
+    const verifier = fileURLToPath(new URL("../proof-pack.py", import.meta.url));
+    execFileSync("python3", [verifier, "verify", "--dir", dir], { stdio: "pipe" });
+  }
   const allowed = new Set<string>();
-  if (dir !== root && !outside(root, dir)) {
+  const allowDir = dir !== root && !outside(root, dir);
+  if (allowDir) {
     allowed.add(proof);
-    for (const entry of [...pack.steps, ...pack.artifacts]) {
+    for (const entry of [
+      ...(pack.steps ?? []),
+      ...(pack.artifacts ?? []),
+      ...(pack.replays ?? []),
+    ]) {
       const file = resolve(dirname(dir), entry.log ?? entry.path);
       if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file);
+    }
+    for (const mut of pack.mutations ?? []) {
+      for (const key of ["planted_log", "restored_log"]) {
+        if (!mut[key]) continue;
+        const file = resolve(dirname(dir), mut[key]);
+        if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file);
+      }
     }
   }
   for (const row of git(
@@ -152,17 +177,35 @@ function clean(root: string, proof: string, head: string) {
     "--untracked-files=all",
     "--ignore-submodules=none",
   ).split("\0")) {
-    if (row && !(row.startsWith("?? ") && allowed.has(resolve(root, row.slice(3)))))
+    if (!row) continue;
+    const full = resolve(root, row.slice(3));
+    const relToDir = allowDir ? relative(dir, full) : "";
+    const isLock =
+      allowDir &&
+      PROOF_LOCK.test(relToDir) &&
+      existsSync(full) &&
+      realpathSync(full) === full;
+    const pendingInProof =
+      allowPendingProof &&
+      allowDir &&
+      isPendingProofPath(dir, full) &&
+      (!existsSync(full) || realpathSync(full) === full);
+    if (!(row.startsWith("?? ") && (allowed.has(full) || isLock || pendingInProof)))
       throw Error("Uncommitted work. Use the manual brief with untracked paths.");
   }
 }
 
-function rules(mode: string) {
+function rules(mode: string, allowPendingProof = false) {
   const bar = fileURLToPath(new URL("../../references/test-bar.md", import.meta.url));
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
     "Check intent, callers and proof. Only verified [blocker]/[should] bugs here. No nits or post-approval notes.",
-    "Missing, stale or mocked proof blocks approval. Test bar: " + bar + ".",
+    (allowPendingProof
+      ? "Local proof is running in parallel; do not block on pending proof (mocked proof still blocks, and proof-pack.py verify gates merge)."
+      : "Missing, stale or mocked proof blocks approval.") +
+      " Test bar: " +
+      bar +
+      ".",
     mode === "council"
       ? "Score /10. Blockers cap scores: missing direct proof 6/10, failed test bar 7/10. Apply the lower cap. Include file:line and repro."
       : "VERDICT: APPROVE or CHANGES. Test bar failure: [should], [blocker] if used as proof. Stable IDs: S1 [severity] file:line, claim, fix, repro or none.",
@@ -314,6 +357,7 @@ function main() {
   const { values: v } = parseArgs({
     options: {
       "parse-review": { type: "boolean" },
+      "allow-pending-proof": { type: "boolean" },
       "review-file": { type: "string" },
       head: { type: "string" },
       round: { type: "string" },
@@ -381,18 +425,24 @@ function main() {
   git("merge-base", "--is-ancestor", base, previous);
   git("merge-base", "--is-ancestor", previous, head);
   const proof = realpathSync(v.proof);
-  clean(root, proof, head);
+  const allowPendingProof = Boolean(v["allow-pending-proof"]);
+  if (allowPendingProof && (v.previous || v.ledger))
+    throw Error("--allow-pending-proof is only allowed on Round 1 (without --previous or --ledger).");
+  clean(root, proof, head, allowPendingProof);
   const scope = summary(previous, head, paths);
   if (!scope.files) throw Error("Review scope contains no changes.");
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
   const task = [
-    ...rules(v.mode),
+    ...rules(v.mode, allowPendingProof),
     "Repo: " + root,
     "Intent: " + v.intent,
     "Out of scope: " + v["out-of-scope"],
     "Base: " + base,
     "Head: " + head,
     "Proof: " + proof,
+    ...(allowPendingProof
+      ? ["Local proof is running in parallel and must pass proof-pack.py verify before merge."]
+      : []),
     "Scratch: " + scratch,
     [
       "Review: git --literal-pathspecs diff --no-ext-diff --no-textconv",

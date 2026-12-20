@@ -21,14 +21,18 @@ validates against the model's catalog options (`effort`, `reasoningEffort`,
 node "$PROVE/scripts/review-context/review-brief.ts" \
   --mode sol-loop --base "$BASE" --proof "$PACK/pack.json" \
   --catalog "$CATALOG" --author "$AUTHOR" --reviewer "$REVIEWER" \
-  [--effort xhigh] \
+  [--effort xhigh] [--allow-pending-proof] \
   --intent "$INTENT" --out-of-scope "$EXCLUSIONS" --scratch "$SCRATCH"
 ```
 
 Use an existing scratch directory outside the checkout. Set exclusions to
 `none` if appropriate. Omit `--paths` for the full change or repeat it for each
 literal repository-relative path. Only use the helper when the reviewer can
-read this checkout, the proof and the same files.
+read this checkout, the proof and the same files. `--allow-pending-proof` lets Round 1 (rejected with `--previous` or `--ledger`)
+start while slow local proof runs: it requires `pack.json` and a clean tree
+(allowing only recognized proof, lock, and staging files inside the proof dir),
+skips the `head_sha` and `proof-pack.py verify` pre-check, and adds a task note
+that local proof runs in parallel and must pass verify before merge.
 
 Use `--mode council` for an independent score. Each council round starts
 fresh. For a later sol-loop round, pass both `--previous <reviewed-sha>`

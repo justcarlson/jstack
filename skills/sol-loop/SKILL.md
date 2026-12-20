@@ -5,7 +5,7 @@ description: Use when the user says "sol loop".
 
 # sol-loop
 
-Review code before or after a PR with a reviewer from another model family.
+Review code before or after a PR with another model family's reviewer.
 Decline feedback by default: fix only verified bugs on the intended path.
 
 ## Budget
@@ -13,19 +13,19 @@ Decline feedback by default: fix only verified bugs on the intended path.
 - Default: 3 rounds. Round 1 is full; later rounds check only changes and
   open findings.
 - Extend to 5 only for security, auth, data loss, or state/concurrency while a
-  verified blocker or should is open, or if asked.
-- A narrow confirm is not a round: at most one per round, sent like a next round
+  blocker or should is open, or if asked.
+- A narrow confirm is not a round: at most one per round, sent as a next round
   with only a prescribed fix or requested evidence. Anything but APPROVE from
   it is an open finding.
 - Stop early if a round returns only declined findings or nits. Declined items
-  and comment/doc/format-only edits need no round.
+  and format/comment/doc-only commits need zero extra rounds.
 - One reviewer, no subagents. Ledger: id, severity, outcome, usage.
-- **One-Step Diff Review:** for a small, tightly scoped slice that `proof-pack.py verify` already proved, run one round with a cross-family frontier reviewer. `APPROVE` with no verified blocker or should ships; a narrow confirm is not needed. Run the full budget instead if the diff is large, touches security, auth, data loss or state, or the reviewer returns any finding.
+- **One-Step Diff Review:** for a small, scoped slice that `proof-pack.py verify` already proved, or a small post-`APPROVE` bot fix, run one narrow delta round with a cross-family frontier reviewer. `APPROVE` with no verified blocker or should ships; a narrow confirm is not needed. Run the full budget instead if the diff is large, touches security, auth, data loss or state, or the reviewer returns any finding.
 
 ## 1. Scope
 
 Run `git status --short`. Never stash, discard, or include unrelated changes;
-review only cleanly separable paths, else stop and ask. After `git fetch origin`
+review only separable paths, else stop and ask. After `git fetch origin`
 find the base:
 
 - PR: `gh pr view <n> --json baseRefName,headRefOid`. Check out the branch
@@ -34,9 +34,9 @@ find the base:
 - Local: `git merge-base HEAD origin/<default-branch>`. No remote: a base the
   user names, or `HEAD` for uncommitted changes.
 
-The change is base to working tree in those paths, with untracked files; use
-one diff command all rounds. State intent and out-of-scope in 1-2 sentences.
-Run covering checks; send no broken code. Before round 1 run
+Review base to working tree in those paths, with untracked files; use
+one diff command. State intent and out-of-scope in 1-2 sentences. Run
+covering checks; send no broken code. Before round 1 run
 `proof-pack.py baseline --base <ref>` (e.g. `origin/main`).
 
 ## 2. Start a reviewer
@@ -44,37 +44,39 @@ Run covering checks; send no broken code. Before round 1 run
 Honor the requested reviewer, the `review` role below, and local routing rules
 (cross-family). In T3 resolve exact IDs with `orchestrator_capabilities`. For
 clean commits, use the [brief builder](../prove/scripts/review-context/README.md)
-with `--mode sol-loop` (plus `--effort <variant>` when configured, e.g. `xhigh`)
-to prepare `target` and `task`. Pass those to a fresh `delegate_task` per round
-(`role: "review"`, `mode: "async"`, new `clientRequestId`), never
-`t3_thread_send`, `create_threads` or `t3_thread_launch`. Outside T3 use a
-native reviewer. Report an unavailable model; never silently substitute.
-Record the verdict in the PR body `## Review ledger` (`check-pr-body.py`).
+with `--mode sol-loop` (plus `--effort <variant>` when configured, e.g. `xhigh`;
+add `--allow-pending-proof` on Round 1 to overlap slow local proof) to prepare
+`target` and `task`. Proof must still pass `proof-pack.py verify` before merge.
+Pass those to a fresh `delegate_task` per round (`role: "review"`,
+`mode: "async"`, new `clientRequestId`), never `t3_thread_send`,
+`create_threads` or `t3_thread_launch`. Outside T3 use a native reviewer.
+Report an unavailable model; never silently substitute. Record the verdict in
+the PR body `## Review ledger` (`check-pr-body.py`).
 
 Do not edit scoped files while review runs; wait without polling. Timeout,
 error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify
-stop, restart with the ledger. On a missing verdict after the reviewer awaited a check,
-run it and send the unused narrow confirm; else start the next round or stop.
+stop, restart with the ledger. A missing verdict after the reviewer awaited a
+check: run it and send the unused narrow confirm; else start the next round or stop.
 
-For dirty trees or when the helper cannot run, use the
+For dirty trees or an unusable helper, use the
 [manual brief](references/review-brief.md). Keep untracked paths in scope.
-A failed proof or a model mismatch still blocks the review.
+A failed proof or a model mismatch still blocks approval.
 
 ## 3. Answer findings
 
-Every finding starts as **decline**. Reclassify severity yourself; a
-reviewer's `blocker` or `should` is a claim, not a verdict. Accept only if you
-verify BOTH against the code and real target: (1) it is true here, (2) it
-breaks the intended path callers hit on this target.
+Every finding starts as **decline**. Reclassify severity; a reviewer's
+`blocker` or `should` is a claim, not a verdict. Accept only if you verify BOTH
+against the code and real target: (1) it is true here, (2) it breaks the
+intended path callers hit.
 
 A true point about other hardware or platforms, an unused flag, a rare or
-hypothetical case, a defensive guard, style, or a demand for a test that fails
-prove's test bar is a **nit**: decline it, keep the repro in the packet. Never
+hypothetical case, a defensive guard, style, or a test that fails prove's test
+bar is a **nit**: decline it, keep the repro in the packet. Never
 fix or bundle nits or out-of-scope findings, even in the same file.
 
-- **Accept:** smallest fix (prefer delete or narrow over new state or
-  options). Run any repro before and after; add a test only if it passes
-  prove's test bar, and delete one the bar rejects.
+- **Accept:** smallest fix (prefer delete or narrow over new state/options).
+  Run any repro before and after; add a test only if it passes
+  prove's test bar, else delete it.
 - **Decline:** one line with evidence (`file:line`, target config, or why it is
   a nit/out of scope). Never agree just to end the loop.
 
@@ -82,18 +84,19 @@ Update the ledger, re-run checks, check `git diff --shortstat <base>`; cut if
 the diff grew.
 
 STOP ON `APPROVE`: once `VERDICT: APPROVE` arrives (or zero verified
-blocker/should remain), stop editing immediately; zero post-APPROVE edits or
-nits. Never apply a declined finding anyway, and never upgrade a nit to should
+blocker/should remain), stop editing at once; zero post-APPROVE edits or
+nits. Never apply a declined finding, and never upgrade a nit to should
 to pass a ledger check.
 
 ## 4. Next round
 
 Start one only if budget remains and a verified blocker or should is open,
-behavior code changed, or approval misses the current behavior diff. Send the same stable review rules, the base and previous head IDs, the
-current head, a pointer to the verified proof packet, and the ledger path.
-Use `--previous` and `--ledger` with the builder. Reviewers read the delta and
-open findings first, then the base comparison as needed. Never paste entire
-diffs or transcripts into the handoff. Report `resolved` or `still open: <reason>`.
+behavior code changed, or approval misses the current behavior diff. Send the
+same stable review rules, the base, previous head and current head, the verified
+proof packet and the ledger path. Use `--previous` and `--ledger` with the
+builder. Reviewers read the delta and open findings first, then the base diff as
+needed. Never paste diffs or transcripts into the handoff. Report `resolved` or
+`still open: <reason>`.
 
 ## 5. Stop and ship
 

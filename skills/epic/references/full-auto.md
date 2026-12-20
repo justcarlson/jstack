@@ -24,9 +24,10 @@ Never start Stage 3 before the plan passes `council`.
 
 ## Vertical slices
 
-1. Split the goal into shippable vertical slices. Each wave lands real, working user value end to end, not unverified scaffolding.
-2. Verify each slice live before dependent slices start. A slice is done when user-visible behavior passes live proof, not when its PR merges.
-3. Fold milestone news into the next wake message. Send no extra wakes for them. Never stall the loop waiting for replies.
+1. Split the goal into shippable vertical slices. Consolidate cohesive disjoint work into the fewest reviewable PRs: fan out up to `max_concurrent` disjoint worktree slices into 1–2 PRs instead of 5–6 tiny serial wave PRs. Add a sequential wave boundary only for a hard compile or contract dependency or a shared-file collision. Each wave lands real, working user value end to end, not unverified scaffolding.
+2. Pipeline the critical path. Open PRs early once targeted checks pass so CI, review bots, local L2/L3 proof and cross-family review overlap. While PR `N` waits on CI (`watch_pull_request` or `pr-wait`), immediately launch Wave `N+1` disjoint worktree slices, stacked on PR `N` when dependent or cut from `origin/main` when independent, instead of idling. Launch independent sibling or downstream repo threads (docs, skills, config, callers) as soon as the upstream contract or interface is locked, not after all upstream waves.
+3. Batch live deploys. Skip waiting on intermediate prod deploys or container builds between feature waves unless the next wave depends on that live deploy (migration, live endpoint, container digest). Deploy and run live L4 proof once at the end of the feature train. A slice is done when user-visible behavior passes live proof, not when its PR merges.
+4. Fold milestone news into the next wake message. Send no extra wakes for them. Never stall the loop waiting for replies.
 
 ## Hill-climb loop
 
