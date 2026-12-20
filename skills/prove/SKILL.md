@@ -34,6 +34,7 @@ proof-pack.py verify --markdown
 ```
 
 - `run` records exact argv with secrets redacted, exit code, timing, head sha and a hashed log. A later `run` with the same `--label` replaces an earlier one.
+- `run` locks while recording, not while the command runs, so concurrent steps are safe: `proof-pack.py run --label a -- cmd-a & proof-pack.py run --label b -- cmd-b & wait`.
 - `attach` records size, sha256 and surface. Auth, desktop and VNC captures on a public or unknown repo need `--redacted`, after you redact them.
 - `block` records a surface you could not reach. It refuses until every lane the rig lists for that surface is logged with `--tried LANE=EVIDENCE`. Use `--human-only` only for physical blockers: a hardware touch, biometrics, presence.
 - `verify` fails on a stale head, a missing or empty artifact, a hash mismatch, a non-zero exit, empty output, an unexhausted block, or a level below the one required.
@@ -43,6 +44,7 @@ proof-pack.py verify --markdown
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
 - `--check-spec-lock BASE` (and optional `--spec-report FILE`) runs `model-protocol`'s `spec-lock.py` during `verify` to guard `.tla`/`.cfg`/`.qnt` specs, `spec-lock.json` floors, and checker reports against `BASE`. For crash-between-writes, retries, sweeps, alarms, or Effect + XState concurrency, run `model-protocol` before coding.
 - A push needs a new proof. The `jstack` Stop hook blocks a stop unless a passing `verify` stamped `verified_head_sha` at HEAD and no tracked file changed since. Run `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` to prove a check fails on a planted bug.
+- After a narrow post-review fix with full CI covering unchanged packages, re-prove with `init --force` plus the impacted checks/surfaces, not an unrelated full-repo matrix; cap workers (`--maxWorkers` / `-n`) when heavy suites share the host with active swarm workers.
 
 ## Test bar
 

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -280,8 +281,27 @@ class Pack:
                 os.unlink(tmp)
             raise
 
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        """Serialize packet read-modify-write mutations across processes."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with (self.dir / ".pack.lock").open("a+") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    def next_number(self, prefix: str, key: str) -> int:
+        max_n = len(self.data.get(key, []))
+        for rec in self.data.get(key, []):
+            match = re.fullmatch(rf"{re.escape(prefix)}(\d+)", str(rec.get("id", "")))
+            if match:
+                max_n = max(max_n, int(match.group(1)))
+        return max_n + 1
+
     def next_id(self, prefix: str, key: str) -> str:
-        return f"{prefix}{len(self.data.get(key, [])) + 1}"
+        return f"{prefix}{self.next_number(prefix, key)}"
 
     def rel(self, path: Path) -> str:
         return os.path.relpath(path.resolve(), self.dir.resolve().parent)
@@ -291,27 +311,28 @@ class Pack:
 
 
 def cmd_init(args: argparse.Namespace, pack: Pack) -> int:
-    if pack.file.exists() and not args.force:
-        print(f"error: {pack.file} exists; pass --force to start over", file=sys.stderr)
-        return 2
-    visibility = args.visibility if args.visibility != "auto" else detect_visibility(args.repo)
-    pack.data = {
-        "schema": SCHEMA,
-        "task": redact_text(args.task),
-        "created": now(),
-        "head_sha": git_head(args.repo, args.head),
-        "required_level": args.level,
-        "visibility": visibility,
-        "steps": [],
-        "artifacts": [],
-        "blocks": [],
-    }
-    if args.test_justification:
-        pack.data["test_justification"] = redact_text(args.test_justification)
-    if args.guard:
-        pack.data["guard"] = True
-        pack.data["replays"] = []
-    pack.save()
+    with pack.lock():
+        if pack.file.exists() and not args.force:
+            print(f"error: {pack.file} exists; pass --force to start over", file=sys.stderr)
+            return 2
+        visibility = args.visibility if args.visibility != "auto" else detect_visibility(args.repo)
+        pack.data = {
+            "schema": SCHEMA,
+            "task": redact_text(args.task),
+            "created": now(),
+            "head_sha": git_head(args.repo, args.head),
+            "required_level": args.level,
+            "visibility": visibility,
+            "steps": [],
+            "artifacts": [],
+            "blocks": [],
+        }
+        if args.test_justification:
+            pack.data["test_justification"] = redact_text(args.test_justification)
+        if args.guard:
+            pack.data["guard"] = True
+            pack.data["replays"] = []
+        pack.save()
     print(f"packet started: {pack.file} (level {args.level}, repo {visibility}, head {short(pack.data['head_sha'])})")
     return 0
 
@@ -324,12 +345,13 @@ def cmd_note(args: argparse.Namespace, pack: Pack) -> int:
     if growth and not FINDING_TOKEN.search(growth):
         print("error: --review-growth-justification must cite the finding ids it answers, such as S1 or CX-1", file=sys.stderr)
         return 2
-    data = pack.load()
-    if args.test_justification:
-        data["test_justification"] = redact_text(args.test_justification)
-    if growth:
-        data["review_growth_justification"] = redact_text(growth)
-    pack.save()
+    with pack.lock():
+        data = pack.load()
+        if args.test_justification:
+            data["test_justification"] = redact_text(args.test_justification)
+        if growth:
+            data["review_growth_justification"] = redact_text(growth)
+        pack.save()
     print("justification recorded")
     return 0
 
@@ -409,30 +431,31 @@ def per_file(added: Counter, removed: Counter) -> dict[str, list[int]]:
 
 
 def cmd_baseline(args: argparse.Namespace, pack: Pack) -> int:
-    data = pack.load()
-    if data.get("review_baseline") and not args.force:
-        print("error: a review baseline exists; pass --force to replace it", file=sys.stderr)
-        return 2
-    try:
-        merge_base = git_out(args.repo, "merge-base", "HEAD", args.base).strip()
-        tree = snapshot_tree(args.repo, pack.dir)
-        added, removed = diff_lines(args.repo, merge_base, tree)
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    plus, minus = sum(added.values()), sum(removed.values())
-    data["review_baseline"] = {
-        "base_ref": args.base,
-        "merge_base": merge_base,
-        "head_sha": git_head(args.repo, args.head),
-        "tree": tree,
-        "non_test_additions": plus,
-        "non_test_deletions": minus,
-        "non_test_churn": plus + minus,
-        "files": per_file(added, removed),
-        "recorded": now(),
-    }
-    pack.save()
+    with pack.lock():
+        data = pack.load()
+        if data.get("review_baseline") and not args.force:
+            print("error: a review baseline exists; pass --force to replace it", file=sys.stderr)
+            return 2
+        try:
+            merge_base = git_out(args.repo, "merge-base", "HEAD", args.base).strip()
+            tree = snapshot_tree(args.repo, pack.dir)
+            added, removed = diff_lines(args.repo, merge_base, tree)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        plus, minus = sum(added.values()), sum(removed.values())
+        data["review_baseline"] = {
+            "base_ref": args.base,
+            "merge_base": merge_base,
+            "head_sha": git_head(args.repo, args.head),
+            "tree": tree,
+            "non_test_additions": plus,
+            "non_test_deletions": minus,
+            "non_test_churn": plus + minus,
+            "files": per_file(added, removed),
+            "recorded": now(),
+        }
+        pack.save()
     print(f"review baseline recorded: +{plus}/-{minus} non-test lines against {args.base} ({short(merge_base)})")
     return 0
 
@@ -497,8 +520,8 @@ def test_bar_failures(repo: Path, base: str, justification: str | None) -> list[
     return failures
 
 
-def execute(pack: Pack, argv: list[str], cwd: Path | None, timeout: int, log_name: str, head: str | None) -> tuple[dict, str]:
-    """Run argv, write its redacted log, and return the common record fields and the log text."""
+def capture(argv: list[str], cwd: Path | None, timeout: int) -> tuple[dict, str]:
+    """Run argv outside the packet lock and return its common record fields and redacted text."""
     started = now()
     t0 = time.monotonic()
     timed_out = False
@@ -511,24 +534,83 @@ def execute(pack: Pack, argv: list[str], cwd: Path | None, timeout: int, log_nam
     except OSError as exc:
         code, raw, error = 127, b"", exc.__class__.__name__
     text = redact_text(raw.decode("utf-8", errors="replace"))
-    logs = pack.dir / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    log_path = logs / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', log_name).strip('.-')[:44] or 'step'}.log"
-    log_path.write_text(text, encoding="utf-8")
     rec = {
         "argv": redact_argv(argv),
         "exit_code": code,
-        "head_sha": head,
         "started": started,
         "finished": now(),
         "duration_s": round(time.monotonic() - t0, 2),
-        "log": pack.rel(log_path),
-        "log_sha256": sha256_file(log_path),
-        "output_bytes": log_path.stat().st_size,
         "timed_out": timed_out,
     }
     if error:
         rec["error"] = error
+    return rec, text
+
+
+def log_path_for(pack: Pack, log_name: str) -> Path:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", log_name).strip(".-")[:44] or "step"
+    return pack.dir / "logs" / f"{stem}.log"
+
+
+def stage_output(pack: Pack, text: str) -> Path:
+    """Write a command log to a unique temp file in pack.dir for an atomic move later."""
+    pack.dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".tmp-{os.getpid()}-", suffix=".log", dir=pack.dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return Path(tmp)
+
+
+def commit_log(pack: Pack, tmp: Path, log_path: Path) -> dict:
+    """Atomically move a staged log to its final path and return its record fields."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp, log_path)
+    return {
+        "log": pack.rel(log_path),
+        "log_sha256": sha256_file(log_path),
+        "output_bytes": log_path.stat().st_size,
+    }
+
+
+def max_log_number(logs_dir: Path, prefix: str) -> int:
+    max_n = 0
+    if logs_dir.is_dir():
+        pattern = re.compile(rf"^{re.escape(prefix)}(\d+)-")
+        for item in logs_dir.iterdir():
+            match = pattern.match(item.name)
+            if match:
+                max_n = max(max_n, int(match.group(1)))
+    return max_n
+
+
+def next_log_target(pack: Pack, data: dict, key: str, id_prefix: str, log_prefix: str, suffix: str) -> tuple[int, Path]:
+    """Allocate a sequential record id and a log path that no record or existing file uses."""
+    max_n = max(pack.next_number(id_prefix, key) - 1, max_log_number(pack.dir / "logs", log_prefix))
+    seq = max_n + 1
+    while True:
+        log_path = log_path_for(pack, f"{log_prefix}{seq:03d}-{suffix}")
+        in_use = any(rec.get("log") == pack.rel(log_path) for rec in data.get(key, []))
+        if not log_path.exists() and not in_use:
+            return seq, log_path
+        seq += 1
+
+
+def execute(pack: Pack, argv: list[str], cwd: Path | None, timeout: int, log_name: str, head: str | None) -> tuple[dict, str]:
+    """Run argv, write its redacted log, and return the common record fields and the log text."""
+    rec, text = capture(argv, cwd, timeout)
+    rec["head_sha"] = head
+    tmp = stage_output(pack, text)
+    try:
+        rec.update(commit_log(pack, tmp, log_path_for(pack, log_name)))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
     return rec, text
 
 
@@ -546,23 +628,37 @@ def command_argv(raw: list[str], name: str) -> list[str] | None:
 
 
 def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
-    pack.load()
+    with pack.lock():
+        pack.load()
     argv = command_argv(args.cmd, "run")
     if argv is None:
         return 2
     label = args.label or re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:40] or "step"
-    step, text = execute(pack, argv, args.cwd, args.timeout, f"{len(pack.data['steps']) + 1:03d}-{label}", git_head(args.repo, args.head))
-    step = {"id": pack.next_id("s", "steps"), "label": label, "level": args.level, **step, "allow_empty": bool(args.allow_empty)}
+    head = git_head(args.repo, args.head)
+    rec, text = capture(argv, args.cwd, args.timeout)
+    rec["head_sha"] = head
+    tmp = stage_output(pack, text)
+    try:
+        with pack.lock():
+            data = pack.load()
+            seq, log_path = next_log_target(pack, data, "steps", "s", "", label)
+            rec.update(commit_log(pack, tmp, log_path))
+            tmp = None
+            step = {"id": f"s{seq}", "label": label, "level": args.level, **rec, "allow_empty": bool(args.allow_empty)}
+            if args.expect_fail:
+                step["expect_fail"] = True
+            data.setdefault("steps", []).append(step)
+            if head and not args.expect_fail:
+                data["head_sha"] = head
+            clear_verified(pack.data)
+            pack.save()
+    finally:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
     head, code = step["head_sha"], step["exit_code"]
     # --expect-fail wants a real failure: a timeout or a missing command is not one.
     reproduced = bool(args.expect_fail) and failed_for_real(step)
-    if args.expect_fail:
-        step["expect_fail"] = True
-    pack.data["steps"].append(step)
-    if head and not args.expect_fail:
-        pack.data["head_sha"] = head
-    clear_verified(pack.data)
-    pack.save()
     sys.stdout.write(text)
     note = " (expected failure reproduced)" if reproduced else ""
     print(f"[proof-pack] {step['id']} {label}: exit {code}{note}, {step['output_bytes']} bytes logged", file=sys.stderr)
@@ -591,7 +687,8 @@ def in_repo(repo: Path, arg: str) -> bool:
 
 
 def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
-    data = pack.load()
+    with pack.lock():
+        pack.load()
     argv = command_argv(args.cmd, "replay")
     if argv is None:
         return 2
@@ -607,6 +704,7 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    head = git_head(args.repo, args.head)
     with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
         tar = Path(tmp) / "tree.tar"
         tree = Path(tmp) / "tree"
@@ -626,14 +724,25 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
         if missing:
             print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
             return 2
-        seq = len(data.setdefault("replays", [])) + 1
-        rec, text = execute(pack, argv, tree, args.timeout, f"r{seq:03d}-replay-{commit[:12]}", git_head(args.repo, args.head))
+        rec, text = capture(argv, tree, args.timeout)
+    rec["head_sha"] = head
     if NEEDS_GIT.search(text):
         rec["needs_git"] = True
-    rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
-    data["replays"].append(rec)
-    clear_verified(pack.data)
-    pack.save()
+    tmp_log = stage_output(pack, text)
+    try:
+        with pack.lock():
+            data = pack.load()
+            seq, log_path = next_log_target(pack, data, "replays", "r", "r", f"replay-{commit[:12]}")
+            rec.update(commit_log(pack, tmp_log, log_path))
+            tmp_log = None
+            rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
+            data.setdefault("replays", []).append(rec)
+            clear_verified(pack.data)
+            pack.save()
+    finally:
+        if tmp_log is not None:
+            with contextlib.suppress(OSError):
+                tmp_log.unlink()
     sys.stdout.write(text)
     if rec.get("needs_git"):
         print("error: the check needs git history, which a replay copy does not have; it cannot replay", file=sys.stderr)
@@ -644,59 +753,61 @@ def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
 
 def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
     """Plant a bug, prove the check goes red, restore the exact bytes, prove it goes green."""
-    data = pack.load()
-    argv = command_argv(args.cmd, "mutation")
-    if argv is None:
-        return 2
-    target = (args.repo / args.file).resolve()
-    top = args.repo.resolve()
-    if top not in target.parents or not target.is_file():
-        print(f"error: --file {args.file} must be a file inside the repo", file=sys.stderr)
-        return 2
-    old, new = args.find.encode(), args.replace.encode()
-    original = target.read_bytes()
-    if not old or old == new or old not in original:
-        print(f"error: --find must occur in {args.file} and differ from --replace", file=sys.stderr)
-        return 2
-    rel = target.relative_to(top).as_posix()
-    label = args.label or f"{Path(rel).name}-planted-bug"
-    seq = len(data.setdefault("mutations", [])) + 1
-    head = git_head(args.repo, args.head)
-    st = target.stat()
-    # Mtimes only move forward, so caches and incremental builders (.pyc, make, cargo) rebuild on the
-    # planted run and again on the restored run, and no artifact built in between looks newer than the source.
-    planted_ns = max(time.time_ns(), st.st_mtime_ns + 2_000_000_000)
-    try:
-        target.write_bytes(original.replace(old, new, 1))
-        os.utime(target, ns=(st.st_atime_ns, planted_ns))
-        red, red_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-planted-{label}", head)
-    finally:
-        target.write_bytes(original)
-        os.utime(target, ns=(st.st_atime_ns, max(time.time_ns(), planted_ns + 2_000_000_000)))
-    green, green_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-restored-{label}", head)
-    ok = failed_for_real(red) and green["exit_code"] == 0 and not green.get("timed_out") and not green.get("error")
-    data["mutations"].append(
-        {
-            "id": f"m{seq}",
-            "label": label,
-            "file": rel,
-            "head_sha": head,
-            "argv": red["argv"],
-            "planted_exit_code": red["exit_code"],
-            "planted_timed_out": bool(red.get("timed_out")),
-            "restored_exit_code": green["exit_code"],
-            "restored_timed_out": bool(green.get("timed_out")),
-            **{f"{which}_error": rec["error"] for which, rec in (("planted", red), ("restored", green)) if rec.get("error")},
-            "planted_log": red["log"],
-            "planted_log_sha256": red["log_sha256"],
-            "restored_log": green["log"],
-            "restored_log_sha256": green["log_sha256"],
-            "ok": ok,
-            "added": now(),
-        }
-    )
-    clear_verified(pack.data)
-    pack.save()
+    with pack.lock():
+        data = pack.load()
+        argv = command_argv(args.cmd, "mutation")
+        if argv is None:
+            return 2
+        target = (args.repo / args.file).resolve()
+        top = args.repo.resolve()
+        if top not in target.parents or not target.is_file():
+            print(f"error: --file {args.file} must be a file inside the repo", file=sys.stderr)
+            return 2
+        old, new = args.find.encode(), args.replace.encode()
+        original = target.read_bytes()
+        if not old or old == new or old not in original:
+            print(f"error: --find must occur in {args.file} and differ from --replace", file=sys.stderr)
+            return 2
+        rel = target.relative_to(top).as_posix()
+        label = args.label or f"{Path(rel).name}-planted-bug"
+        data.setdefault("mutations", [])
+        seq = pack.next_number("m", "mutations")
+        head = git_head(args.repo, args.head)
+        st = target.stat()
+        # Mtimes only move forward, so caches and incremental builders (.pyc, make, cargo) rebuild on the
+        # planted run and again on the restored run, and no artifact built in between looks newer than the source.
+        planted_ns = max(time.time_ns(), st.st_mtime_ns + 2_000_000_000)
+        try:
+            target.write_bytes(original.replace(old, new, 1))
+            os.utime(target, ns=(st.st_atime_ns, planted_ns))
+            red, red_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-planted-{label}", head)
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(st.st_atime_ns, max(time.time_ns(), planted_ns + 2_000_000_000)))
+        green, green_text = execute(pack, argv, args.repo, args.timeout, f"m{seq:03d}-restored-{label}", head)
+        ok = failed_for_real(red) and green["exit_code"] == 0 and not green.get("timed_out") and not green.get("error")
+        data["mutations"].append(
+            {
+                "id": f"m{seq}",
+                "label": label,
+                "file": rel,
+                "head_sha": head,
+                "argv": red["argv"],
+                "planted_exit_code": red["exit_code"],
+                "planted_timed_out": bool(red.get("timed_out")),
+                "restored_exit_code": green["exit_code"],
+                "restored_timed_out": bool(green.get("timed_out")),
+                **{f"{which}_error": rec["error"] for which, rec in (("planted", red), ("restored", green)) if rec.get("error")},
+                "planted_log": red["log"],
+                "planted_log_sha256": red["log_sha256"],
+                "restored_log": green["log"],
+                "restored_log_sha256": green["log_sha256"],
+                "ok": ok,
+                "added": now(),
+            }
+        )
+        clear_verified(pack.data)
+        pack.save()
     sys.stdout.write(red_text + green_text)
     print(f"[proof-pack] m{seq} {label}: planted exit {red['exit_code']}, restored exit {green['exit_code']}, {'ok' if ok else 'FAILED'}", file=sys.stderr)
     if not failed_for_real(red):
@@ -709,42 +820,43 @@ def cmd_attach(args: argparse.Namespace, pack: Pack) -> int:
     if not SURFACE_RE.fullmatch(args.surface):
         print(f"error: invalid surface {args.surface!r}; use lowercase letters, digits, hyphens or underscores", file=sys.stderr)
         return 2
-    data = pack.load()
-    path = Path(args.path)
-    if not path.is_file():
-        print(f"error: {path.name} is not a file", file=sys.stderr)
-        return 2
-    size = path.stat().st_size
-    if size == 0:
-        print(f"error: {path.name} is empty", file=sys.stderr)
-        return 2
-    if args.surface in GATED_SURFACES and data.get("visibility") != "private" and not args.redacted:
-        print(
-            f"refused: {args.surface} captures can show credentials or private windows, and this repo is "
-            f"{data.get('visibility', 'unknown')}. Redact the file, then attach with --redacted.",
-            file=sys.stderr,
-        )
-        return 3
-    seq = int(data.get("seq", 0)) + 1
-    data["seq"] = seq
-    art = {
-        "id": pack.next_id("a", "artifacts"),
-        "seq": seq,
-        "path": pack.rel(path),
-        "sha256": sha256_file(path),
-        "bytes": size,
-        "surface": args.surface,
-        "level": args.level,
-        "kind": args.kind,
-        "redacted": bool(args.redacted),
-        "head_sha": git_head(args.repo, args.head),
-        "added": now(),
-    }
-    if args.note:
-        art["note"] = redact_text(args.note)
-    data["artifacts"].append(art)
-    clear_verified(pack.data)
-    pack.save()
+    with pack.lock():
+        data = pack.load()
+        path = Path(args.path)
+        if not path.is_file():
+            print(f"error: {path.name} is not a file", file=sys.stderr)
+            return 2
+        size = path.stat().st_size
+        if size == 0:
+            print(f"error: {path.name} is empty", file=sys.stderr)
+            return 2
+        if args.surface in GATED_SURFACES and data.get("visibility") != "private" and not args.redacted:
+            print(
+                f"refused: {args.surface} captures can show credentials or private windows, and this repo is "
+                f"{data.get('visibility', 'unknown')}. Redact the file, then attach with --redacted.",
+                file=sys.stderr,
+            )
+            return 3
+        seq = int(data.get("seq", 0)) + 1
+        data["seq"] = seq
+        art = {
+            "id": pack.next_id("a", "artifacts"),
+            "seq": seq,
+            "path": pack.rel(path),
+            "sha256": sha256_file(path),
+            "bytes": size,
+            "surface": args.surface,
+            "level": args.level,
+            "kind": args.kind,
+            "redacted": bool(args.redacted),
+            "head_sha": git_head(args.repo, args.head),
+            "added": now(),
+        }
+        if args.note:
+            art["note"] = redact_text(args.note)
+        data["artifacts"].append(art)
+        clear_verified(pack.data)
+        pack.save()
     print(f"attached {art['id']}: {path.name} ({size} bytes, sha256 {art['sha256'][:12]}, {args.surface} {args.level})")
     return 0
 
@@ -761,43 +873,44 @@ def cmd_block(args: argparse.Namespace, pack: Pack) -> int:
     if not SURFACE_RE.fullmatch(args.surface):
         print(f"error: invalid surface {args.surface!r}; use lowercase letters, digits, hyphens or underscores", file=sys.stderr)
         return 2
-    data = pack.load()
-    tried: dict[str, str] = {}
-    for item in args.tried or []:
-        lane, sep, evidence = item.partition("=")
-        if not sep or not lane.strip() or not evidence.strip():
-            print("error: --tried must look like LANE=EVIDENCE", file=sys.stderr)
+    with pack.lock():
+        data = pack.load()
+        tried: dict[str, str] = {}
+        for item in args.tried or []:
+            lane, sep, evidence = item.partition("=")
+            if not sep or not lane.strip() or not evidence.strip():
+                print("error: --tried must look like LANE=EVIDENCE", file=sys.stderr)
+                return 2
+            tried[lane.strip()] = redact_text(evidence.strip())
+        gate = args.cls in GATE_CLASSES
+        if args.human_only and args.cls != "physical" and not gate:
+            print("error: --human-only is for physical blockers (touch, biometrics, presence)", file=sys.stderr)
             return 2
-        tried[lane.strip()] = redact_text(evidence.strip())
-    gate = args.cls in GATE_CLASSES
-    if args.human_only and args.cls != "physical" and not gate:
-        print("error: --human-only is for physical blockers (touch, biometrics, presence)", file=sys.stderr)
-        return 2
-    lanes = rig_lanes(args.rig, args.surface)
-    if not gate:
-        gaps = exhaustion_gaps(args.surface, tried, lanes)
-        if gaps:
-            for gap in gaps:
-                print(f"refused: {gap}", file=sys.stderr)
-            print("refused: exhaust every configured lane before blocking", file=sys.stderr)
-            return 4
-    seq = int(data.get("seq", 0)) + 1
-    data["seq"] = seq
-    block = {
-        "id": pack.next_id("b", "blocks"),
-        "seq": seq,
-        "surface": args.surface,
-        "class": args.cls,
-        "reason": redact_text(args.reason),
-        "tried": tried,
-        "human_only": bool(args.human_only or gate),
-        "escalate": False if gate else None,
-        "head_sha": git_head(args.repo, args.head),
-        "added": now(),
-    }
-    data["blocks"].append(block)
-    clear_verified(pack.data)
-    pack.save()
+        lanes = rig_lanes(args.rig, args.surface)
+        if not gate:
+            gaps = exhaustion_gaps(args.surface, tried, lanes)
+            if gaps:
+                for gap in gaps:
+                    print(f"refused: {gap}", file=sys.stderr)
+                print("refused: exhaust every configured lane before blocking", file=sys.stderr)
+                return 4
+        seq = int(data.get("seq", 0)) + 1
+        data["seq"] = seq
+        block = {
+            "id": pack.next_id("b", "blocks"),
+            "seq": seq,
+            "surface": args.surface,
+            "class": args.cls,
+            "reason": redact_text(args.reason),
+            "tried": tried,
+            "human_only": bool(args.human_only or gate),
+            "escalate": False if gate else None,
+            "head_sha": git_head(args.repo, args.head),
+            "added": now(),
+        }
+        data["blocks"].append(block)
+        clear_verified(pack.data)
+        pack.save()
     print(f"blocked {block['id']}: {args.surface} ({args.cls}); stop and ask the user" if gate else f"blocked {block['id']}: {args.surface} ({args.cls})")
     return 0
 
@@ -1207,18 +1320,19 @@ def markdown(report: dict) -> str:
 
 
 def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
-    report = evaluate(pack, args)
-    # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
-    # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
-    stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
-    before = dict(pack.data)
-    for key in ("verified_head_sha", "verified_tree_hash"):
-        pack.data.pop(key, None)
-    pack.data.update({k: v for k, v in stamp.items() if v})
-    if stamp:
-        pack.data["head_sha"] = report["head"]
-    if pack.data != before:
-        pack.save()
+    with pack.lock():
+        report = evaluate(pack, args)
+        # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
+        # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
+        stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
+        before = dict(pack.data)
+        for key in ("verified_head_sha", "verified_tree_hash"):
+            pack.data.pop(key, None)
+        pack.data.update({k: v for k, v in stamp.items() if v})
+        if stamp:
+            pack.data["head_sha"] = report["head"]
+        if pack.data != before:
+            pack.save()
     if args.markdown:
         sys.stdout.write(markdown(report))
     else:
@@ -1328,6 +1442,40 @@ class SelfTest:
             self.git("reset", "-q")
         self.expect("tracked_tree_hash sees an index that differs from HEAD while the file matches it", len(staged) == 2)
 
+    def concurrent(self) -> None:
+        script = Path(__file__).resolve()
+        labels = ["conc-a", "conc-b", "conc-c"]
+        before = len(json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8")).get("steps", []))
+        procs = [
+            subprocess.Popen(
+                [
+                    sys.executable, str(script), "run", "--repo", str(self.repo), "--dir", str(self.repo / ".proof"),
+                    "--label", label, "--cwd", str(self.repo), "--", sys.executable, "-c",
+                    f"import time; time.sleep(0.4); print({label!r})",
+                ],
+                cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            for label in labels
+        ]
+        for proc in procs:
+            proc.communicate(timeout=30)
+        self.expect("three concurrent runs exit 0", all(proc.returncode == 0 for proc in procs))
+        data = json.loads((self.repo / ".proof" / "pack.json").read_text(encoding="utf-8"))
+        steps = [step for step in data.get("steps", []) if step.get("label") in labels]
+        logs = {step.get("log") for step in steps}
+        self.expect(
+            "three concurrent runs keep all three steps and distinct log files",
+            len(data.get("steps", [])) == before + 3
+            and len(steps) == 3
+            and len({step.get("id") for step in steps}) == 3
+            and len(logs) == 3
+            and all(
+                step.get("log") and (self.repo / step["log"]).is_file() and sha256_file(self.repo / step["log"]) == step.get("log_sha256")
+                for step in steps
+            ),
+        )
+        self.expect("verify passes after concurrent runs and ignores .pack.lock", self.pp("verify")[0] == 0)
+
     def mutating(self) -> None:
         def mutate(label: str, replace: str, *extra: str, find: str = "VALUE = 1") -> int:
             return self.pp("mutation", "--file", "app.py", "--find", find, "--replace", replace, "--label", label, *extra, "--", *self.check)[0]
@@ -1379,6 +1527,7 @@ def cmd_self_test(args: argparse.Namespace, pack: Pack) -> int:
         test = SelfTest(Path(tmp).resolve(), parents[3] / "hooks" / "stop-proof-guard.py" if len(parents) > 3 else None)
         test.setup()
         test.stamping()
+        test.concurrent()
         test.mutating()
         test.spec_locking()
     for name in test.failures:
