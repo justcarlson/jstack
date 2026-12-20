@@ -32,7 +32,9 @@ function family(id: string) {
   return name && (ALIASES[name] ?? name);
 }
 
-function target(catalog: Catalog, spec: string, lead: string) {
+const EFFORT_KEYS = ["effort", "reasoningEffort", "thought_level", "variant"];
+
+function target(catalog: Catalog, spec: string, lead: string, level = "high") {
   // Split on the first slash only: model IDs may contain slashes (`opencode/vendor/model`).
   const resolve = (s: string) => {
     const cut = s.indexOf("/");
@@ -52,19 +54,27 @@ function target(catalog: Catalog, spec: string, lead: string) {
   const [rf, af] = [family(reviewer.found.id), family(author.found.id)];
   if (!rf || !af || rf === af)
     throw Error("Independent review requires a different, known model family.");
-  const effort = (reviewer.found.options ?? []).find(
-    (x) =>
-      ["effort", "reasoningEffort", "thought_level", "variant"].includes(x.id) &&
-      x.values.includes("high"),
-  );
-  if (!effort) throw Error("Model does not offer high reasoning.");
-  const standard = (reviewer.found.options ?? []).some(
-    (x) => x.id === "serviceTier" && x.values.includes("default"),
-  );
+  const opts = reviewer.found.options ?? [];
+  const effortOpts = opts.filter((x) => EFFORT_KEYS.includes(x.id));
+  const effort = effortOpts.find((x) => x.values.includes(level));
+  if (!effort) {
+    const supported = effortOpts.flatMap((x) => x.values).map(String);
+    throw Error(
+      supported.length
+        ? `Model does not offer ${level} reasoning (supported: ${supported.join(", ")}).`
+        : `Model does not offer ${level} reasoning.`,
+    );
+  }
+  const standard = opts.some((x) => x.id === "serviceTier" && x.values.includes("default"));
+  const noFast = opts.some((x) => x.id === "fastMode" && x.values.includes(false));
   return {
     providerInstanceId: reviewer.provider,
     model: reviewer.found.id,
-    options: { [effort.id]: "high", ...(standard ? { serviceTier: "default" } : {}) },
+    options: {
+      [effort.id]: level,
+      ...(standard ? { serviceTier: "default" } : {}),
+      ...(noFast ? { fastMode: false } : {}),
+    },
   };
 }
 
@@ -319,6 +329,8 @@ function main() {
       catalog: { type: "string" },
       reviewer: { type: "string" },
       author: { type: "string" },
+      effort: { type: "string" },
+      variant: { type: "string" },
       scratch: { type: "string" },
       "out-of-scope": { type: "string" },
       paths: { type: "string", multiple: true },
@@ -351,7 +363,14 @@ function main() {
   for (const p of paths)
     if (!p || isAbsolute(p) || p.split("/").includes("..") || /[\x00-\x1f]/.test(p))
       throw Error("Invalid repository path.");
-  const model = target(JSON.parse(readFileSync(v.catalog, "utf8")), v.reviewer, v.author);
+  const effortArg = v.effort?.trim(),
+    variantArg = v.variant?.trim();
+  if ((v.effort !== undefined && !effortArg) || (v.variant !== undefined && !variantArg))
+    throw Error("Effort level must be non-empty.");
+  if (effortArg && variantArg && effortArg !== variantArg)
+    throw Error("Pass --effort or --variant, not conflicting values.");
+  const level = effortArg ?? variantArg ?? "high";
+  const model = target(JSON.parse(readFileSync(v.catalog, "utf8")), v.reviewer, v.author, level);
   const base = commit(v.base),
     head = commit("HEAD"),
     previous = v.previous ? commit(v.previous) : base;

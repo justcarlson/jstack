@@ -10,10 +10,10 @@ const repo = join(tmp, "repo");
 const invoke = (cmd: string, ...args: string[]) =>
   execFileSync(cmd, args, { cwd: repo, encoding: "utf8" });
 const catalog = join(tmp, "catalog.json");
-const authors = [
-  ["codex", "gpt-example", "reasoningEffort"],
-  ["agent", "claude-example", "effort"],
-  ["other", "gemini-example", "thought_level"],
+const authors: [string, string, string, string[], { id: string; values: unknown[] }[]][] = [
+  ["codex", "gpt-example", "reasoningEffort", ["low", "medium", "high", "xhigh"], [{ id: "serviceTier", values: ["default", "priority"] }]],
+  ["agent", "claude-example", "effort", ["low", "medium", "high"], [{ id: "fastMode", values: [false, true] }]],
+  ["other", "gemini-example", "thought_level", ["low", "medium", "high", "xhigh"], []],
 ];
 // Extra models: slashes in IDs, `variant` reasoning and the open-weight families.
 const opencode = {
@@ -35,9 +35,9 @@ const opencode = {
     .concat([{ id: "vendor/glm-bare" } as never]),
 };
 const providers = [
-  ...authors.map(([providerInstanceId, id, key]) => ({
+  ...authors.map(([providerInstanceId, id, key, values, extra]) => ({
     providerInstanceId,
-    models: [{ id, options: [{ id: key, values: ["high"] }] }],
+    models: [{ id, options: [{ id: key, values }, ...extra] }],
   })),
   opencode,
 ];
@@ -127,6 +127,8 @@ try {
     const { task, target, metadata } = JSON.parse(result.stdout);
     assert.equal(metadata.files, 1);
     assert.equal(target.options[mode === "sol-loop" ? "reasoningEffort" : "effort"], "high");
+    if (mode === "sol-loop") assert.equal(target.options.serviceTier, "default");
+    if (mode === "council") assert.equal(target.options.fastMode, false);
     const rules = mode === "council" ? ["6/10", "7/10"] : ["VERDICT:", "S1"];
     for (const word of [...rules, "test-bar.md", "Scratch:", "Out of scope: UI", "-- 'one file'"])
       assert(task.includes(word), word);
@@ -171,6 +173,21 @@ try {
     pair("opencode/vendor/glm-bare", "agent/claude-example").stderr,
     /does not offer high reasoning/,
   );
+  // Configurable --effort / --variant levels and unsupported-tier rejection.
+  for (const flag of ["--effort", "--variant"]) {
+    const xh = brief("sol-loop", flag, "xhigh");
+    assert.equal(xh.status, 0, xh.stderr);
+    const xhTarget = JSON.parse(xh.stdout).target;
+    assert.equal(xhTarget.options.reasoningEffort, "xhigh");
+    assert.equal(xhTarget.options.serviceTier, "default");
+  }
+  const unsupported = brief("council", "--effort", "xhigh");
+  assert.notEqual(unsupported.status, 0);
+  assert.match(unsupported.stderr, /does not offer xhigh reasoning \(supported: low, medium, high\)/);
+  const conflict = brief("sol-loop", "--effort", "high", "--variant", "xhigh");
+  assert.notEqual(conflict.status, 0);
+  assert.match(conflict.stderr, /conflicting/);
+  assert.notEqual(brief("sol-loop", "--effort", "").status, 0);
   assert.match(pair("opencode/missing", "agent/claude-example").stderr, /unavailable/);
   const stray = join(repo, ".proof/unrelated");
   writeFileSync(stray, "new work");

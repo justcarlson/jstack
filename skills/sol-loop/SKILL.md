@@ -41,15 +41,15 @@ Run covering checks; send no broken code. Before round 1 run
 
 ## 2. Start a reviewer
 
-Honor the requested reviewer and local routing rules. In T3 resolve exact IDs
-with `orchestrator_capabilities`. For clean commits, use the
-[brief builder](../prove/scripts/review-context/README.md) with `--mode sol-loop`
-to prepare `target` and `task`. Pass those fields to a fresh `delegate_task` per round
+Honor the requested reviewer, the `review` role below, and local routing rules
+(cross-family). In T3 resolve exact IDs with `orchestrator_capabilities`. For
+clean commits, use the [brief builder](../prove/scripts/review-context/README.md)
+with `--mode sol-loop` (plus `--effort <variant>` when configured, e.g. `xhigh`)
+to prepare `target` and `task`. Pass those to a fresh `delegate_task` per round
 (`role: "review"`, `mode: "async"`, new `clientRequestId`), never
 `t3_thread_send`, `create_threads` or `t3_thread_launch`. Outside T3 use a
-native reviewer. Report an unavailable model. Never silently substitute.
-Record the verdict in the PR body `## Review ledger`, which `check-pr-body.py`
-reads.
+native reviewer. Report an unavailable model; never silently substitute.
+Record the verdict in the PR body `## Review ledger` (`check-pr-body.py`).
 
 Do not edit scoped files while review runs; wait without polling. Timeout,
 error, or a missing `VERDICT:` line is not approval. On failure, cancel, verify
@@ -113,6 +113,12 @@ only if verified.
 
 Report: rounds, narrow confirms, model, diff size, findings fixed and declined
 with reasons, usage, pushed or not.
+
+## Review roles
+
+<!-- jstack:slot:review-roles -->
+Stock defaults, no local review roles. Use your harness's cross-family reviewer.
+<!-- /jstack:slot:review-roles -->
 
 ## Layer-2 worker
 
