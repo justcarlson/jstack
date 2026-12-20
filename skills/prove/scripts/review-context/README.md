@@ -11,13 +11,17 @@ slashes: the provider is the text before the first `/`, the model ID is the
 rest (`opencode/vendor/model`). Known families are GPT, Claude, Gemini,
 DeepSeek, GLM, Kimi (also `moonshot`), Qwen, Llama and Mistral, matched at the
 start of the ID or after a vendor prefix. Astra and Sol belong to the same GPT
-family. Choose a different family for independent review. The reviewer must
-offer `high` as `effort`, `reasoningEffort`, `thought_level` or `variant`.
+family. Choose a different family for independent review. Pass `--effort <level>`
+(or alias `--variant <level>`, default `high`) to select the reasoning tier; it
+validates against the model's catalog options (`effort`, `reasoningEffort`,
+`thought_level`, or `variant`) and emits `serviceTier: "default"` and
+`fastMode: false` where supported.
 
 ```sh
 node "$PROVE/scripts/review-context/review-brief.ts" \
   --mode sol-loop --base "$BASE" --proof "$PACK/pack.json" \
   --catalog "$CATALOG" --author "$AUTHOR" --reviewer "$REVIEWER" \
+  [--effort xhigh] \
   --intent "$INTENT" --out-of-scope "$EXCLUSIONS" --scratch "$SCRATCH"
 ```
 

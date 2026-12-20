@@ -60,6 +60,11 @@
       "model": "<model>",
       "variant": "<variant>"
     },
+    "reviewer": {
+      "provider": "<provider>",
+      "model": "<model>",
+      "variant": "<variant>"
+    },
     "local": {
       "provider": "<provider>",
       "model": "<model>"
@@ -71,12 +76,22 @@
   "roles": {
     "lead": "@lead",
     "worker_cheap": "@flash",
-    "worker_strong": "@strong",
-    "review": {
+    "worker_strong": {
       "alias": "strong",
       "variant": "<variant>"
     },
-    "council": "@strong",
+    "review": {
+      "alias": "reviewer",
+      "variant": "<variant>"
+    },
+    "council": [
+      "@lead",
+      {
+        "alias": "reviewer",
+        "variant": "<variant>"
+      },
+      "@flash"
+    ],
     "design": "@lead",
     "fallback": "@local",
     "swarm_orchestrator": "@lead",

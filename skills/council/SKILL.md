@@ -13,11 +13,13 @@ and explore new ideas, skip fixes to code being replaced.
 If the user asks only for review or feedback, do not change files, commits, or
 PR descriptions. Report the findings instead.
 
-Bring in three delegates to help with the user's request, usually for review
-or feedback, at high reasoning effort. If the user's instructions name council
-members, use those. Otherwise pick three strong models, for example Claude Opus,
-GPT Sol, and Gemini Pro. Members may share a provider; three different
-providers are not required.
+Bring in your configured council delegates (usually three cross-family models)
+for review or feedback at each member's configured reasoning effort (default
+`high`; honor `xhigh` or other configured `variant`). If the user's instructions
+name council members, use those; otherwise use the rig's configured `council`
+role below (or pick strong models across distinct families from your live
+provider catalog). Members may share a provider; distinct providers are not
+required.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
@@ -26,7 +28,9 @@ report it instead of substituting.
 
 Give each reviewer the same task and independent access to the checkout.
 Use the [brief builder](../prove/scripts/review-context/README.md) for each
-eligible cross-family code reviewer with `--mode council`. Keep the review rules first and identical.
+eligible cross-family code reviewer with `--mode council` (passing
+`--effort <variant>` when a member configures a tier such as `xhigh`). Keep the
+review rules first and identical.
 Append the user's exact request, scope and relevant constraints once per
 delegate. Reference local files, commit IDs and proof artifacts by path.
 Do not inline transcripts, patches or logs. When reviewers lack access, supply
@@ -67,9 +71,9 @@ Rounds: 2
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Opus | 7/10 | 9/10 |
-| GPT Sol | 8/10 | 10/10 |
-| Gemini Pro | 7/10 | 9/10 |
+| Reviewer A | 7/10 | 9/10 |
+| Reviewer B | 8/10 | 10/10 |
+| Reviewer C | 7/10 | 9/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.
@@ -88,10 +92,16 @@ rounds. Record each accepted and declined finding with a one-line reason.
 Before any `gh pr edit` that adds or updates `## Review ledger`, run the `pr`
 skill's `scripts/check-pr-body.py`.
 
+## Review roles
+
+<!-- jstack:slot:review-roles -->
+Stock defaults, no local review roles. Pick cross-family models named in your harness rules.
+<!-- /jstack:slot:review-roles -->
+
 ## Layer-2 worker
 
 When an `epic` Orchestrator runs you as a Layer-2 worker, review only the
-assigned scope read-only, start no subagents beyond the three delegates, and
+assigned scope read-only, start no subagents beyond the council delegates, and
 do not manage merge order. Return
 the scores, accepted and declined findings, and proof to the Orchestrator.
 Standalone `council` stays direct.

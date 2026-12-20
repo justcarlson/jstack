@@ -333,6 +333,7 @@ def rig_digest(rig: dict) -> str:
 
 
 EPIC_ROLES = ("council", "design", "fallback", "lead", "review", "worker_cheap", "worker_strong")
+REVIEW_ROLES = ("review", "council", "lead", "worker_strong")
 SWARM_ROLE_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("swarm_orchestrator", ("swarm_orchestrator", "lead")),
     ("swarm_worker", ("swarm_worker", "worker_cheap")),
@@ -359,14 +360,23 @@ def render_role_line(role: str, entry: dict) -> str:
     return f"- Role {role}{alias}: `{entry['provider']}/{entry['model']}`{_model_suffix(entry)}"
 
 
+def _format_member(entry: dict) -> str:
+    alias = f"@{entry['alias']} " if entry.get("alias") else ""
+    variant = f" ({entry['variant']})" if entry.get("variant") else ""
+    return f"{alias}`{entry['provider']}/{entry['model']}`{variant}"
+
+
 def render_roles(rig: dict, names: tuple[str, ...] = EPIC_ROLES) -> list[str]:
     """One compact line per resolved role in `names`."""
     tool = rig_tool()
     lines = []
     for role in names:
-        entry = tool.resolve_role(rig, role)
-        if entry:
-            lines.append(render_role_line(role, entry))
+        entries = tool.resolve_role_list(rig, role)
+        if len(entries) == 1:
+            lines.append(render_role_line(role, entries[0]))
+        elif len(entries) > 1:
+            members = ", ".join(_format_member(e) for e in entries)
+            lines.append(f"- Role {role}: {members}")
     return lines
 
 
@@ -384,7 +394,7 @@ def render_swarm_roles(rig: dict) -> list[str]:
 
 
 def render_slot_body(slot: str, rig: dict) -> str | None:
-    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig`, `roles`, `swarm-roles`."""
+    """Replacement text for one slot, or None to keep the stock text. Known slots: `rig`, `roles`, `swarm-roles`, `review-roles`."""
     lines = []
     if slot == "rig":
         fallback = rig_tool().resolve_fallback(rig)
@@ -402,6 +412,8 @@ def render_slot_body(slot: str, rig: dict) -> str | None:
             lines.append("- References (read-only; grep before trusting memory): " + ", ".join(f"{n}=`{p}`" for n, p in sorted(refs.items())))
     elif slot == "swarm-roles":
         lines = render_swarm_roles(rig)
+    elif slot == "review-roles":
+        lines = render_roles(rig, REVIEW_ROLES)
     if not lines:
         return None
     return "\nLocal rig, rendered by jstack from the rig file. Edit the rig file, not this skill.\n" + "\n".join(lines) + "\n"
