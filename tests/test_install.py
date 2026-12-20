@@ -61,8 +61,9 @@ def test_resolve_is_transitive():
     assert install.resolve(["full-stop"]) == sorted(
         {"full-stop", "full-send", "sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"}
     )
-    assert install.resolve(["file-pr"]) == ["babysit-pr", "file-pr", "leaving-pr-comments"]
-    assert install.resolve(["babysit-pr"]) == ["babysit-pr", "leaving-pr-comments"]
+    assert install.resolve(["file-pr"]) == sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
+    assert install.resolve(["babysit-pr"]) == sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
+    assert install.resolve(["council"]) == ["council", "prove", "sol-loop"]
     assert install.resolve(["modernize"]) == ["leaving-pr-comments", "modernize"]
     assert install.resolve(["hindsight-setup"]) == ["hindsight", "hindsight-setup", "principles", "prove"]
     assert install.resolve(["full-stop"], with_deps=False) == ["full-stop"]

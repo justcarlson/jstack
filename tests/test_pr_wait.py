@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -114,34 +117,41 @@ def test_ready_finishes_when_no_gating_bot_ever_reviewed(prw, monkeypatch, capsy
     assert "no Codex, Greptile, or Macroscope on this PR" in out
 
 
-def codex_comment(status, sha="a" * 40, unresolved=False, cid="c1"):
+def codex_node(status, sha="a" * 40, unresolved=False, cid="c1", ts="2026-01-01T00:00:10Z", review=False):
     payload = f'{{"code_review":{{"status":"{status}","commit_sha":"{sha}","has_unresolved_findings":{str(unresolved).lower()}}}}}'
-    return {"id": cid, "url": f"https://github.com/o/r/pull/7#{cid}", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}, "body": f"Codex review\n<!-- codex-review-state:v1 {payload} -->"}
+    node = {"id": cid, "url": f"https://github.com/o/r/pull/7#{cid}", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}, "body": f"Codex review\n<!-- codex-review-state:v1 {payload} -->"}
+    return {**node, "state": "COMMENTED", "submittedAt": ts, "commit": {"oid": sha}} if review else {**node, "updatedAt": ts}
+
+
+def run_cli_with_recorded_gh(tmp_path, pr_payload, checks_payload):
+    """Black-box CLI test with recorded gh responses; exits after two polls unless pr-wait exits first."""
+    state, pr_file, chk_file, shim = tmp_path / "calls.txt", tmp_path / "pr.json", tmp_path / "checks.json", tmp_path / "gh"
+    pr_file.write_text(json.dumps({"data": {"viewer": {"login": "me"}, "repository": {"pullRequest": pr_payload}}}))
+    chk_file.write_text(json.dumps(checks_payload))
+    shim.write_text(f"#!{sys.executable}\nimport pathlib, sys\na = sys.argv[1:]\nif a[:2] == ['pr', 'view']: print('{{\"number\":7}}')\nelif a[:2] == ['api', 'graphql']:\n    c = pathlib.Path({str(state)!r}); n = int(c.read_text()) if c.exists() else 0; c.write_text(str(n + 1))\n    if n >= 2: print('stopped after 2 polls', file=sys.stderr); sys.exit(1)\n    print(pathlib.Path({str(pr_file)!r}).read_text())\nelif a[:2] == ['pr', 'checks']: print(pathlib.Path({str(chk_file)!r}).read_text())\nelif a[:2] == ['api', 'repos/o/r/rules/branches/main']: print('ci-ok')\nelif a[:2] == ['api', 'repos/o/r/compare/' + 'b'*40 + '...' + 'a'*40]: print('0')\n")
+    shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
+    env = {**os.environ, "HOME": str(tmp_path), "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"}
+    runner = "import runpy, sys, time; time.sleep = lambda _s: None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    return subprocess.run([sys.executable, "-c", runner, str(SCRIPT), "7", "--repo", "o/r", "--until", "ready"], env=env, capture_output=True, text=True, timeout=20, check=False)
 
 
 @pytest.mark.parametrize(
-    ("comments", "threads", "expected_code", "needle"),
+    ("comments", "reviews", "threads", "expected_code", "needle"),
     [
-        ([codex_comment("in_progress")], [], None, None),
-        ([codex_comment("completed", sha="0" * 40)], [], None, None),
-        ([codex_comment("completed", unresolved=False)], [], 0, "ready on aaaaaaa"),
-        ([codex_comment("completed", unresolved=True)], [], 1, "blocked by codex unresolved findings"),
-        ([codex_comment("completed", unresolved=False)], [{"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"id": "t1", "url": "https://github.com/o/r/pull/7#t1", "body": "bug", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}]}}], 1, "blocked by 1 unresolved threads"),
+        ([codex_node("in_progress")], [], [], 1, "stopped after 2 polls"),
+        ([codex_node("completed", sha="0" * 40)], [], [], 1, "comment '@codex review' to re-run"),
+        ([codex_node("completed", unresolved=False)], [], [], 0, "ready on aaaaaaa"),
+        ([codex_node("completed", unresolved=True)], [], [], 1, "blocked by codex unresolved findings"),
+        ([codex_node("completed", unresolved=False)], [], [{"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"id": "t1", "url": "https://github.com/o/r/pull/7#t1", "body": "bug", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}]}}], 1, "blocked by 1 unresolved threads"),
+        ([codex_node("in_progress", cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 1, "stopped after 2 polls"),
+        ([codex_node("completed", unresolved=False, cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", unresolved=True, cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 0, "ready on aaaaaaa"),
     ],
 )
-def test_codex_review_states(prw, monkeypatch, capsys, comments, threads, expected_code, needle):
-    watcher = make_watcher(prw)
-    stub_poll_inputs(prw, watcher, monkeypatch, comments=comments, threads=threads)
-    watcher.poll()
-    assert watcher.state["gating_seen"] is True
-    if expected_code is None:
-        watcher.poll()
-        assert "ready on" not in capsys.readouterr().out
-    else:
-        with pytest.raises(SystemExit) as caught:
-            watcher.poll()
-        assert caught.value.code == expected_code and needle in capsys.readouterr().out
-    assert prw.parse_codex_state("<!-- codex-review-state:v1 {bad -->") is None and prw.bot_name("chatgpt-codex-connector") == "codex" and prw.bot_name("codex-lint") is None
+def test_codex_review_states_via_cli(tmp_path, comments, reviews, threads, expected_code, needle):
+    pr = {"state": "OPEN", "url": "https://github.com/o/r/pull/7", "headRefOid": "a" * 40, "baseRefName": "main", "mergeStateStatus": "CLEAN", "author": {"login": "me"}, "baseRef": {"target": {"oid": "b" * 40}}, "comments": {"nodes": comments}, "reviews": {"nodes": reviews}, "reviewThreads": {"nodes": threads}}
+    checks = [{"name": "ci-ok", "bucket": "pass", "link": "https://x/ci", "description": ""}, {"name": "codex-lint", "bucket": "pass", "link": "https://x/l", "description": ""}]
+    proc = run_cli_with_recorded_gh(tmp_path, pr, checks)
+    assert proc.returncode == expected_code and needle in proc.stdout, proc.stdout + proc.stderr
 
 
 def test_ready_keeps_waiting_when_gating_bot_was_seen(prw, monkeypatch, capsys):

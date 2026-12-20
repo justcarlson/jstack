@@ -99,9 +99,9 @@ query($owner: String!, $name: String!, $number: Int!) {
       url state headRefOid baseRefName mergeStateStatus
       author { login }
       baseRef { target { oid } }
-      comments(last: 100) { nodes { id url body author { login __typename } } }
+      comments(last: 100) { nodes { id url body createdAt updatedAt author { login __typename } } }
       reviews(last: 100) {
-        nodes { id url state body commit { oid } author { login __typename } }
+        nodes { id url state body createdAt submittedAt commit { oid } author { login __typename } }
       }
       reviewThreads(last: 100) {
         nodes {
@@ -196,10 +196,15 @@ def codex_commit_matches(commit_sha: str, head: str) -> bool:
     return bool(sha) and (sha == target or (len(sha) >= 7 and target.startswith(sha)))
 
 
+def node_timestamp(node: Json) -> str:
+    return str(node.get("updatedAt") or node.get("submittedAt") or node.get("createdAt") or "")
+
+
 def latest_codex_state(nodes: Sequence[Json], head: str) -> tuple[Json | None, str]:
-    """Newest Codex state comment; prefers one matching `head`, else newest stale state."""
+    """Newest Codex state ordered chronologically across comments and reviews."""
+    ordered = [node for _, node in sorted(enumerate(nodes), key=lambda item: (node_timestamp(item[1]), item[0]))]
     fallback: tuple[Json | None, str] = (None, "")
-    for node in reversed(nodes):
+    for node in reversed(ordered):
         parsed = parse_codex_state(node.get("body") or "")
         if not parsed:
             continue
@@ -544,6 +549,7 @@ class Watcher:
         reviewed: list[str] = []
         seen_gating: set[str] = set()
         codex_blocked_url = ""
+        codex_stale_msg = ""
         for bot in GATING_BOTS + ADVISORY_BOTS:
             own_checks = {name: c for name, c in checks.items() if bot_name(name) == bot}
             summaries = [c for c in comments if bot_name(who(c)[0]) == bot]
@@ -557,6 +563,10 @@ class Watcher:
                 codex_unresolved = done and codex_state["has_unresolved_findings"]
                 if codex_unresolved:
                     codex_blocked_url = codex_url or pr["url"]
+                elif not same_head and codex_state["status"] in CODEX_DONE_STATUSES:
+                    old_short = codex_state["commit_sha"][:7] or "unknown"
+                    codex_stale_msg = f"stale codex review on {short} (last reviewed {old_short}); comment '@codex review' to re-run"
+                    self.emit(f"codex-stale:{head}:{codex_state['commit_sha']}", codex_stale_msg)
             elif own_checks:
                 done = all(c["bucket"] != "pending" for c in own_checks.values())
             else:
@@ -657,6 +667,8 @@ class Watcher:
                 self.finish(0, [f"green on {short}: {summary}{self.behind(base, base_oid, head)}"])
             # ready waits for every active gating bot (Codex, Greptile, Macroscope), never for CodeRabbit.
             all_gating_done = bool(reviewed) and seen_gating <= set(reviewed)
+            if green and self.until == "ready" and codex_stale_msg:
+                self.finish(1, [f"blocked by {codex_stale_msg}"])
             if green and all_gating_done:
                 if unresolved:
                     self.finish(1, [f"blocked by {len(unresolved)} unresolved threads on {short}: {' '.join(unresolved)}"])

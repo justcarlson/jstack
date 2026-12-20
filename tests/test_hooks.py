@@ -30,7 +30,7 @@ STOP = ROOT / "hooks" / "stop-proof-guard.py"
 def call(script: Path, payload: object, env: dict[str, str] | None = None) -> tuple[int, str]:
     raw = payload if isinstance(payload, str) else json.dumps(payload)
     proc = subprocess.run(
-        [sys.executable, str(script)], input=raw, capture_output=True, text=True, check=False, env=env, timeout=30
+        [sys.executable, "-S", str(script)], input=raw, capture_output=True, text=True, check=False, env=env, timeout=30
     )
     return proc.returncode, proc.stdout.strip()
 

@@ -288,6 +288,10 @@ try {
   refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/);
   refuse("S1 [should] src/app.py:12, claim, repro: none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
   refuse("S1 [should] src/app.py:12, claim, repro none\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, missing guard, repro:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, missing guard, evidence:\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim, repro: TBD\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+  refuse("S1 [should] src/app.py:12, claim, evidence: n/a\nVERDICT: CHANGES\n", /repro: none is not allowed/, "--decision", "S1=Accepted:x");
   refuse("S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
   refuse("S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
   refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/);

@@ -220,8 +220,10 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
-const REPRO_NONE = /\brepro\s*[:=]?\s*(?:none|n\/a)\b/i;
-const EVIDENCE_RUN = /\b(?:repro|evidence)\s*[:=]?\s*\S/i;
+const REPRO_NONE =
+  /\b(?:repro|evidence)\s*[:=]\s*(?:none|n\/a|na|tbd|todo|null|-+|\.{2,})(?=\s|$|[.,;)])|\b(?:repro|evidence)\s*[:=]\s*$|\brepro\s+(?:none|n\/a|na|tbd|todo|null)\b/i;
+const EVIDENCE_RUN =
+  /\b(?:repro|evidence)\s*(?:[:=]\s*|\s+)(?!(?:none|n\/a|na|tbd|todo|null)(?:\s|$|[.,;)]))[A-Za-z0-9`"'/._-]/i;
 const EVIDENCE_STATIC = /\bstatic-proof\s*:\s*\S+:\d+/i;
 const SLACK = 3;
 

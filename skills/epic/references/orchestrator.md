@@ -14,7 +14,7 @@ Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `model-protocol`
 
 ## State and merges
 
-Epic state lives in the living plan and issues, never only in chat or memory. Workers own the file scope in their brief and run `proof-pack.py verify` before they report. Keep waves and scopes in `.epic/state.json` with `skills/epic/scripts/epic-state.py`: `add-task` rejects overlapping globs in one wave and briefs of 2500 tokens or more, `checkpoint` records head, proof head and review verdict, and `check-ready` gates each merge. Export `JSTACK_ALLOWED_GLOBS` (comma-separated) to a worker to make the guard deny writes outside its scope. Track PRs with `watch_pull_request` or `pr-wait`. A push voids proof: prove again. `council` and `sol-loop` record each verdict in the PR body `## Review ledger`.
+Epic state lives in the living plan and issues, never only in chat or memory. Workers own the file scope in their brief and run `proof-pack.py verify` before they report. Keep waves and scopes in `.epic/state.json` with `skills/epic/scripts/epic-state.py`: `add-task` rejects overlapping globs in one wave and briefs of 2500 tokens or more, `checkpoint` records head, proof head and review verdict (`APPROVE` or `SKIP_LOW_RISK` for verified low-risk skips), and `check-ready` gates each merge. Export `JSTACK_ALLOWED_GLOBS` (comma-separated) to a worker to make the guard deny writes outside its scope. Track PRs with `watch_pull_request` or `pr-wait`. A push voids proof: prove again. `council` and `sol-loop` record each verdict in the PR body `## Review ledger`.
 
 ## The 5 wake reasons
 

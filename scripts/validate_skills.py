@@ -562,9 +562,8 @@ def check_wiring(root: Path, deps: dict[str, tuple[str, ...]], readme: str, ci_t
                     rel = sc.relative_to(root).as_posix()
                     errors.append(f"{rel}: unwired script not referenced in skills/{d.name}/ or README.md")
     if (root / "skills" / "model-protocol").is_dir():
-        in_deps = "model-protocol" in deps or any("model-protocol" in v for v in deps.values())
-        if not in_deps:
-            errors.append("skills/model-protocol: missing from scripts/install.py DEPS")
+        if "model-protocol" not in deps.get("epic", ()):
+            errors.append("skills/model-protocol: missing from scripts/install.py DEPS['epic']")
         if "skills/model-protocol/scripts/spec-lock.py self-test" not in ci_text:
             errors.append(".github/workflows/ci.yml must run skills/model-protocol/scripts/spec-lock.py self-test")
     return errors

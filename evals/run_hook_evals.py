@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,7 @@ def call(payload: dict, env_extra: dict | None = None) -> tuple[int, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "JSTACK_ALLOWED_GLOBS", "T3CODE_THREAD_ID")}
     env.update(env_extra or {})
     p = subprocess.run(
-        [sys.executable, str(HOOK)], input=json.dumps(payload), check=False, capture_output=True, text=True, env=env, timeout=30, cwd=str(ROOT)
+        [sys.executable, "-S", str(HOOK)], input=json.dumps(payload), check=False, capture_output=True, text=True, env=env, timeout=30, cwd=str(ROOT)
     )
     return p.returncode, p.stdout.strip()
 
@@ -73,8 +74,9 @@ def self_test(data: dict) -> list[str]:
         errors.append("duplicate case ids")
     if not {"deny", "allow"} <= {c["expect"] for c in data["cases"]}:
         errors.append("cases need both deny and allow")
-    for case in data["cases"]:
-        errors += run_case(case)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for errs in pool.map(run_case, data["cases"]):
+            errors += errs
     deny = next(c for c in data["cases"] if c["expect"] == "deny" and "env" not in c)
     for flag, want in (("1", "allow"), ("0", "deny"), ("true", "deny")):
         flipped = dict(deny, expect=want, id=f"{deny['id']}@break-glass={flag}")
