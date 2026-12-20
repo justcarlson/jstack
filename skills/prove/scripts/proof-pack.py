@@ -294,6 +294,17 @@ class Pack:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
     @contextlib.contextmanager
+    def verify_lock(self) -> Iterator[None]:
+        """Serialize concurrent verify invocations without failing on each other."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with (self.dir / ".verify.lock").open("a+") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    @contextlib.contextmanager
     def exec_lock(self, exclusive: bool = False) -> Iterator[None]:
         """Coordinate active runs/replays (LOCK_SH) against mutations and verify (LOCK_EX)."""
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -685,7 +696,9 @@ def cmd_run(args: argparse.Namespace, pack: Pack) -> int:
         label = args.label
     else:
         base = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(argv[0]).name)[:32] or "step"
-        label = f"{base}-{hashlib.sha256(json.dumps(argv).encode()).hexdigest()[:6]}" if len(argv) > 1 else base
+        resolved_cwd = str((args.cwd or Path.cwd()).resolve())
+        sig = hashlib.sha256(json.dumps({"cwd": resolved_cwd, "argv": argv}, sort_keys=True).encode()).hexdigest()[:8]
+        label = f"{base}-{sig}"
     with pack.exec_lock(exclusive=False):
         try:
             label_guard = pack.label_lock(label)
@@ -752,68 +765,95 @@ def in_repo(repo: Path, arg: str) -> bool:
         return False
 
 
+def replay_in_tree(
+    repo: Path, commit: str, overlay_paths: list[str], argv: list[str], timeout: int
+) -> tuple[dict[str, str], dict, str] | None:
+    """Extract commit, copy and hash overlays under the exec lock, and run argv."""
+    with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
+        tar, tree = Path(tmp) / "tree.tar", Path(tmp) / "tree"
+        try:
+            git_out(repo, "archive", "--format=tar", "-o", str(tar), commit)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return None
+        with tarfile.open(tar) as archive:
+            archive.extractall(tree, filter="data")
+        overlays: dict[str, str] = {}
+        for rel in overlay_paths:
+            dest = tree / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / rel, dest)
+            overlays[rel] = sha256_file(dest)
+        paths = [a.partition("::")[0] for a in argv[1:] if not a.startswith("-")]
+        missing = [p for p in paths if in_repo(repo, p) and not (tree / p).exists()]
+        if missing:
+            print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
+            return None
+        rec, text = capture(argv, tree, timeout)
+    return overlays, rec, text
+
+
 def cmd_replay(args: argparse.Namespace, pack: Pack) -> int:
     if not pack.file.exists():
         pack.load()
     argv = command_argv(args.cmd, "replay")
     if argv is None:
         return 2
-    overlays: dict[str, str] = {}
+    overlay_paths: list[str] = []
     for rel in args.overlay or []:
-        src = overlay_path(args.repo, rel)
-        if src is None:
+        if overlay_path(args.repo, rel) is None:
             print(f"error: --overlay {rel} must be a file inside the repo", file=sys.stderr)
             return 2
-        overlays[Path(rel).as_posix()] = sha256_file(src)
+        overlay_paths.append(Path(rel).as_posix())
     try:
         commit = git_out(args.repo, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.label:
+        label = args.label
+    else:
+        sig = hashlib.sha256(
+            json.dumps({"commit": commit, "argv": argv, "overlays": sorted(overlay_paths)}, sort_keys=True).encode()
+        ).hexdigest()[:8]
+        label = f"replay-{commit[:12]}-{sig}"
     with pack.exec_lock(exclusive=False):
-        generation = begin_generation(pack)
-        head = git_head(args.repo, args.head)
-        with tempfile.TemporaryDirectory(prefix="proof-replay-") as tmp:
-            tar = Path(tmp) / "tree.tar"
-            tree = Path(tmp) / "tree"
-            try:
-                git_out(args.repo, "archive", "--format=tar", "-o", str(tar), commit)
-            except RuntimeError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-            with tarfile.open(tar) as archive:
-                archive.extractall(tree, filter="data")
-            for rel in overlays:
-                dest = tree / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(args.repo / rel, dest)
-            paths = [a.partition("::")[0] for a in argv[1:] if not a.startswith("-")]
-            missing = [p for p in paths if in_repo(args.repo, p) and not (tree / p).exists()]
-            if missing:
-                print(f"error: {short(commit)} lacks {', '.join(missing)}; pass each as --overlay so the check runs", file=sys.stderr)
-                return 2
-            rec, text = capture(argv, tree, args.timeout)
-        rec["head_sha"] = head
-        if NEEDS_GIT.search(text):
-            rec["needs_git"] = True
-        tmp_log = stage_output(pack, text)
         try:
-            with pack.lock():
-                data = pack.load()
-                if data.get("generation", "") != generation:
-                    print("error: packet was re-initialized while replay was in progress; discarding stale result", file=sys.stderr)
-                    return 1
-                seq, log_path = next_log_target(pack, data, "replays", "r", "r", f"replay-{commit[:12]}")
-                rec.update(commit_log(pack, tmp_log, log_path))
-                tmp_log = None
-                rec = {"id": f"r{seq}", "kind": "replay", "label": args.label or f"replay-{commit[:12]}", "commit": commit, "overlays": overlays, **rec}
-                data.setdefault("replays", []).append(rec)
-                clear_verified(pack.data)
-                pack.save()
+            label_guard = pack.label_lock(f"replay:{label}")
+            label_guard.__enter__()
+        except BlockingIOError:
+            print(f"error: another replay with label {label!r} is already in progress; pass distinct --label values", file=sys.stderr)
+            return 2
+        try:
+            generation = begin_generation(pack)
+            head = git_head(args.repo, args.head)
+            ran = replay_in_tree(args.repo, commit, overlay_paths, argv, args.timeout)
+            if ran is None:
+                return 2
+            overlays, rec, text = ran
+            rec["head_sha"] = head
+            if NEEDS_GIT.search(text):
+                rec["needs_git"] = True
+            tmp_log = stage_output(pack, text)
+            try:
+                with pack.lock():
+                    data = pack.load()
+                    if data.get("generation", "") != generation:
+                        print("error: packet was re-initialized while replay was in progress; discarding stale result", file=sys.stderr)
+                        return 1
+                    seq, log_path = next_log_target(pack, data, "replays", "r", "r", label)
+                    rec.update(commit_log(pack, tmp_log, log_path))
+                    tmp_log = None
+                    rec = {"id": f"r{seq}", "kind": "replay", "label": label, "commit": commit, "overlays": overlays, **rec}
+                    data.setdefault("replays", []).append(rec)
+                    clear_verified(pack.data)
+                    pack.save()
+            finally:
+                if tmp_log is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_log.unlink()
         finally:
-            if tmp_log is not None:
-                with contextlib.suppress(OSError):
-                    tmp_log.unlink()
+            label_guard.__exit__(None, None, None)
     sys.stdout.write(text)
     if rec.get("needs_git"):
         print("error: the check needs git history, which a replay copy does not have; it cannot replay", file=sys.stderr)
@@ -841,6 +881,9 @@ def cmd_mutation(args: argparse.Namespace, pack: Pack) -> int:
         if not old or old == new or old not in original:
             print(f"error: --find must occur in {args.file} and differ from --replace", file=sys.stderr)
             return 2
+        if "verified_head_sha" in data or "verified_tree_hash" in data:
+            clear_verified(data)
+            pack.save()
         rel = target.relative_to(top).as_posix()
         label = args.label or f"{Path(rel).name}-planted-bug"
         data.setdefault("mutations", [])
@@ -1418,31 +1461,31 @@ def print_verify_report(report: dict, as_markdown: bool) -> None:
 def cmd_verify(args: argparse.Namespace, pack: Pack) -> int:
     if not pack.file.exists():
         pack.load()
-    try:
-        exec_guard = pack.try_exec_lock()
-        exec_guard.__enter__()
-    except BlockingIOError:
-        begin_generation(pack)
-        print("error: active proof-pack run, replay, or mutation is still in progress", file=sys.stderr)
-        if not args.markdown:
-            print("NOT verified")
-        return 1
-    try:
-        with pack.lock():
-            report = evaluate(pack, args)
-            # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
-            # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
-            stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
-            before = dict(pack.data)
-            for key in ("verified_head_sha", "verified_tree_hash"):
-                pack.data.pop(key, None)
-            pack.data.update({k: v for k, v in stamp.items() if v})
-            if stamp:
-                pack.data["head_sha"] = report["head"]
-            if pack.data != before:
-                pack.save()
-    finally:
-        exec_guard.__exit__(None, None, None)
+    with pack.verify_lock():
+        try:
+            exec_guard = pack.try_exec_lock()
+            exec_guard.__enter__()
+        except BlockingIOError:
+            print("error: active proof-pack run, replay, or mutation is still in progress", file=sys.stderr)
+            if not args.markdown:
+                print("NOT verified")
+            return 1
+        try:
+            with pack.lock():
+                report = evaluate(pack, args)
+                # A verified packet follows the branch: pack head_sha is the HEAD it was verified at. Only a pass
+                # stamps the verified head and tracked-tree hash the Stop hook reads; a fail clears any old stamp.
+                stamp = {"verified_head_sha": report["head"], "verified_tree_hash": tracked_tree_hash(args.repo)} if report["ok"] and report.get("head") else {}
+                before = dict(pack.data)
+                for key in ("verified_head_sha", "verified_tree_hash"):
+                    pack.data.pop(key, None)
+                pack.data.update({k: v for k, v in stamp.items() if v})
+                if stamp:
+                    pack.data["head_sha"] = report["head"]
+                if pack.data != before:
+                    pack.save()
+        finally:
+            exec_guard.__exit__(None, None, None)
     print_verify_report(report, args.markdown)
     return 0 if report["ok"] else 1
 
@@ -1590,7 +1633,9 @@ class SelfTest:
             ),
         )
         self.expect("verify passes after concurrent runs and ignores lock files", self.pp("verify")[0] == 0)
+        self.concurrent_gates(spawn, wait_file)
 
+    def concurrent_gates(self, spawn: object, wait_file: object) -> None:
         # 2. Verify blocks while a run is active, duplicate overlapping labels fail, generation rejects stale writes,
         # mutation excludes active runs, and distinct unlabeled commands keep distinct default labels.
         iso = self.repo / ".proof-conc"
@@ -1598,6 +1643,18 @@ class SelfTest:
             gdir = Path(gtmp)
             init_p = spawn(iso, "init", "--task", "conc", "--level", "L1", "--visibility", "public")
             init_p.communicate(timeout=15)
+            seed_p = spawn(iso, "run", "--label", "seed", "--cwd", str(self.repo), "--", sys.executable, "-c", "print('seed')")
+            seed_p.communicate(timeout=15)
+            ver_seed = spawn(iso, "verify")
+            ver_seed.communicate(timeout=15)
+            ver_c1, ver_c2 = spawn(iso, "verify", "--markdown"), spawn(iso, "verify")
+            ver_c1.communicate(timeout=15)
+            ver_c2.communicate(timeout=15)
+            iso_data = json.loads((iso / "pack.json").read_text(encoding="utf-8"))
+            self.expect(
+                "concurrent verifiers serialize and preserve the passing stamp",
+                ver_seed.returncode == 0 and ver_c1.returncode == 0 and ver_c2.returncode == 0 and bool(iso_data.get("verified_head_sha")),
+            )
             started, release = gdir / "started", gdir / "release"
             hold_code = (
                 "import pathlib, sys, time\n"
@@ -1613,7 +1670,7 @@ class SelfTest:
             bg = spawn(iso, "run", "--label", "hold", "--cwd", str(self.repo), "--", sys.executable, "-c", hold_code, str(started), str(release), str(self.app))
             got_start = wait_file(started)
             ver_active = spawn(iso, "verify")
-            ver_active.communicate(timeout=15)
+            _, ver_active_err = ver_active.communicate(timeout=15)
             dup = spawn(iso, "run", "--label", "hold", "--cwd", str(self.repo), "--", sys.executable, "-c", "print('dup')")
             dup.communicate(timeout=15)
             mut = spawn(iso, "mutation", "--file", "app.py", "--find", "VALUE = 1", "--replace", "VALUE = 2", "--label", "excl", "--", *self.check)
@@ -1622,7 +1679,10 @@ class SelfTest:
             release.write_text("go")
             bg.communicate(timeout=30)
             mut.communicate(timeout=30)
-            self.expect("verify refuses while a run is active and duplicate overlapping label is rejected", got_start and ver_active.returncode == 1 and dup.returncode == 2 and bg.returncode == 0 and mut.returncode == 0)
+            self.expect(
+                "verify refuses seeded packet while a run is active and duplicate overlapping label is rejected",
+                got_start and ver_active.returncode == 1 and "still in progress" in ver_active_err and dup.returncode == 2 and bg.returncode == 0 and mut.returncode == 0,
+            )
 
             # Stale generation rejected after init --force.
             s2, r2 = gdir / "s2", gdir / "r2"

@@ -44,7 +44,7 @@ proof-pack.py verify --markdown
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
 - `--check-spec-lock BASE` (and optional `--spec-report FILE`) runs `model-protocol`'s `spec-lock.py` during `verify` to guard `.tla`/`.cfg`/`.qnt` specs, `spec-lock.json` floors, and checker reports against `BASE`. For crash-between-writes, retries, sweeps, alarms, or Effect + XState concurrency, run `model-protocol` before coding.
 - A push needs a new proof. The `jstack` Stop hook blocks a stop unless a passing `verify` stamped `verified_head_sha` at HEAD and no tracked file changed since. Run `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` to prove a check fails on a planted bug.
-- After a narrow post-review fix when CI covers unchanged packages, re-run impacted checks under existing labels to preserve `review_baseline` and `--guard` replays (do not wipe with `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
+- After a narrow post-review fix, refresh every stale step label (narrow heavy suites to impacted checks when CI covers unchanged packages, keeping `review_baseline` and `--guard` replays, not `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
 
 ## Test bar
 

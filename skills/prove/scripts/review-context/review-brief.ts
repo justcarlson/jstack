@@ -130,7 +130,7 @@ const outside = (root: string, path: string) => {
   return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
 };
 
-const PROOF_LOCK = /^\.(?:pack|exec|label-[0-9a-f]{12})\.lock$/;
+const PROOF_LOCK = /^\.(?:pack|exec|verify|label-[0-9a-f]{12})\.lock$/;
 const PROOF_STAGING = /^(?:\.tmp-\d+-[A-Za-z0-9_-]+\.log|\.pack\.[A-Za-z0-9_-]+\.tmp)$/;
 
 function isPendingProofPath(dir: string, full: string): boolean {
