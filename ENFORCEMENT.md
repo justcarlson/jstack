@@ -22,6 +22,7 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | A push changes the head | `hooks/stop-proof-guard.py` | hook + prose |
 | Review findings go in the PR body | `skills/pr/scripts/check-pr-body.py` | Checks the ledger shape. |
 | Lean on cheap worker swarms | judgment | Model-routing default; no mechanical check. |
+| Compress critical-path wall clock | judgment | Workflow sequencing; no mechanical check. |
 
 ## Base-branch policy evaluation
 

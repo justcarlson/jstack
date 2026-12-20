@@ -46,8 +46,8 @@ Stay read-only. Audit live state first.
 ## Stage 3: Issues and checkpoint
 
 1. File GitHub issues across touched repos before editing code.
-2. Group work into **non-overlapping parallel waves** by repo and file scope, as vertical slices. Serialize shared-file dependencies. Dependent waves wait for clean merges and deploys on `main`.
-3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs.
+2. Group work into **non-overlapping parallel waves** by repo and file scope, as vertical slices. Consolidate cohesive disjoint work into the fewest reviewable PRs: fan out up to `max_concurrent` disjoint worktree slices into 1–2 PRs instead of 5–6 tiny serial wave PRs. Add a sequential wave boundary only for a hard compile or contract dependency or a shared-file collision. Dependent waves wait for clean merges on `main`, not intermediate deploys.
+3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs. Launch independent sibling or downstream repo threads (docs, skills, config, callers) as soon as the upstream contract or interface is locked, not after all upstream waves.
 4. Checkpoint. The plan and the issues hold the wave graph, tasks and decisions. Only the Orchestrator writes them. Workers never do. Engram workstreams are retired; do not create one. On a cold start with an existing plan or epic, read the plan first and dispatch the next pending wave directly without re-running Stage 1 discovery or code search.
 
 ### Thread groups (lazy)
@@ -73,14 +73,14 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
 3. Each PR follows `tstack`: `full-send`, then `sol-loop` (or `council` for architecture, security, multi-repo or blocked PRs), `pr`, `file-pr`, `babysit-pr`, a `## Review ledger`, `pr-image`. Triage findings yourself. Decline nits, out-of-scope items and non-target edge cases.
    - **One-Step Diff Review** fast path: for a tightly scoped slice (small diff, no security, auth, data or state change) that `proof-pack.py verify` already proved mechanically, one frontier reviewer from another family checks the diff once. `APPROVE` with no verified blocker or should ends review. Escalate to the full multi-round `sol-loop` (or `council`) on diff size, risk, security or state, or any finding. See `sol-loop`.
 4. Gate every worker output with `prove`: `proof-pack.py verify` and artifact inspection before any merge. For waves touching a modeled protocol, require `--check-spec-lock origin/main` (and `--spec-report` plus `proof-pack.py mutation` proofs for each twin test).
-5. PR waits. When you run as a delegated child where native PR watches are unavailable or disallowed, wait on checks with `skills/babysit-pr/scripts/pr-wait` (use its absolute path).
+5. PR waits and pipelining. Open PRs early once targeted checks pass so PR CI, review bots, local L2/L3 proof and cross-family review overlap. While PR `N` waits on CI (`watch_pull_request` or `pr-wait`), immediately launch Wave `N+1` disjoint worktree slices, stacked on PR `N` when dependent or cut from `origin/main` when independent, instead of idling. When you run as a delegated child where native PR watches are unavailable or disallowed, wait on checks with `skills/babysit-pr/scripts/pr-wait` (use its absolute path).
 6. Repeatable unattended pipelines can run as T3 Durable Workflows: `~/.t3/workflows/*.ts`, start with `t3 workflow start <name> --key <key>`, inspect with `t3 workflow show <run>`, ask the user with `T3.ask(...)`. Keep `T3.ask(...)` for the 4 `full-send` gates only.
 7. Stay unattended under `full-send`'s four-gate rule.
 
 ## Stage 5: Sequential merge and live proof
 
 1. Merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass, with `gh pr merge --squash` in repos you own. For a stacked chain, `pull_request_merge` with `method: "squash"`, `expectedHeadSha` and `stack: true` merges the layers at once, only after `proof-pack.py verify` passes on every layer's head. `auto: true` does not replace that gate.
-2. Wait for prod deploy health before rebasing and launching dependent waves.
+2. Batch live deploys. Skip waiting on intermediate prod deploys or container builds between feature waves unless the next wave depends on that live deploy (migration, live endpoint, container digest). Deploy and run live L4 proof once at the end of the feature train; wait for prod deploy health before rebasing or launching a wave only when that wave truly depends on the live deploy.
 3. Protect uptime: additive-first migrations, backwards-compatible cutovers, rollback or dead-man guards. Prune stale snapshots and temp worktrees. Fast-forward local `main`.
 4. Prove every deliverable live: prod health, real tool or UI runs, telemetry rows, PR screenshots, drift checks, and `proof-pack.py verify` on the merged head. Mocks and unit tests never close an epic.
 
@@ -93,7 +93,7 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
 
 ## Traps
 
-- Never merge overlapping PRs. Serialize shared files and deploys.
+- Never merge overlapping PRs. Serialize shared files; batch deploys at the end of the feature train unless a wave depends on a live deploy.
 - Never stop at "PR opened" while CI, deploys or waves run.
 - Behind a chat bridge, chat posts only the final text of a user-answering turn. Fold progress into a wake message. Never add heartbeat wakes.
 - Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
