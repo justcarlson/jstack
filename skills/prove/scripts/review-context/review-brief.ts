@@ -220,12 +220,25 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
-const REPRO_NONE =
-  /\b(?:repro|evidence)\s*[:=]\s*(?:none|n\/a|na|tbd|todo|null|-+|\.{2,})(?=\s|$|[.,;)])|\b(?:repro|evidence)\s*[:=]\s*$|\brepro\s+(?:none|n\/a|na|tbd|todo|null)\b/i;
-const EVIDENCE_RUN =
-  /\b(?:repro|evidence)\s*(?:[:=]\s*|\s+)(?!(?:none|n\/a|na|tbd|todo|null)(?:\s|$|[.,;)]))[A-Za-z0-9`"'/._-]/i;
+const PLACEHOLDER_EVIDENCE = /^(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|-+|\.{2,})(?:\s|$|[.,;)"'`\]])/i;
+const BARE_REPRO_NONE = /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null)(?:["'`)]*)(?=\s|$|[.,;)])/i;
+const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]\s*([^\n]*)/gi;
 const EVIDENCE_STATIC = /\bstatic-proof\s*:\s*\S+:\d+/i;
 const SLACK = 3;
+
+function checkEvidence(id: string, claim: string) {
+  if (BARE_REPRO_NONE.test(claim))
+    throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
+  let hasRun = false;
+  for (const m of claim.matchAll(EVIDENCE_FIELD)) {
+    const val = m[1].trim().replace(/^["'`(\[]+/, "").replace(/["'`)\]]+$/, "").trim();
+    if (!val || PLACEHOLDER_EVIDENCE.test(val))
+      throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
+    hasRun = true;
+  }
+  if (!hasRun && !EVIDENCE_STATIC.test(claim))
+    throw Error(`${id}: missing concrete evidence; include repro: <cmd/output>, evidence: <run>, or static-proof: <file:line>.`);
+}
 
 type Finding = { id: string; severity: string; file: string; line: number; claim: string };
 
@@ -320,10 +333,7 @@ function parseReview(v: Record<string, any>) {
     if (!path) throw Error(`${id}: ${spot.path} is not a changed file in the diff.`);
     if (spot.line < 1 || !ranges.get(path)!.some(([a, b]) => spot.line >= a && spot.line <= b))
       throw Error(`${id}: ${path}:${spot.line} is not within ${SLACK} lines of a changed hunk.`);
-    if (REPRO_NONE.test(spot.claim))
-      throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro command/output) or static-proof: <file:line>.`);
-    if (!EVIDENCE_RUN.test(spot.claim) && !EVIDENCE_STATIC.test(spot.claim))
-      throw Error(`${id}: missing concrete evidence; include a repro command/output or static-proof: <file:line>.`);
+    checkEvidence(id, spot.claim);
     findings.push({ id, severity, file: path, line: spot.line, claim: spot.claim });
   }
   if (verdict === "APPROVE" && findings.length) throw Error("VERDICT: APPROVE cannot carry findings.");
