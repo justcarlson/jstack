@@ -113,9 +113,17 @@ jobs:
             gitleaks git --no-banner --redact --verbose .
           }
 
-          lane_evals_a() {
+          lane_evals_review() {
             node evals/run_review_evals.mts
+          }
+
+          lane_evals_proof() {
+            python3 skills/prove/scripts/proof-pack.py self-test
+          }
+
+          lane_evals_fast() {
             python3 skills/hill-climb/scripts/climb.py self-test
+            python3 evals/run_hook_evals.py --self-test
             python3 evals/run_epic_evals.py --self-test
             python3 evals/run_hill_climb_evals.py --self-test
             python3 skills/distill/scripts/distill-metrics.py self-test
@@ -123,11 +131,6 @@ jobs:
             python3 skills/model-protocol/scripts/spec-lock.py self-test
             python3 skills/epic/scripts/epic-state.py self-test
             python3 skills/jstack-setup/scripts/jstack-rig.py self-test
-          }
-
-          lane_evals_b() {
-            python3 evals/run_hook_evals.py --self-test
-            python3 skills/prove/scripts/proof-pack.py self-test
           }
 
           lane_skills_cli() {
@@ -156,10 +159,12 @@ jobs:
           lane_names+=(pytest); lane_pids+=("$!")
           ( set -euo pipefail; t0=$(date +%s); lane_static_and_gitleaks; echo "[lane:static+gitleaks] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/static+gitleaks.log" 2>&1 &
           lane_names+=(static+gitleaks); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_evals_a; echo "[lane:evals-a] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-a.log" 2>&1 &
-          lane_names+=(evals-a); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_evals_b; echo "[lane:evals-b] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-b.log" 2>&1 &
-          lane_names+=(evals-b); lane_pids+=("$!")
+          ( set -euo pipefail; t0=$(date +%s); lane_evals_review; echo "[lane:evals-review] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-review.log" 2>&1 &
+          lane_names+=(evals-review); lane_pids+=("$!")
+          ( set -euo pipefail; t0=$(date +%s); lane_evals_proof; echo "[lane:evals-proof] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-proof.log" 2>&1 &
+          lane_names+=(evals-proof); lane_pids+=("$!")
+          ( set -euo pipefail; t0=$(date +%s); lane_evals_fast; echo "[lane:evals-fast] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-fast.log" 2>&1 &
+          lane_names+=(evals-fast); lane_pids+=("$!")
           ( set -euo pipefail; t0=$(date +%s); lane_skills_cli; echo "[lane:skills-cli] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/skills-cli.log" 2>&1 &
           lane_names+=(skills-cli); lane_pids+=("$!")
 

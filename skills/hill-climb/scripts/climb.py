@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import datetime as dt
 import hashlib
+import io
 import json
 import math
 import os
@@ -884,11 +886,24 @@ class SelfTest:
         subprocess.run(cmd, cwd=self.repo, env=self.env, check=True, capture_output=True)
 
     def climb(self, *a: str, cwd: Path | None = None) -> tuple[int, dict]:
-        proc = subprocess.run([sys.executable, self.script, *a, "--json"], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True, check=False)
+        buf, saved_cwd, saved_env = io.StringIO(), os.getcwd(), os.environ.copy()
         try:
-            return proc.returncode, json.loads(proc.stdout)
+            os.chdir(cwd or self.repo)
+            os.environ.clear()
+            os.environ.update(self.env)
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    code = main([*a, "--json"])
+                except SystemExit as exc:
+                    code = exc.code if isinstance(exc.code, int) else 1
+        finally:
+            os.chdir(saved_cwd)
+            os.environ.clear()
+            os.environ.update(saved_env)
+        try:
+            return code, json.loads(buf.getvalue())
         except ValueError:
-            return proc.returncode, {}
+            return code, {}
 
     def expect(self, name: str, got, want) -> None:
         self.checks += 1
