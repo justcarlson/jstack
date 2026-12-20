@@ -233,8 +233,9 @@ function checkEvidence(id: string, claim: string) {
     throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
   let hasRun = false;
   for (const m of claim.matchAll(EVIDENCE_FIELD)) {
-    const val = m[1].trim().replace(/^["'`(\[]+/, "").replace(/["'`)\]]+$/, "").trim();
-    if (!val || PLACEHOLDER_EVIDENCE.test(val))
+    const val = m[1].trim().replace(/^[\s*"'`~_(\[|—–-]+/, "").replace(/[\s*"'`~_)\]|—–-]+$/, "").trim();
+    const norm = val.replace(/[*_`~]/g, "").trim();
+    if (!/[A-Za-z0-9]/.test(norm) || PLACEHOLDER_EVIDENCE.test(norm))
       throw Error(`${id}: repro: none is not allowed; cite concrete run evidence (repro: <cmd/output>) or static-proof: <file:line>.`);
     hasRun = true;
   }
