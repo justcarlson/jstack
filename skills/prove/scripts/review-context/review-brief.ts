@@ -220,10 +220,12 @@ const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/;
 const SEVERITIES = new Set(["blocker", "major", "should"]);
 const REJECTED = new Set(["nit", "minor", "low"]);
 const DECISIONS = new Set(["accepted", "declined", "deferred"]);
-const PLACEHOLDER_EVIDENCE = /^(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|-+|\.{2,})(?:\s|$|[.,;)"'`\]])/i;
-const BARE_REPRO_NONE = /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null)(?:["'`)]*)(?=\s|$|[.,;)])/i;
-const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]\s*([^\n]*)/gi;
-const EVIDENCE_STATIC = /\bstatic-proof\s*:\s*\S+:\d+/i;
+const PLACEHOLDER_EVIDENCE =
+  /^(?:(?:none|n\/a|na|tbd|todo|null|nil|missing|untested|unverified|skipped|pending|manual|-+|\.{2,})(?:\s|$|[.,;)"'`\]])|(?:not\s+(?:run|executed|tested|verified|reproduced)|no\s+repro)(?:\s|$|[.,;)"'`\]])|<[^>]+>)/i;
+const BARE_REPRO_NONE =
+  /\brepro\s+(?:["'`(]*)(?:none|n\/a|na|tbd|todo|null|not\s+(?:run|executed|tested|verified)|no\s+repro)(?:["'`)]*)(?=\s|$|[.,;)])/i;
+const EVIDENCE_FIELD = /\b(?:repro|evidence)\s*[:=]([\s\S]*?)(?=\b(?:repro|evidence|static-proof)\s*[:=]|$)/gi;
+const EVIDENCE_STATIC = /\bstatic-proof\s*:\s*([^\s<>,"'`()]+:\d+)/i;
 const SLACK = 3;
 
 function checkEvidence(id: string, claim: string) {

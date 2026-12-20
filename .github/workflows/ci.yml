@@ -31,9 +31,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: false
@@ -71,6 +68,12 @@ jobs:
           NPM_CONFIG_IGNORE_SCRIPTS: '1'
         run: |
           set -euo pipefail
+          for node_bin in /opt/hostedtoolcache/node/24.*/x64/bin; do
+            if [ -x "$node_bin/node" ]; then
+              export PATH="$node_bin:$PATH"
+              break
+            fi
+          done
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/logs" "$HOME/.cache/jstack-ci-archives"
           export PATH="$RUNNER_TEMP/bin:$PATH"
 
