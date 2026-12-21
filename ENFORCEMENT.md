@@ -23,6 +23,7 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | Review findings go in `## Review ledger` | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | Requires explicit decisions, concrete evidence, and a Reason on every row. |
 | Lean on cheap worker swarms | judgment | Model-routing default; no mechanical check. |
 | Compress critical-path wall clock | judgment | Workflow sequencing; no mechanical check. |
+| When setting up a new repo or package | judgment | Repo/package setup convention for Codex review rules; no mechanical check. |
 
 ## Base-branch policy evaluation
 

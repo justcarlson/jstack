@@ -2,16 +2,17 @@
 
 Always on while the jstack plugin is enabled.
 
-- When the user says to ship a change, carry it through proof, review and merge without re-asking; fix and rerun failed checks.
-- Merge a ready PR in a repo you own with `gh pr merge --squash` after `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review when active (max 1 batched `@codex review`), and cross-family `sol-loop` on high-risk diffs.
-- Never push to `main` or `master`. Push a feature branch and open a PR.
-- Never edit GitHub rulesets or branch protection from an agent session.
+- When the user says to ship a change, finish proof, review, failed-check fixes and merge without re-asking.
+- Merge a ready PR in a repo you own via `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review (max 1 batched `@codex review`), and high-risk `sol-loop` pass.
+- Never push to `main` or `master`; use a feature branch and PR.
+- Never edit GitHub rulesets or branch protection.
 - Never run `gh auth token` or `--show-token`.
-- For a wait of many minutes, use T3 `schedule_task`, not Antigravity's native `schedule`; monitor PRs with `watch_pull_request`.
-- Never settle or archive your own active thread. Settle only a worker thread this workflow launched, after its PR merged and `t3_thread_read` is clean.
-- Never busy-loop `t3_thread_wait` when it returns `timedOut: true` without `next`: end the turn, or use a one-shot `schedule_task`.
-- On `restart-continuation` or a killed/timed-out test run, check branch/PR state first (stop if merged). Never rerun the same failing/timed-out full suite >2x: narrow it or cap workers.
-- A push changes the head. Run `proof-pack.py verify` again before you stop or merge.
-- Review findings go in `## Review ledger` (every row needs a Reason) when local review runs.
-- Lean on cheap worker swarms (`worker_cheap` / `swarm_worker`) whenever work splits into 2+ disjoint tracks; reserve frontier models for orchestration, synthesis, verification and review.
-- Compress critical-path wall clock: consolidate disjoint slices into fewer PRs, pipeline independent or next-wave work during CI waits, and overlap local proof, review and CI.
+- For a wait of many minutes, use T3 `schedule_task` (never native `schedule`); watch PRs via `watch_pull_request`.
+- Never settle or archive your own active thread; settle only launched workers after merge and clean `t3_thread_read`.
+- Never busy-loop `t3_thread_wait` on `timedOut: true` without `next`: end the turn or use `schedule_task`.
+- On `restart-continuation` or a killed/timed-out test, check branch/PR first (stop if merged); never rerun a failing/timed-out suite >2x—narrow or cap workers.
+- A push changes the head: re-run `proof-pack.py verify` before stopping or merging.
+- Review findings go in `## Review ledger` (Reason on every row) when local review runs.
+- Lean on cheap worker swarms (`worker_cheap`/`swarm_worker`) for 2+ disjoint tracks; reserve frontier models for orchestration, synthesis, verification, review.
+- Compress critical-path wall clock: batch disjoint slices into fewer PRs, pipeline next-wave work during CI waits, overlap proof/review/CI.
+- When setting up a new repo or package, add a short `## Code Review Rules` section in the narrowest `AGENTS.md` (real invariants + safe-path exceptions; leave lint/formatting to CI) to tune GitHub Codex Review.
