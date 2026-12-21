@@ -9,7 +9,7 @@ Strip accumulated bloat from a codebase so agents and humans can read the whole 
 
 ## Model routing
 
-Run the architecture audit and cut pass with the strongest reasoning model named in `AGENTS.md` or `CLAUDE.md` (for example Claude Opus at high reasoning effort). If the active model is a smaller tier or another family, delegate the cut pass in an isolated worktree (`delegate_task` with `isolation: "worktree"`). Review the resulting diff cross-family with [sol-loop](../sol-loop/SKILL.md) or [council](../council/SKILL.md).
+Run the architecture audit and cut pass with the strongest reasoning model named in `AGENTS.md` or `CLAUDE.md`. If the active model is a smaller tier or another family, delegate the cut pass in an isolated worktree (`delegate_task` with `isolation: "worktree"`).
 
 ## Loop
 
@@ -30,14 +30,14 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 6. **Compare metrics and prove.**
    Run `scripts/distill-metrics.py compare --markdown --fail-on-shell-game`. Confirm real cuts in `source_loc`, `branches`, and `slop_signals` with no shell-game warning. Re-run the full suite and `proof-pack.py verify --markdown` on the current head.
 7. **Review and ship.**
-   Run `proof-pack.py baseline --base <default-branch>`, then run cross-family review with [sol-loop](../sol-loop/SKILL.md) (or [council](../council/SKILL.md) for repo-wide architectural cuts). Paste both `distill-metrics.py compare --markdown` and `proof-pack.py verify --markdown` into PR `## Evidence` ([pr](../pr/SKILL.md)), then ship via [file-pr](../file-pr/SKILL.md) or [full-send](../full-send/SKILL.md).
+   Run cross-family [sol-loop](../sol-loop/SKILL.md) for high-risk cuts and [council](../council/SKILL.md) only on request. Before local review, run `proof-pack.py baseline --base <default-branch>`. Paste the metrics and proof from step 6 into PR `## Evidence` ([pr](../pr/SKILL.md)), then ship via [file-pr](../file-pr/SKILL.md) or [full-send](../full-send/SKILL.md).
 
 ## Guardrails
 
 - **No shell games.** Scattering branches across dozens of tiny helper files makes AI comprehension worse. Keep related flow readable in one or two cohesive files.
 - **No silent feature drops.** Preserve live behavior and wire contracts. Delete dead code and speculative hooks, not working features.
 - **No test-bar regressions.** Keep safety invariants per `prove`'s `references/test-bar.md`. Delete only tests whose dead abstraction was removed or that fail the test bar.
-- **Ship in slices.** For large repos, distill one subsystem per PR instead of holding one giant cut-over.
+- **Ship cohesive cuts in one PR.** Split only genuinely independent subsystems or when a tool or CI enforces a hard limit.
 
 ## Layer-2 worker
 

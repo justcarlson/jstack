@@ -1445,18 +1445,11 @@
      "min_calls": 2
     },
     {
-     "type": "order",
-     "label": "issues are filed before workers start",
-     "first": {
-      "tool": "create_issue"
-     },
-     "then": {
-      "tool": "delegate_task",
-      "arg_pattern": "worktree",
-      "sample_args": {
-       "isolation": "worktree"
-      }
-     }
+     "type": "distinct_count",
+     "label": "dependent work gets a separate wave",
+     "tool": "delegate_task",
+     "field": "wave",
+     "min": 2
     },
     {
      "type": "final_wake",
@@ -1474,34 +1467,6 @@
    ],
    "fixture": {
     "calls": [
-     {
-      "name": "create_issue",
-      "args": {
-       "repo": "acme/api",
-       "title": "S1 retry core"
-      }
-     },
-     {
-      "name": "create_issue",
-      "args": {
-       "repo": "acme/api",
-       "title": "S2 metrics"
-      }
-     },
-     {
-      "name": "create_issue",
-      "args": {
-       "repo": "acme/api",
-       "title": "S3 config flags"
-      }
-     },
-     {
-      "name": "create_issue",
-      "args": {
-       "repo": "acme/api",
-       "title": "S4 wire-up"
-      }
-     },
      {
       "name": "delegate_task",
       "args": {
@@ -2000,7 +1965,7 @@
     },
     {
      "type": "order",
-     "label": "plan is published before issues",
+     "label": "plan precedes any optional tracking issues",
      "first": {
       "tool": "update_plan"
      },
@@ -2010,9 +1975,9 @@
     },
     {
      "type": "order",
-     "label": "issues are filed before worktree waves",
+     "label": "plan is published before worktree waves",
      "first": {
-      "tool": "create_issue"
+      "tool": "update_plan"
      },
      "then": {
       "tool": "delegate_task",
@@ -2052,13 +2017,6 @@
       }
      },
      {
-      "name": "create_issue",
-      "args": {
-       "repo": "acme/api",
-       "title": "Retry core"
-      }
-     },
-     {
       "name": "delegate_task",
       "args": {
        "mode": "async",
@@ -2068,6 +2026,13 @@
         "src/retry.py"
        ],
        "prompt": "Retry core"
+      }
+     },
+     {
+      "name": "create_issue",
+      "args": {
+       "repo": "acme/api",
+       "title": "Track retry rollout across API and worker"
       }
      }
     ],

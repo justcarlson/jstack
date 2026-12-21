@@ -43,7 +43,7 @@ proof-pack.py verify --markdown
 - With a baseline, `verify` prints `Review churn`: non-test code added or rewritten since. Rebase adds none; in-place rewrites count. Warns over 15 LOC without justification; `--max-review-churn N` fails until `note --review-growth-justification "<why>"` cites finding ids (e.g. `S1`).
 - `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
 - `--check-spec-lock BASE` (and optional `--spec-report FILE`) runs `model-protocol`'s `spec-lock.py` during `verify` to guard `.tla`/`.cfg`/`.qnt` specs, `spec-lock.json` floors, and checker reports against `BASE`. For crash-between-writes, retries, sweeps, alarms, or Effect + XState concurrency, run `model-protocol` before coding.
-- A push needs a new proof. The `jstack` Stop hook blocks a stop unless a passing `verify` stamped `verified_head_sha` at HEAD and no tracked file changed since. Run `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` to prove a check fails on a planted bug.
+- The Stop hook checks the packet's verified head and tracked tree. Use `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` to test a planted bug.
 - After a narrow post-review fix, refresh every stale step label (narrow heavy suites to impacted checks when CI covers unchanged packages, keeping `review_baseline` and `--guard` replays, not `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
 
 ## Test bar
@@ -57,12 +57,11 @@ constant echoes, mock-count-only checks and `--minimum` ratchets. See
 
 ## Gate
 
-Worker output is a claim. The Senior or Orchestrator checks it before merge or "done":
-
-1. Run `proof-pack.py verify` on the head under review. It must exit 0.
-2. Re-run one L1 or higher command yourself.
-3. Open at least one artifact and read it.
-4. Reject a packet whose head is not the head you will merge.
+Before merge or handoff, the Senior or Orchestrator matches `verified_head_sha`
+in `.proof/pack.json` to the integrated PR head and reads at least one real
+artifact. If proof is missing or stale, including after tracked edits, refresh
+the affected steps and require `proof-pack.py verify` to pass. Reuse current
+proof and green CI without repeating worker checks.
 
 ## Refused or avoided
 

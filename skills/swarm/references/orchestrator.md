@@ -30,12 +30,12 @@ Use for codebase audits, log/telemetry digs, doc comparisons or broad discovery 
 
 Use when the goal splits into disjoint, non-overlapping code slices (`isolation: "worktree"`).
 
-1. Partition work into non-overlapping file scopes. Consolidate cohesive disjoint slices into the fewest reviewable PRs: fan out up to `max_concurrent` slices and integrate them into 1–2 cohesive PRs instead of one tiny PR per slice. Serialize shared-file dependencies into a follow-up wave.
-2. Launch parallel `swarm_worker` leaves in isolated worktrees. Give each worker an explicit file scope, set `JSTACK_ALLOWED_GLOBS` (comma-separated globs) to enforce writes inside its slice, and require `proof-pack.py verify` before it reports.
-3. **Orchestrator gate:** a worker's "done" is a claim. Follow [prove](../../prove/SKILL.md): check `proof-pack.py verify` on each worker head, re-run at least one L1+ check yourself, and inspect artifacts.
-4. Run cross-family review ([sol-loop](../../sol-loop/SKILL.md) or [council](../../council/SKILL.md) for architecture/security/multi-repo risk; One-Step Diff Review fast path for small mechanically proved slices). Open PRs early once targeted checks pass so PR CI, review bots, local L2/L3 proof and cross-family review overlap.
+1. Partition work into disjoint file scopes. Keep cohesive work in one PR. Serialize shared-file dependencies.
+2. Launch parallel `swarm_worker` leaves in isolated worktrees. Set `JSTACK_ALLOWED_GLOBS` (comma-separated) for each scope. Collect targeted check results and artifacts with the diffs.
+3. **Integration.** Have a worker combine the slices and apply [prove](../../prove/SKILL.md) to the integrated PR head. Inspect the packet and a real artifact. Reuse current proof and green CI. Run affected checks and `proof-pack.py verify` only for a new head or missing or stale proof.
+4. **Review.** Open the PR once targeted checks pass so CI, GitHub Codex Review and slow proof can overlap. Require cross-family [sol-loop](../../sol-loop/SKILL.md) for high-risk diffs. Skip local review on low-risk PRs. Run [council](../../council/SKILL.md) only on explicit request.
 5. Pipeline follow-up waves. While the current PR waits on CI (`watch_pull_request` or `pr-wait`), immediately launch the next disjoint wave of `swarm_worker` leaves in isolated worktrees, stacked on the open PR when dependent or from `origin/main` when independent, instead of idling; use stacked squash merge (`pull_request_merge` with `stack: true`) where supported.
-6. Integrate/ship sequentially through [full-send](../../full-send/SKILL.md), [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (or hand back the verified diff/PR if the brief asked not to merge). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
+6. Ship through [full-send](../../full-send/SKILL.md)'s merge gate, [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (or hand back the verified diff/PR if the brief asked not to merge). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
 
 ### 3. Adversarial Refutation Swarm
 
@@ -49,9 +49,9 @@ Use for bug hunts, security/risk audits or root-cause triage where false positiv
 
 Use for a hard or ambiguous slice where one attempt may take a weak path (not for routine slices).
 
-1. Launch 2–4 parallel `swarm_worker` attempts in isolated worktrees (`isolation: "worktree"`) on the exact same brief. Every attempt ends with its own `proof-pack.py verify`.
-2. Judge diffs and proofs yourself (or delegate judging to `review` / `worker_strong`). Pick the cleanest passing diff or synthesize the best parts. Never merge by default.
-3. Re-run `proof-pack.py verify` on the chosen diff, run cross-family review, and discard losing worktrees.
+1. Launch 2–4 parallel `swarm_worker` attempts in isolated worktrees (`isolation: "worktree"`) on the same brief and targeted checks.
+2. Judge diffs and evidence yourself (or delegate judging to `review` / `worker_strong`). Pick the cleanest passing diff or synthesize the best parts. Never merge by default.
+3. Apply the integration and review steps above to the chosen result. Discard losing worktrees.
 
 ## Layer-2 leaf rules (strict)
 
@@ -60,7 +60,7 @@ Put these rules in every worker brief:
 - **No subagents:** leaves never invoke `delegate_task`, subagents, `t3_thread_launch` or `create_threads`.
 - **No messages to Main:** leaves return results only to Layer 1.
 - **Disjoint scopes:** stay strictly inside the assigned track or `JSTACK_ALLOWED_GLOBS`; never edit shared files, plans, issues or PRs outside scope.
-- **Evidence over prose:** raw dumps on disk for research; `proof-pack.py verify` on HEAD for code.
+- **Evidence over prose:** return raw dumps for research, targeted results for code and a verified packet for an integrated PR.
 
 ## Thread groups (lazy)
 
