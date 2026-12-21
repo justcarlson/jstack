@@ -5,11 +5,10 @@ description: File a concise pull request. Use when the user asks to file, open, 
 
 # File PR
 
-Before filing, check whether a PR for this branch already exists. Review the
-diff locally against the base branch (usually `origin/main`) to make sure its
-contents match the goal. Scrub it once (`rmslop`): `git diff <base>...HEAD`,
-then delete dead helpers, speculative fallbacks, redundant comments and
-unneeded wrappers. Re-run proof if code changed.
+Check for an existing PR on this branch. This skill owns the single `rmslop`
+pass, including under `full-send`. Before proof, review `git diff <base>...HEAD`
+against the goal. Remove dead helpers, speculative fallbacks, redundant comments
+and wrappers. Commit any edits. Reuse proof that covers the resulting head.
 
 PR titles usually become commit messages, so follow the repository's title
 conventions. Look at recently merged PRs and Git history for examples. Prefer a

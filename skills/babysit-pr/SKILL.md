@@ -40,11 +40,11 @@ Prints one line per event. Exits 0 when `--until` is met or the PR merges, 1 whe
 - `green`: required checks only.
 - `any-change`: exit on the first event.
 
-In Claude Code, run with the Monitor tool (`timeout_ms: 3600000`); elsewhere, run as one long command. Restart after a push, exit 1, or resume (it tracks prior events). Never start a second watcher if another pid holds the lock; kill the old pid only if events stop reaching you. With either watcher, end your turn silently when an event needs no action—never say "still waiting".
+In Claude Code, use Monitor (`timeout_ms: 3600000`). Elsewhere, run one long command. Handle exit 1 before restarting. Resume watching after a push or interruption if checks or reviews remain pending. Never start a second watcher while another pid holds the lock. Kill the old pid only if events stop reaching you. Stay quiet when an event needs no action.
 
 ### Merge
 
-Follow `full-send`'s canonical Merge gate (including auto-merge and stack rules). A push voids proof: prove again. Without merge authority (`full-stop`, Layer-2 workers), never merge or set auto-merge.
+Follow `full-send`'s Merge gate, including auto-merge and stacks. Proof must match the PR head. Without merge authority (`full-stop`, Layer-2 workers), report ready. Never merge or set auto-merge in that case.
 
 ## GitHub rate limits
 
@@ -54,14 +54,14 @@ Follow `full-send`'s canonical Merge gate (including auto-merge and stack rules)
 
 Act only on checks and comments newer than the latest push. Follow `sol-loop`'s decline-by-default triage: fix valid P0/P1 findings and real user-facing P2s in the intended path in one batched commit; decline narrow, rare, or out-of-scope P2 edge cases, nits, style, and extra guards with a one-line written reason (via `leaving-pr-comments`) and resolve the thread instead of chasing multi-round P2 trickle loops.
 
-- **Cap `@codex review` at 1 batched re-run per PR:** never comment `@codex review` on intermediate pushes. Batch all valid fixes from the initial Codex review (and local review, when run) into one push, then post one `@codex review` comment—including in T3 `watch_pull_request` threads, since `chatgpt-codex-connector` does not auto-rerun on push. Do not trigger further `@codex review` rounds unless a new P0/P1 lands.
+- **Cap `@codex review` at 1 batched re-run per PR.** Batch valid Codex and local review fixes into one push, then post one `@codex review` comment. This applies under `watch_pull_request` too. The connector does not auto-rerun on push. Never request review on intermediate pushes.
 - **Merge gate:** wait for GitHub Codex Review (`chatgpt-codex-connector`) when active. Once all Codex inline threads on the current head are resolved (or after that single batched re-run has zero P0/P1 findings and every thread is resolved), do not loop again. Read `.macroscope/check-run-agents/*.md` before replying to Macroscope if present. CodeRabbit is advisory: never wait for it.
 
 ## Base branch and merging
 
-Watch `main` and rebase when needed. `pr-wait` reports overlapping base commits and BEHIND/DIRTY; `watch_pull_request` reports conflicts only, so check BEHIND before calling the PR ready. If an overlapping PR makes this one obsolete, stop watching and ask before closing unless authorized.
+Before merge, `git fetch` and compare the files changed on each side since the merge base. Check GitHub mergeability and protection even if `pr-wait` stops on `BEHIND`. Rebase only for conflicts (`DIRTY`), overlapping files or a strict up-to-date requirement. Prove the new head, push and wait for green.
 
-Stop when `pr-wait` exits 0, or in T3 Code when the merge gate passes on the latest head. Without merge authority (see Merge), report ready. Right before merge, `git fetch` and recheck: never merge if BEHIND, DIRTY, or if base commits after the last green run touch this PR's files—rebase, push, and wait for green again.
+If only unrelated files changed and GitHub permits a clean merge, keep the verified head and green CI. All other merge gates still apply. If another PR supersedes this one, stop watching and ask before closing unless authorized.
 
 ## Layer-2 worker
 

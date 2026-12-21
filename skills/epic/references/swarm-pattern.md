@@ -25,6 +25,6 @@ For a hard or ambiguous task where one attempt may go the wrong way:
 
 1. Run 2-4 cheap workers in parallel on the same brief, each in its own worktree or scratch folder, each ending with its own proof.
 2. A strong judge reads the diffs and proofs. It picks the cleanest passing diff, or synthesizes one from the best parts. It never merges by default.
-3. Re-run the proof on the chosen diff. Delete the others.
+3. Apply the [proof gate](../../prove/SKILL.md) to the chosen head. Reuse current proof. Delete the other attempts.
 
 Do not use this for routine slices. It costs several workers for one result.

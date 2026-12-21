@@ -10,20 +10,21 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 
 | Rule | Enforcer | Note |
 | --- | --- | --- |
-| When the user says to ship a change | judgment | Workflow intent; no mechanical check. |
-| Merge a ready PR in a repo you own | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/proof-pack.py`, `skills/babysit-pr/scripts/pr-wait` | Risk-tiered merge gate; scripts check the PR body, proof packet, and active Codex/bot reviews. |
+| Build the full target directly | judgment | All models skip invented stages and safeguards. Live multi-user production and explicit safety gates can require them. |
+| When asked to ship | judgment | Finish through merge under the user's authority. |
+| In repos you own, merge | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/proof-pack.py`, `skills/babysit-pr/scripts/pr-wait` | Scripts check the body, proof, CI and active reviews. Require cross-family `sol-loop` on high-risk diffs. |
 | Never push to `main` or `master` | `hooks/pre-tool-guard.py` | hook + prose |
 | Never edit GitHub rulesets | `hooks/pre-tool-guard.py` | hook + prose |
 | Never run `gh auth token` | `hooks/pre-tool-guard.py` | hook + prose |
-| For a wait of many minutes | `hooks/pre-tool-guard.py` | hook + prose; the hook blocks Antigravity's native `schedule`. |
-| Never settle or archive your own active thread | `hooks/pre-tool-guard.py` | hook + prose |
-| Never busy-loop `t3_thread_wait` | judgment | Hooks cannot see a `timedOut` result; skills steer to `notifyOnCompletion` and async delegates. |
-| On `restart-continuation` or a killed | judgment | Needs live PR and test state; no mechanical check. |
-| A push changes the head | `hooks/stop-proof-guard.py` | hook + prose |
-| Review findings go in `## Review ledger` | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | Requires explicit decisions, concrete evidence, and a Reason on every row. |
-| Lean on cheap worker swarms | judgment | Model-routing default; no mechanical check. |
-| Compress critical-path wall clock | judgment | Workflow sequencing; no mechanical check. |
-| When setting up a new repo or package | judgment | Repo/package setup convention for Codex review rules; no mechanical check. |
+| Use T3 `schedule_task` | `hooks/pre-tool-guard.py` | hook + prose. The hook blocks native `schedule`. |
+| Never settle or archive your active thread | `hooks/pre-tool-guard.py` | hook + prose |
+| Never loop `t3_thread_wait` | judgment | Hooks cannot see a `timedOut` result. |
+| On `restart-continuation` | judgment | Requires live PR and test state. |
+| Verify each PR head | `hooks/stop-proof-guard.py` | hook + prose. The hook checks the verified head and tracked tree when a packet exists. |
+| Log local review | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | Requires explicit decisions, concrete evidence, and a Reason on every row. |
+| Use `worker_cheap`/`swarm_worker` | judgment | Route disjoint work to workers. |
+| Keep cohesive work in one PR | judgment | Group related work and overlap independent steps. |
+| For new repos or packages | judgment | Scope review rules to the repo or package. |
 
 ## Base-branch policy evaluation
 
