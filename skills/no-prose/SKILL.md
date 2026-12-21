@@ -5,7 +5,7 @@ description: "Turn agent-facing prose into code: list rules and skills by bytes,
 
 # No prose
 
-Each byte of always-on text costs every turn of every session. A rule in prose only works when the model reads it and obeys. A hook, a lint, a type or a test works each time. This skill moves claims from prose into code and deletes the rest.
+Each byte of always-on text costs every turn. Prose works only when read and obeyed; a hook, lint, type, or test works every time. Move enforceable claims into code and delete the rest.
 
 ## Twice-means-a-check (`correct` ladder)
 
@@ -32,8 +32,9 @@ Never leave duplicate prose beside a mechanical check or copy-paste a policy blo
 
 ## Scope text to the subtree
 
-- Move a rule that only holds in one folder into that folder's `AGENTS.md`. It costs 0 tokens outside the subtree, and it loads when the agent works there.
-- When a skill's description alone undertriggers, add a 1-line pointer to root `AGENTS.md` (`Before X, use skill Y`). Keep it to one line; a longer pointer is prose again.
+- Move a folder-only rule into that folder's `AGENTS.md`: 0 tokens outside the subtree, loaded when working there.
+- When a skill's description undertriggers, add a 1-line pointer to root `AGENTS.md` (`Before X, use skill Y`).
+- Put GitHub Codex Review `## Code Review Rules` in the narrowest `AGENTS.md` (root for repo-wide invariants, nested package `AGENTS.md` for package rules so root costs 0 tokens) with explicit safe-path exceptions and zero lint/style rules.
 
 ## Guardrails
 

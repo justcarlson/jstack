@@ -111,10 +111,8 @@ def test_ready_finishes_when_no_gating_bot_ever_reviewed(prw, monkeypatch, capsy
     watcher.poll()  # first poll: checks not yet stable
     with pytest.raises(SystemExit) as caught:
         watcher.poll()
-    assert caught.value.code == 0
     out = capsys.readouterr().out
-    assert "ready on aaaaaaa" in out
-    assert "no Codex, Greptile, or Macroscope on this PR" in out
+    assert caught.value.code == 0 and "ready on aaaaaaa" in out and "no Codex, Greptile, or Macroscope on this PR" in out
 
 
 def codex_node(status, sha="a" * 40, unresolved=False, cid="c1", ts="2026-01-01T00:00:10Z", review=False):
@@ -135,18 +133,22 @@ def run_cli_with_recorded_gh(tmp_path, pr_payload, checks_payload):
     return subprocess.run([sys.executable, "-c", runner, str(SCRIPT), "7", "--repo", "o/r", "--until", "ready"], env=env, capture_output=True, text=True, timeout=20, check=False)
 
 
-@pytest.mark.parametrize(
-    ("comments", "reviews", "threads", "expected_code", "needle"),
-    [
+def codex_thread(resolved=False, tid="t1", login="chatgpt-codex-connector"):
+    return {"isResolved": resolved, "path": "a.py", "line": 1, "comments": {"nodes": [{"id": tid, "url": f"https://github.com/o/r/pull/7#{tid}", "body": "bug", "author": {"login": login, "__typename": "Bot"}}]}}
+
+
+@pytest.mark.parametrize(("comments", "reviews", "threads", "expected_code", "needle"), [
         ([codex_node("in_progress")], [], [], 1, "stopped after 2 polls"),
         ([codex_node("completed", sha="0" * 40)], [], [], 1, "comment '@codex review' to re-run"),
         ([codex_node("completed", unresolved=False)], [], [], 0, "ready on aaaaaaa"),
         ([codex_node("completed", unresolved=True)], [], [], 1, "blocked by codex unresolved findings"),
-        ([codex_node("completed", unresolved=False)], [], [{"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"id": "t1", "url": "https://github.com/o/r/pull/7#t1", "body": "bug", "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}]}}], 1, "blocked by 1 unresolved threads"),
+        ([codex_node("completed", unresolved=True)], [], [codex_thread(resolved=True)], 0, "ready on aaaaaaa"),
+        ([codex_node("completed", unresolved=True)], [], [codex_thread(resolved=True, tid="t1"), codex_thread(resolved=False, tid="t2")], 1, "blocked by 1 unresolved threads"),
+        ([codex_node("completed", unresolved=True)], [], [codex_thread(resolved=True, login="alice")], 1, "blocked by codex unresolved findings"),
+        ([codex_node("completed", unresolved=False)], [], [codex_thread(resolved=False)], 1, "blocked by 1 unresolved threads"),
         ([codex_node("in_progress", cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 1, "stopped after 2 polls"),
         ([codex_node("completed", unresolved=False, cid="c2", ts="2026-01-01T00:05:00Z")], [codex_node("completed", unresolved=True, cid="r1", ts="2026-01-01T00:01:00Z", review=True)], [], 0, "ready on aaaaaaa"),
-    ],
-)
+])
 def test_codex_review_states_via_cli(tmp_path, comments, reviews, threads, expected_code, needle):
     pr = {"state": "OPEN", "url": "https://github.com/o/r/pull/7", "headRefOid": "a" * 40, "baseRefName": "main", "mergeStateStatus": "CLEAN", "author": {"login": "me"}, "baseRef": {"target": {"oid": "b" * 40}}, "comments": {"nodes": comments}, "reviews": {"nodes": reviews}, "reviewThreads": {"nodes": threads}}
     checks = [{"name": "ci-ok", "bucket": "pass", "link": "https://x/ci", "description": ""}, {"name": "codex-lint", "bucket": "pass", "link": "https://x/l", "description": ""}]
@@ -181,8 +183,7 @@ def test_zero_ci_repo_finishes_after_two_stable_polls(prw, monkeypatch, capsys):
     watcher.poll()  # first poll: snapshot not yet stable
     with pytest.raises(SystemExit) as caught:
         watcher.poll()
-    assert caught.value.code == 0
-    assert "ready on aaaaaaa" in capsys.readouterr().out
+    assert caught.value.code == 0 and "ready on aaaaaaa" in capsys.readouterr().out
 
 
 def test_repo_with_pr_workflows_keeps_waiting_for_checks(prw, monkeypatch, capsys):
@@ -190,8 +191,7 @@ def test_repo_with_pr_workflows_keeps_waiting_for_checks(prw, monkeypatch, capsy
     monkeypatch.setattr(prw, "has_pr_workflows", lambda _repo: True)
     watcher.poll()
     watcher.poll()
-    assert watcher.no_ci is False
-    assert "ready on" not in capsys.readouterr().out
+    assert watcher.no_ci is False and "ready on" not in capsys.readouterr().out
 
 
 def test_unknown_workflow_state_keeps_the_guard(prw, monkeypatch, capsys):
@@ -199,8 +199,7 @@ def test_unknown_workflow_state_keeps_the_guard(prw, monkeypatch, capsys):
     monkeypatch.setattr(prw, "has_pr_workflows", lambda _repo: None)
     watcher.poll()
     watcher.poll()
-    assert watcher.no_ci is False
-    assert "ready on" not in capsys.readouterr().out
+    assert watcher.no_ci is False and "ready on" not in capsys.readouterr().out
 
 
 def test_has_pr_workflows_reads_triggers(prw, monkeypatch):

@@ -560,7 +560,12 @@ class Watcher:
             if bot == "codex" and codex_state is not None:
                 same_head = codex_commit_matches(codex_state["commit_sha"], head)
                 done = same_head and codex_state["status"] in CODEX_DONE_STATUSES
-                codex_unresolved = done and codex_state["has_unresolved_findings"]
+                codex_threads = [
+                    t for t in threads
+                    if t["comments"]["nodes"] and bot_name(who(t["comments"]["nodes"][0])[0]) == "codex"
+                ]
+                all_codex_threads_resolved = bool(codex_threads) and all(t["isResolved"] for t in codex_threads)
+                codex_unresolved = done and codex_state["has_unresolved_findings"] and not all_codex_threads_resolved
                 if codex_unresolved:
                     codex_blocked_url = codex_url or pr["url"]
                 elif not same_head and codex_state["status"] in CODEX_DONE_STATUSES:
