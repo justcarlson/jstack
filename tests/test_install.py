@@ -187,18 +187,23 @@ def test_all_detects_clients(tmp_path: Path):
     assert not (h / ".gemini").exists()
 
 
-def test_t3_profile_plugin_dirs_dedupe_linked_config(tmp_path: Path):
-    h = tmp_path / "h"
-    (h / ".gemini" / "config").mkdir(parents=True)
-    profiles = h / ".t3" / "userdata" / "providers" / "antigravity"
-    (profiles / "real" / "config").mkdir(parents=True)
-    (profiles / "linked").mkdir(parents=True)
-    (profiles / "linked" / "config").symlink_to(h / ".gemini" / "config")
-    dirs = install.plugin_dirs(h)
-    assert dirs == [h / ".gemini" / "config" / "plugins", profiles / "real" / "config" / "plugins"]
-    assert run(h, "--client", "antigravity") == 0
-    for folder in dirs:
-        assert (folder / "jstack").resolve() == bundle_of(h).resolve()
+@pytest.mark.parametrize("flags", [(), ("--reconcile",)])
+def test_t3_profile_plugin_dirs_dedupe_linked_config(home: Path, flags):
+    plugins = home / ".gemini" / "config" / "plugins"
+    plugins.mkdir(parents=True)
+    profiles = home / ".t3" / "userdata" / "providers" / "antigravity"
+    config = profiles / "real" / "config"
+    legacy = config / "plugins" / "jstack"
+    legacy.parent.mkdir(parents=True)
+    legacy.symlink_to(bundle_of(home))
+    (profiles / "linked").mkdir()
+    (profiles / "linked" / "config").symlink_to(plugins.parent)
+    assert install.plugin_dirs(home) == [plugins, legacy.parent]
+    assert run(home, "--client", "antigravity", *flags) == 0
+    assert (plugins / "jstack").resolve() == bundle_of(home).resolve()
+    assert not legacy.is_symlink()
+    assert json.loads((config / "plugins.json").read_text()) == {"entries": [{"path": str(plugins)}]}
+    assert run(home, "--client", "antigravity", "--check") == 0
 
 
 def test_install_sh_wraps_python(tmp_path: Path):

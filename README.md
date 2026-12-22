@@ -16,7 +16,7 @@ With the [skills CLI](https://github.com/vercel-labs/skills), for every client i
 npx skills add justcarlson/jstack -g
 ```
 
-For Antigravity, including Antigravity managed by T3 Code, use `./install.sh --client antigravity` below. The skills CLI's `-a antigravity` writes to `~/.gemini/antigravity/skills`, but Antigravity reads global skills from `~/.gemini/config/skills`.
+For Antigravity, run `./install.sh --client antigravity` from a clone. This also migrates old T3 Code profile links so Antigravity can read skills outside the profile.
 
 From a clone, one installer sets up every client it detects:
 
@@ -34,7 +34,7 @@ The installer stages one rendered bundle (skills with your rig filled in, manife
 | Client | How it loads jstack | Detected by |
 | --- | --- | --- |
 | `claude` | Native plugin `jstack@jstack`, registered with the `claude` CLI against the bundle | `~/.claude` |
-| `antigravity` | `plugins/jstack` link to the bundle in `~/.gemini/config` and in every T3 profile `~/.t3/userdata/providers/antigravity/*/config` | `~/.gemini` or T3's `~/.t3/userdata/providers/antigravity` |
+| `antigravity` | `~/.gemini/config/plugins/jstack` links to the bundle. Each distinct T3 profile registers `~/.gemini/config/plugins` in `<profile>/config/plugins.json`. | `~/.gemini` or T3's `~/.t3/userdata/providers/antigravity` |
 | `codex` | Skill links in `$CODEX_HOME/skills` (default `~/.codex/skills`) | `$CODEX_HOME` or `~/.codex` |
 | `opencode` | Skill links in `$XDG_CONFIG_HOME/opencode/skills` (default `~/.config/opencode/skills`) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
 
