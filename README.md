@@ -112,6 +112,7 @@ The core tstack workflow, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream 
 | `modernize` | Bring an old PR up to date, idea first and branch second |
 | `distill` | Question big-picture abstractions, cut branches and LOC by 2-4x, tighten types with discriminated unions, and wire AI linting rules |
 | `principles` | Name the engineering principle a design or change follows or breaks, from short cards with a check for each |
+| `shift-left` | Turn a correction or late bug into the earliest check that prevents the same mistake |
 | `no-prose` | Turn agent-facing rules into hooks, lints or tests proven on a past commit, and prune the prose left over |
 | `takeover` | Finish another agent's PR, branch or thread, keeping its credit |
 | `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |

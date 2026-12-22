@@ -21,6 +21,7 @@ sys.modules[spec.name] = install
 spec.loader.exec_module(install)
 
 ALL = sorted(p.name for p in SKILLS.iterdir() if (p / "SKILL.md").is_file())
+PR_WORKFLOW = sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
 
 
 def run(home: Path, *args: str, env: dict[str, str] | None = None) -> int:
@@ -58,17 +59,20 @@ def entries(folder: Path) -> list[str]:
 
 
 def test_resolve_is_transitive():
-    assert install.resolve(["full-stop"]) == sorted(
-        {"full-stop", "full-send", "sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"}
-    )
-    assert install.resolve(["file-pr"]) == sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
-    assert install.resolve(["babysit-pr"]) == sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
+    assert install.resolve(["full-stop"]) == sorted([*PR_WORKFLOW, "full-stop"])
+    assert install.resolve(["file-pr"]) == PR_WORKFLOW
+    assert install.resolve(["babysit-pr"]) == PR_WORKFLOW
     assert install.resolve(["council"]) == ["council", "prove", "sol-loop"]
     assert install.resolve(["modernize"]) == ["leaving-pr-comments", "modernize"]
     assert install.resolve(["hindsight-setup"]) == ["hindsight", "hindsight-setup", "principles", "prove"]
     assert install.resolve(["full-stop"], with_deps=False) == ["full-stop"]
     epic = install.resolve(["epic"])
     assert {"full-send", "prove", "council", "hindsight", "t3-launch-worktrees", "pr"} <= set(epic)
+
+
+def test_shift_left_resolves_all_routes():
+    routes = {"principles", "hindsight", "model-protocol", "distill", "no-prose", "ci-retro", "prove"}
+    assert {"shift-left", *routes} <= set(install.resolve(["shift-left"]))
 
 
 def test_resolve_rejects_unknown():
@@ -107,9 +111,7 @@ def test_copy_mode_writes_marker(home: Path):
 
 def test_only_adds_deps(home: Path, capsys):
     assert run(home, "--client", "codex", "--only", "full-send") == 0
-    assert entries(home / ".codex" / "skills") == sorted(
-        ["full-send", "sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"]
-    )
+    assert entries(home / ".codex" / "skills") == PR_WORKFLOW
     assert "adding dependencies" in capsys.readouterr().out
 
 

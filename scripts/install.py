@@ -74,6 +74,7 @@ DEPS: dict[str, tuple[str, ...]] = {
     "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
     "hindsight": ("principles", "prove"),
     "hindsight-setup": ("hindsight",),
+    "shift-left": ("principles", "hindsight", "model-protocol", "distill", "no-prose", "ci-retro", "prove"),
     "no-prose": ("principles", "prove", "council"),
     "jstack-setup": ("prove",),
     "swarm": ("prove", "sol-loop", "council", "full-send", "file-pr", "pr", "babysit-pr", "t3-launch-worktrees"),
