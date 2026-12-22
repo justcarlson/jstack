@@ -23,8 +23,10 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -574,33 +576,117 @@ def build_bundle(bundle: Path, rig: dict | None, rig_dig: str) -> list[str]:
     return warnings
 
 
-def plugin_dirs(home: Path) -> list[Path]:
-    """Antigravity plugin folders: the global one and every T3-managed profile's. Resolved duplicates are dropped."""
-    dirs = [home / ".gemini" / "config" / "plugins"]
+def global_plugins(home: Path) -> Path:
+    return home / ".gemini" / "config" / "plugins"
+
+
+def t3_profile_configs(home: Path) -> list[Path]:
+    """Each distinct profile registry, excluding aliases of the global config."""
     t3 = home / ".t3" / "userdata" / "providers" / "antigravity"
-    if t3.is_dir():
-        dirs.extend(provider / "config" / "plugins" for provider in sorted(t3.iterdir()) if (provider / "config").is_dir())
-    seen: set[Path] = set()
+    if not t3.is_dir():
+        return []
+    seen = {global_plugins(home).parent.resolve()}
     out: list[Path] = []
-    for d in dirs:
-        key = d.resolve(strict=False)
-        if key not in seen:
+    for provider in sorted(t3.iterdir()):
+        config = provider / "config"
+        if config.is_dir() and (key := config.resolve()) not in seen:
             seen.add(key)
-            out.append(d)
+            out.append(config)
     return out
 
 
+def configs_by_plugin_dir(home: Path) -> dict[Path, list[Path]]:
+    """Several registries can depend on one legacy link."""
+    groups: dict[Path, list[Path]] = {}
+    for config in t3_profile_configs(home):
+        groups.setdefault((config / "plugins").resolve(strict=False), []).append(config)
+    return groups
+
+
+def plugin_dirs(home: Path) -> list[Path]:
+    """All possible Antigravity link locations, including legacy profile links."""
+    plugins = global_plugins(home)
+    groups = configs_by_plugin_dir(home)
+    groups.pop(plugins.resolve(strict=False), None)
+    return [plugins, *(configs[0] / "plugins" for configs in groups.values())]
+
+
+OWNED_PLUGIN_LINKS = ("ok", "stale", "broken")
+
+
 def plugin_link_state(entry: Path, bundle: Path) -> str:
-    if not entry.exists() and not entry.is_symlink():
-        return "missing"
     if not entry.is_symlink():
+        return "conflict" if entry.exists() else "missing"
+    try:
+        dest = entry.resolve(strict=False)
+    except (OSError, RuntimeError):
         return "conflict"
-    if not entry.exists():
-        return "broken"
-    dest = entry.resolve()
     if dest == bundle.resolve():
-        return "ok"
+        return "ok" if entry.exists() else "broken"
     return "stale" if is_bundle(dest) else "conflict"
+
+
+def matches_global_plugins(entry: object, home: Path) -> bool:
+    raw = entry.get("path") if isinstance(entry, dict) else None
+    if not isinstance(raw, str) or not raw:
+        return False
+    path = Path(raw)
+    try:
+        path = home / path.relative_to("~") if path.is_relative_to("~") else path.expanduser()
+        return path.is_absolute() and path.resolve() == global_plugins(home).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def filters_jstack(entry: dict, home: Path) -> bool:
+    exclude = entry.get("exclude")
+    include = entry.get("include_only")
+    for names in (exclude, include):
+        if names is not None and (not isinstance(names, list) or not all(isinstance(name, str) for name in names)):
+            return True
+    if include and PLUGIN_NAME not in include:
+        return True
+    plugins = global_plugins(home)
+    for name in exclude or []:
+        if "/" not in name:
+            if name == PLUGIN_NAME:
+                return True
+        elif (plugins / PLUGIN_NAME).as_posix().endswith(name) or (plugins.resolve() / PLUGIN_NAME).as_posix().endswith(name):
+            return True
+    return False
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"{value} is not valid JSON")
+
+
+def profile_registration(path: Path, home: Path) -> tuple[str, dict]:
+    """Read a T3 profile's plugin sources without following a linked registry or overriding a filter."""
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return "conflict", {}
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_json_constant)
+    except FileNotFoundError:
+        return "missing", {}
+    except (OSError, ValueError):
+        return "conflict", {}
+    if not isinstance(data, dict) or not isinstance(data.get("entries", []), list):
+        return "conflict", {}
+    matches = [entry for entry in data.get("entries", []) if matches_global_plugins(entry, home)]
+    if any(filters_jstack(entry, home) for entry in matches):
+        return "conflict", {}
+    return ("ok" if matches else "missing"), data
+
+
+def write_plugin_registry(path: Path, data: dict) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plugins.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, allow_nan=False)
+            handle.write("\n")
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def legacy_skill_entries(home: Path, client: str, env: dict[str, str]) -> list[tuple[Path, str]]:
@@ -705,13 +791,59 @@ def uninstall_claude(ctx: Ctx) -> int:
     return 0
 
 
-def uninstall_antigravity(ctx: Ctx) -> int:
-    for folder in plugin_dirs(ctx.home):
-        entry = folder / PLUGIN_NAME
-        if plugin_link_state(entry, ctx.bundle) in ("ok", "stale"):
-            remove(entry)
-            print(f"antigravity: {entry}: removed")
+def antigravity_in_use(ctx: Ctx) -> bool:
+    return any(plugin_link_state(folder / PLUGIN_NAME, ctx.bundle) in OWNED_PLUGIN_LINKS for folder in plugin_dirs(ctx.home))
+
+
+def update_profile_registration(path: Path, home: Path, *, uninstall: bool = False) -> int:
+    state, data = profile_registration(path, home)
+    if uninstall:
+        if state != "ok":
+            return 0
+        # Only a plain path entry could have been added by this installer.
+        entries = data["entries"]
+        data["entries"] = [e for e in entries if not (matches_global_plugins(e, home) and len(e) == 1)]
+        if data["entries"] == entries:
+            return 0
+    elif state == "conflict":
+        print(f"antigravity: {path}: conflict (unsafe registry or jstack filtered out)", file=sys.stderr)
+        return 1
+    elif state == "ok":
+        return 0
+    else:
+        data.setdefault("entries", []).append({"path": str(global_plugins(home))})
+    try:
+        if data == {"entries": []}:
+            path.unlink()
+        else:
+            write_plugin_registry(path, data)
+    except (OSError, ValueError) as exc:
+        print(f"antigravity: {path}: {exc}", file=sys.stderr)
+        return 1
+    print(f"antigravity: {path}: {'removed' if uninstall else 'registered'} {global_plugins(home)}")
     return 0
+
+
+def uninstall_antigravity(ctx: Ctx) -> int:
+    folders = plugin_dirs(ctx.home)
+    for folder in folders:
+        entry = folder / PLUGIN_NAME
+        if plugin_link_state(entry, ctx.bundle) in OWNED_PLUGIN_LINKS:
+            entry.unlink(missing_ok=True)
+            print(f"antigravity: {entry}: removed")
+    # Registrations belong to the whole directory, including other plugins.
+    try:
+        if any(folders[0].iterdir()):
+            return 0
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(f"antigravity: {exc}", file=sys.stderr)
+        return 1
+    rc = 0
+    for config in t3_profile_configs(ctx.home):
+        rc |= update_profile_registration(config / "plugins.json", ctx.home, uninstall=True)
+    return rc
 
 
 def uninstall_plugins(ctx: Ctx, chosen: list[str]) -> int:
@@ -719,9 +851,7 @@ def uninstall_plugins(ctx: Ctx, chosen: list[str]) -> int:
     for client in chosen:
         rc |= uninstall_claude(ctx) if client == "claude" else uninstall_antigravity(ctx)
     # The bundle is shared: keep it while Claude is registered or any Antigravity link still points at it.
-    in_use = claude_registered(ctx.home) or any(
-        plugin_link_state(folder / PLUGIN_NAME, ctx.bundle) in ("ok", "stale") for folder in plugin_dirs(ctx.home)
-    )
+    in_use = claude_registered(ctx.home) or antigravity_in_use(ctx)
     if in_use:
         print(f"bundle: {ctx.bundle}: kept, another client still uses it")
     elif is_bundle(ctx.bundle):
@@ -738,12 +868,21 @@ def check_claude(ctx: Ctx) -> int:
 
 
 def check_antigravity(ctx: Ctx) -> int:
-    rc = 0
-    for folder in plugin_dirs(ctx.home):
+    entry = global_plugins(ctx.home) / PLUGIN_NAME
+    link = plugin_link_state(entry, ctx.bundle)
+    print(f"antigravity: {entry}: {link}")
+    rc = int(link != "ok")
+    for folder in plugin_dirs(ctx.home)[1:]:
         entry = folder / PLUGIN_NAME
         link = plugin_link_state(entry, ctx.bundle)
-        print(f"antigravity: {entry}: {link}")
-        rc |= link != "ok"
+        if link != "missing":
+            print(f"antigravity: {entry}: {'legacy' if link in OWNED_PLUGIN_LINKS else 'conflict'}")
+            rc = 1
+    for config in t3_profile_configs(ctx.home):
+        path = config / "plugins.json"
+        state, _ = profile_registration(path, ctx.home)
+        print(f"antigravity: {path}: {state}")
+        rc |= state != "ok"
     return rc
 
 
@@ -784,21 +923,35 @@ def install_claude(ctx: Ctx, rebuilt: bool) -> int:
 
 
 def install_antigravity(ctx: Ctx) -> int:
-    rc = 0
-    for folder in plugin_dirs(ctx.home):
-        entry = folder / PLUGIN_NAME
-        link = plugin_link_state(entry, ctx.bundle)
-        if link == "conflict":
-            print(f"antigravity: {entry}: skipped, not installed by jstack", file=sys.stderr)
-            rc = 1
-            continue
-        if link == "ok" or (ctx.args.reconcile and link == "missing"):
-            continue
+    plugins = global_plugins(ctx.home)
+    entry = plugins / PLUGIN_NAME
+    link = plugin_link_state(entry, ctx.bundle)
+    if link == "conflict":
+        print(f"antigravity: {entry}: conflict, not installed by jstack", file=sys.stderr)
+        return 1
+    if link != "ok":
         if link != "missing":
-            remove(entry)
-        folder.mkdir(parents=True, exist_ok=True)
+            entry.unlink()
+        plugins.mkdir(parents=True, exist_ok=True)
         entry.symlink_to(ctx.bundle.resolve(), target_is_directory=True)
         print(f"antigravity: {entry}: installed")
+
+    # Antigravity won't read through a profile-local link that leaves its --gemini-dir.
+    rc = 0
+    for folder, configs in configs_by_plugin_dir(ctx.home).items():
+        entry = configs[0] / "plugins" / PLUGIN_NAME
+        link = plugin_link_state(entry, ctx.bundle)
+        if link == "conflict":
+            print(f"antigravity: {entry}: conflict, not installed by jstack", file=sys.stderr)
+            rc = 1
+            continue
+        reg_rc = 0
+        for config in configs:
+            reg_rc |= update_profile_registration(config / "plugins.json", ctx.home)
+        rc |= reg_rc
+        if reg_rc == 0 and link in OWNED_PLUGIN_LINKS and folder != plugins.resolve():
+            entry.unlink()
+            print(f"antigravity: {entry}: removed legacy profile link")
     return rc
 
 
@@ -816,13 +969,19 @@ def drop_legacy_entries(ctx: Ctx, client: str) -> int:
 
 
 def install_plugins(ctx: Ctx, chosen: list[str]) -> int:
+    rc = 0
+    if ctx.args.reconcile and "antigravity" in chosen and not antigravity_in_use(ctx):
+        entry = global_plugins(ctx.home) / PLUGIN_NAME
+        if plugin_link_state(entry, ctx.bundle) == "conflict":
+            print(f"antigravity: {entry}: conflict, not installed by jstack", file=sys.stderr)
+            rc = 1
+        chosen = [client for client in chosen if client != "antigravity"]
     state = bundle_state(ctx.bundle, ctx.rig_dig)
-    if ctx.args.reconcile and state == "missing":
-        return 0
+    if not chosen or (ctx.args.reconcile and state == "missing" and "antigravity" not in chosen):
+        return rc
     if state == "conflict":
         print(f"bundle: {ctx.bundle}: skipped, not staged by jstack", file=sys.stderr)
         return 1
-    rc = 0
     rebuilt = state != "ok"
     if rebuilt:
         try:
@@ -832,7 +991,7 @@ def install_plugins(ctx: Ctx, chosen: list[str]) -> int:
             return 1
         for warning in warnings:
             print(f"bundle: {warning}", file=sys.stderr)
-        rc = int(bool(warnings))
+        rc |= bool(warnings)
         print(f"bundle: {ctx.bundle}: staged")
     for client in chosen:
         rc |= install_antigravity(ctx) if client == "antigravity" else install_claude(ctx, rebuilt)
