@@ -64,27 +64,13 @@ Put these rules in every worker brief:
 
 ## Thread groups (lazy)
 
-Groups are cosmetic. Touch none for swarms that use only `delegate_task` (children already nest under Layer 1, and a 1-member group hides Main's badges).
+Groups are cosmetic. Touch none for `delegate_task`-only swarms. Use `delegate_task` for same-repo or remote (`target.environmentId`) workers; use `t3_thread_launch` (`notifyOnCompletion: true`) for another local repo and never loop `t3_thread_wait` on `timedOut: true` without `next`.
 
-`delegate_task` runs in your own project (or, with `target.environmentId`, a linked remote). Use it for same-repo workers: it wakes you with no `t3_thread_wait` polling. For another local repo, use `t3_thread_launch` with `notifyOnCompletion: true`; never loop `t3_thread_wait` on `timedOut: true` without `next`.
-
-T3 passes a group on through `t3_thread_launch` only for top-level callers; subagents do not inherit it, and self-grouping does not change that. Only right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (following [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md)):
-
-1. Resolve one `{ id, name }` group (reuse Main's `group` if passed, else mint a UUID and a name <= 80 chars like `Swarm: <short goal>`).
-2. As a subagent Layer 1, call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` right after each `t3_thread_launch`. A top-level Layer 1 inherits Main's group.
-3. If `mainThreadId` is ungrouped, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once. Never archive or settle Main.
-4. On any `t3_thread_group` error, skip it and continue ungrouped. Never `ungroup` or move threads out. Settle only top-level worker `threadId`s this run launched, after merge and a clean `t3_thread_read`.
+Right before the first top-level `t3_thread_launch` or `create_threads`, resolve one `{ id, name }` group (Main's `group`, else mint UUID + name ≤80 chars like `Swarm: <short goal>`) and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for subagent grouping, one-time grouping of ungrouped `mainThreadId`, error skip, no ungroup, and settling only top-level workers this run launched. Never archive or settle Main.
 
 ## Autonomy boundary and stops
 
-Decide and log reversible engineering choices yourself; never send Main a technical questionnaire. Hard-pause only on the 4 `full-send` gates (`needs_user`):
-
-- Deleting data that cannot be regenerated.
-- Money, billing, accounts, signing or unapproved external communications.
-- Touching production or a host outside the repository's sanctioned path.
-- A missing secret, login, 2FA, CAPTCHA or pairing code only the user can supply.
-
-Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+Decide and log reversible engineering choices yourself; never send Main a technical questionnaire. Hard-pause only on the 4 `full-send` user gates ([full-send](../../full-send/SKILL.md)) with `needs_user`. Follow [prove](../../prove/SKILL.md)'s refusal/stop rules; never bypass branch protection.
 
 - **`pause safely`:** finish or back out the current atomic step without calling `task_cancel` on active workers. Make no new PR, push or deploy writes. Save uncommitted work in a `wip:` commit and write a concise resume note (completed/pending tracks, active branches/dumps, exact first action on resume). End with one `blocked` or `done` report.
 - **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. End with one `blocked` or `done` report.

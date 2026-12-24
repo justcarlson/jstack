@@ -34,8 +34,8 @@ Use this template for writing the PR body:
 
 ## Files
 
-- `scripts/check-pr-body.py`: the canonical body check. Stdlib Python; reads a file, `-` for stdin, or `PR_BODY`. `--require-new-tests` also wants `### New tests` when the diff adds net test lines. It also checks `## Review ledger` (below).
-- `templates/pr-body.yml`: optional. Copy it to `.github/workflows/pr-body.yml`, with the script at `.github/scripts/check-pr-body.py`, to enforce this format in CI. It has no `edited` trigger.
+- `scripts/check-pr-body.py`: canonical body and `## Review ledger` check (`check-pr-body.py <file>` or `-` / `$PR_BODY`; add `--require-new-tests` when adding net test lines).
+- `templates/pr-body.yml`: optional CI workflow for `.github/workflows/pr-body.yml`.
 
 ## Sections
 
@@ -178,7 +178,7 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 ### Review ledger
 
-Optional when a low-risk PR skips local model review (CI + `proof-pack.py verify` + clean GitHub Codex Review). Required after `sol-loop` or `council`: add a level-2 `## Review ledger` after Merge Danger, with no `###` inside it. Use one table row per finding:
+Optional on low-risk PRs that skip local model review. Required after `sol-loop` or `council` (validated by `scripts/check-pr-body.py`): add `## Review ledger` after Merge Danger with no `###` inside it, one row per finding (or `No findings.` for a clean single-round review):
 
 ```markdown
 ## Review ledger
@@ -189,9 +189,5 @@ Optional when a low-risk PR skips local model review (CI + `proof-pack.py verify
 | S2 | reviewer | 1 | nit | Declined | style only, no bug |
 ```
 
-- `Id` looks like `S1`, `F2` or `R2-1`. `Decision` is accepted, declined or deferred; **every** row (including Accepted) needs a non-empty `Reason` (fix ref/evidence for Accepted, one-line evidence for Declined/Deferred).
-- `Severity` is yours, after you verify the finding: blocker, major, should, minor or nit. Reviewer labels such as P1 or high map to it.
-- A `minor` or `nit` row must be declined. Accept one only after you show a real bug and reclassify it to should or blocker.
-- Write `No findings.` instead of a table only for a clean single-round review. After two or more rounds, log every round's findings.
-- Policy checks that grade a PR read their rules and budgets from the base branch, so a PR cannot weaken its own gate.
+- `Severity` is yours after verifying the finding (`blocker`, `major`, `should`, `minor`, `nit`). Follow `sol-loop` triage; `check-pr-body.py` enforces columns, `Reason` on every row, `minor`/`nit` decline, and single-round `No findings.`.
 - Add a domain-invariant checklist to the body when the repo keeps one.

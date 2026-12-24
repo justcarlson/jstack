@@ -19,7 +19,7 @@ Decline feedback by default: fix only verified bugs backed by run evidence.
 - Default: 3 rounds (5 only for security, auth, data loss, or state/concurrency while a blocker/should is open, or if asked). Round 1 is full; later rounds check only changes and open findings.
 - Narrow confirm: at most one per round, with only a prescribed fix or requested evidence. Anything but `APPROVE` is an open finding.
 - Stop early if a round returns only declined findings or nits. Declined items and format/comment/doc-only commits need zero extra rounds.
-- One reviewer, no subagents. Ledger: id, reviewer, round, severity, decision, reason (required on every row).
+- One reviewer, no subagents. Log every finding in `## Review ledger` (`pr`).
 
 ## 1. Scope
 

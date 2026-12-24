@@ -86,6 +86,28 @@ WORKSPACE_RE = re.compile(
 )
 EXIT_TAINTED = 3
 EXIT_OUT_OF_WINDOW = 4
+SECRET_VALUE_RE = re.compile(
+    r"(?:^|\b)(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/=-]{12,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+
+
+def safe_overlay(value: object, transform=lambda s: s) -> object:
+    if not isinstance(value, str):
+        return value
+    return "<redacted>" if SECRET_VALUE_RE.search(value) else transform(value)
+
+
+def secret_paths(value: object, prefix: str = "") -> list[str]:
+    """Config key paths whose string value looks like a secret. Never returns the value."""
+    if isinstance(value, str):
+        return [prefix or "<root>"] if SECRET_VALUE_RE.search(value) else []
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in secret_paths(v, f"{prefix}.{k}" if prefix else str(k))]
+    if isinstance(value, list):
+        return [p for i, v in enumerate(value) for p in secret_paths(v, f"{prefix}[{i}]")]
+    return []
 
 
 def iso(ts: float | None) -> str | None:
@@ -485,11 +507,11 @@ def discover(args: argparse.Namespace, home: Path, cfg: dict | None, cfg_path: P
     overlays: dict = {}
     for key in ("analytics_mcp", "t3_mcp"):
         if cfg_view.get(key):
-            overlays[key] = {"name": cfg_view[key] if isinstance(cfg_view[key], str) else True, "status": "declared"}
+            overlays[key] = {"name": safe_overlay(cfg_view[key]) if isinstance(cfg_view[key], str) else True, "status": "declared"}
     if cfg_view.get("queries_ref"):
         ref = cfg_view["queries_ref"]
         exists = isinstance(ref, str) and os.path.isfile(expand(home, ref))
-        overlays["queries_ref"] = {"path": tilde(home, ref) if isinstance(ref, str) else None, "exists": exists}
+        overlays["queries_ref"] = {"path": safe_overlay(ref, lambda s: tilde(home, s)) if isinstance(ref, str) else None, "exists": exists}
 
     found = [n for n, v in harnesses.items() if v["found"] and v.get("readable", True)]
     missing = [n for n in harnesses if n not in found]
@@ -558,12 +580,18 @@ def run_check(result: dict, cfg: dict | None, cfg_error: str | None, home: Path)
         )
         if cfg.get("queries_ref") and not result["configured_overlays"].get("queries_ref", {}).get("exists"):
             errors.append("queries_ref file does not exist")
+        errors.extend(f"secret-like value in sources.json at {key}; keep tokens in your secret manager" for key in secret_paths(cfg))
         warnings.extend(f"{key} is declared but this script cannot test MCP tools; verify in the session" for key in ("analytics_mcp", "t3_mcp") if cfg.get(key))
     active = [n for n, v in result["harnesses"].items() if v["found"] and v.get("readable", True)]
     active += [k for k, v in result["custom_globs"].items() if v["session_files"] > 0]
     if not active:
         errors.append("no readable log source found")
     return {"ok": not errors, "active_sources": active, "errors": errors, "warnings": warnings}
+
+
+def _assert_no_secrets(out: dict) -> None:
+    if bad := secret_paths(out):
+        raise ValueError(f"refusing to write secret-like value at {', '.join(bad)}; keep tokens in your secret manager")
 
 
 def write_config(args: argparse.Namespace, cfg_path: Path, cfg: dict | None, result: dict) -> dict:
@@ -597,6 +625,7 @@ def write_config(args: argparse.Namespace, cfg_path: Path, cfg: dict | None, res
         out["queries_ref"] = args.analytics_queries
     if args.privacy:
         out["privacy"] = args.privacy
+    _assert_no_secrets(out)
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".sources-", suffix=".tmp", dir=str(cfg_path.parent))
     try:

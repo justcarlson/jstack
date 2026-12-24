@@ -49,10 +49,7 @@ trace. A candidate with no measured win stays a proposal.
    | Flake | the same commit fails, then passes | fix or quarantine it with an owner; lower parallelism if it races |
    | Dead weight | a job that never failed in 90 days and duplicates another | delete it |
 
-   Classify each rule you add. A **mechanical** rule (a fixed pattern, a cache
-   that must hit, a skip that must not hide a change) becomes a check that can
-   fail. Only a judgement call goes into the repo's coding standards, which the
-   reviewer reads. `AGENTS.md` and `CLAUDE.md` get navigation pointers only.
+   Follow `no-prose` when adding rules: mechanical rules become checks that can fail; only judgment calls belong in narrow `AGENTS.md` / coding standards.
 
 4. **Rank.** Order by seconds removed from the critical path times runs per
    month, most first. A quiet cold cache on every PR can outrank a loud flake

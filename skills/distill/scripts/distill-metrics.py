@@ -367,15 +367,21 @@ class Comparison:
     @property
     def warnings(self) -> list[str]:
         b, a = self.before, self.after
+        warns: list[str] = []
         if a.branches > b.branches:
-            return [f"branches grew ({b.branches} -> {a.branches}, files {b.files} -> {a.files}); cut branches instead of adding indirection"]
-        branch_drop = (b.branches - a.branches) / b.branches if b.branches > 0 else 0.0
-        if (a.files > b.files or a.tiny_files - b.tiny_files >= 3) and branch_drop < 0.15:
-            return [
-                f"shell-game risk: files {b.files} -> {a.files} (tiny files {b.tiny_files} -> {a.tiny_files}) "
-                f"while branches fell only {branch_drop * 100:.1f}% ({b.branches} -> {a.branches})"
-            ]
-        return []
+            warns.append(f"branches grew ({b.branches} -> {a.branches}, files {b.files} -> {a.files}); cut branches instead of adding indirection")
+        else:
+            branch_drop = (b.branches - a.branches) / b.branches if b.branches > 0 else 0.0
+            if (a.files > b.files or a.tiny_files - b.tiny_files >= 3) and branch_drop < 0.15:
+                warns.append(
+                    f"shell-game risk: files {b.files} -> {a.files} (tiny files {b.tiny_files} -> {a.tiny_files}) "
+                    f"while branches fell only {branch_drop * 100:.1f}% ({b.branches} -> {a.branches})"
+                )
+        if a.slop_signals > b.slop_signals:
+            warns.append(
+                f"slop_signals grew ({b.slop_signals} -> {a.slop_signals}); fix types and errors instead of adding casts, suppressions, or empty catches"
+            )
+        return warns
 
     def rows(self) -> dict[str, dict[str, object]]:
         rows: dict[str, dict[str, object]] = {}
@@ -574,6 +580,19 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         assert after.source_loc < base["source_loc"]
         assert after.branches < base["branches"]
         assert after.slop_signals == 0
+        checks += 1
+
+        # 3b. Adding slop signals fails --fail-on-shell-game even when branches dropped.
+        (repo / "src" / "handler.ts").write_text(
+            "// @ts-ignore\n// @ts-expect-error\n"
+            "export function handle(mode: any): any {\n"
+            "  try { return (mode as unknown as { ok: string }).ok; } catch (e) {} // eslint-disable-next-line\n"
+            "  return '';\n}\n",
+            encoding="utf-8",
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc_slop = main(["compare", "--repo", str(repo), "--fail-on-shell-game", "--json"])
+        assert rc_slop == 1, "expected slop growth to fail --fail-on-shell-game"
         checks += 1
 
         # 4. Python comment & docstring stripping + branch/slop detection.

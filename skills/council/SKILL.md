@@ -13,9 +13,9 @@ Bring in your configured council delegates (usually three cross-family models) a
 
 Give each reviewer the same task and independent checkout access using the [brief builder](../prove/scripts/review-context/README.md) with `--mode council` (`--effort <variant>` when configured). Keep review rules first and identical, pass paths/SHAs/proof by path (never inline transcripts or diffs), keep reviewers read-only with no subagents, and check findings as results arrive without editing while a delegate still reads the checkout. Non-blocking delegates are advisory and unrecorded.
 
-For code review, ask each delegate for a `/10` score and verified `[blocker]`/`[should]` bugs only, each backed by concrete run evidence (repro command/output or `static-proof: <file:line>`, never `repro: none`; no findings is valid). Caps: `<= 6/10` with an in-scope blocker for missing/stale/mocked proof; `<= 7/10` when added tests fail `prove`'s test bar (`references/test-bar.md`). Each fresh pass is one round with new delegates and no prior findings attached.
+For code review, ask each delegate for a `/10` score and verified `[blocker]`/`[should]` bugs only (the brief builder injects evidence rules and score caps: `<= 6/10` for missing/stale/mocked proof, `<= 7/10` for test-bar failures; no findings is valid). Each fresh pass is one round with new delegates and no prior findings attached.
 
-Follow `sol-loop`'s canonical decline-by-default triage and ledger rules: stop as soon as no verified in-scope blocker remains (cap: 3 rounds), require a non-empty `Reason` on every Accepted/Declined/Deferred row, and run `check-pr-body.py` before any `gh pr edit`.
+Follow `sol-loop`'s canonical decline-by-default triage and ledger rules (cap: 3 rounds; run `check-pr-body.py` before any `gh pr edit`).
 
 If the work ends in a PR, place this section before the closing model line (edit the PR body; never post a comment). With no PR, include it in the final reply only:
 

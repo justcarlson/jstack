@@ -42,17 +42,4 @@ What Omarchy's own repositories do. Pin what you cite to a commit.
 
 ## Keeping the VM image compliant
 
-`omarchy-vm` does this without a manual step:
-
-- `fetch` verifies every sha256, points `current` at the new version, then
-  deletes every other version folder of the channel, stale or partial.
-- `run`, `path` and `shell` compare the cached image with `latest.json` and
-  fetch a newer one before they use it. Set `OMARCHY_VM_OFFLINE=1` to skip the
-  comparison. If the site is unreachable they warn and use the cached image;
-  `OMARCHY_VM_STRICT=1` makes that an error.
-- `omarchy-vm check [--refresh] [--no-kvm] [stable|edge]` exits 0 only when
-  `/dev/kvm` and the QEMU, ssh, jq and curl tools are present, upstream's
-  `test.yml` still fetches `stable/latest.json`, and the cached image matches
-  the site and its checksums with no other version folder. `--refresh` runs
-  `fetch` first when the cache is missing, stale, corrupt or unpruned. If
-  upstream's workflow changes channel, `check` fails: update this skill.
+`scripts/omarchy-vm` handles sha256 verification, cache pruning, `OMARCHY_VM_OFFLINE`/`STRICT` network policy, and upstream `test.yml` channel checks (`omarchy-vm check --refresh`). If upstream's workflow changes channel, `check` fails: update this skill.

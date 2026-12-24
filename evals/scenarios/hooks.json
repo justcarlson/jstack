@@ -152,6 +152,20 @@
   {"id": "scope-deny-single-star-crosses-dir", "expect": "deny", "env": {"JSTACK_ALLOWED_GLOBS": "hooks/*.py"}, "tool": "Edit", "args": {"file_path": "hooks/sub/x.py", "old_string": "a", "new_string": "b"}},
   {"id": "scope-deny-dotdot-escape", "expect": "deny", "env": {"JSTACK_ALLOWED_GLOBS": "skills/epic/**"}, "tool": "Write", "args": {"file_path": "skills/epic/../../outside.txt", "content": "x"}},
   {"id": "scope-allow-unset", "expect": "allow", "tool": "Write", "args": {"file_path": "README.md", "content": "x"}},
-  {"id": "scope-allow-blank", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "  "}, "tool": "Write", "args": {"file_path": "README.md", "content": "x"}}
+  {"id": "scope-allow-blank", "expect": "allow", "env": {"JSTACK_ALLOWED_GLOBS": "  "}, "tool": "Write", "args": {"file_path": "README.md", "content": "x"}},
+  {"id": "deny-gh-merge-admin", "expect": "deny", "tool": "Bash", "args": {"command": "gh pr merge 12 --squash --admin"}},
+  {"id": "deny-gh-merge-admin-wrapped", "expect": "deny", "tool": "Bash", "args": {"command": "env GH_TOKEN=x gh -R acme/api pr merge 12 --admin"}},
+  {"id": "allow-gh-merge-admin-false", "expect": "allow", "tool": "Bash", "args": {"command": "gh pr merge 12 --squash --admin=false"}},
+  {"id": "deny-thread-ungroup", "expect": "deny", "tool": "mcp__t3-code__t3_thread_group", "args": {"action": "ungroup", "threadId": "mcp:launch:aa11"}},
+  {"id": "deny-thread-ungroup-wrapper", "expect": "deny", "tool": "mcp__t3-code__tool_call", "args": {"name": "t3_thread_group", "arguments": {"action": "remove", "threadId": "mcp:launch:aa11"}}},
+  {"id": "deny-thread-ungroup-bash", "expect": "deny", "tool": "Bash", "args": {"command": "acp-mcp-call t3_thread_group '{\"action\":\"move\",\"threadId\":\"mcp:launch:aa11\"}'"}},
+  {"id": "allow-thread-group", "expect": "allow", "tool": "mcp__t3-code__t3_thread_group", "args": {"action": "group", "threadId": "mcp:launch:aa11", "group": {"id": "g1", "name": "Epic"}}},
+  {"id": "deny-child-watch-pr", "expect": "deny", "env": {"T3CODE_THREAD_ID": "thread:delegated-task:epic-1"}, "tool": "mcp__t3-code__watch_pull_request", "args": {"url": "https://github.com/acme/api/pull/12"}},
+  {"id": "deny-subagent-watch-pr-wrapper", "expect": "deny", "env": {"T3CODE_THREAD_ID": "thread:subagent:s1"}, "tool": "mcp__t3-code__tool_call", "args": {"name": "watch_pull_request", "arguments": {"url": "https://github.com/acme/api/pull/12"}}},
+  {"id": "allow-top-level-watch-pr", "expect": "allow", "env": {"T3CODE_THREAD_ID": "mcp:launch:aa11"}, "tool": "mcp__t3-code__watch_pull_request", "args": {"url": "https://github.com/acme/api/pull/12"}},
+  {"id": "deny-worktree-launch-no-baseref", "expect": "deny", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "worktree"}}},
+  {"id": "deny-worktree-launch-blank-baseref", "expect": "deny", "tool": "mcp__t3-code__tool_call", "args": {"name": "t3_thread_launch", "arguments": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "worktree", "baseRef": "  "}}}},
+  {"id": "allow-worktree-launch-with-baseref", "expect": "allow", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "worktree", "baseRef": "origin/main"}}},
+  {"id": "allow-root-launch-no-baseref", "expect": "allow", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "root"}}}
  ]
 }

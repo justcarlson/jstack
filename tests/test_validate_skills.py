@@ -128,7 +128,7 @@ def test_link_escape_rejected(repo: Path):
 def test_link_to_declared_dependency_allowed():
     assert vs.check_links(ROOT / "skills/full-stop", ("full-send",)) == []
     assert vs.check_links(ROOT / "skills/full-stop", ()) != []
-    assert vs.check_links(ROOT / "skills/epic", ("prove", "hill-climb")) == []
+    assert vs.check_links(ROOT / "skills/epic", vs.sibling_deps()["epic"]) == []
     assert any("references/full-auto.md" in e for e in vs.check_links(ROOT / "skills/epic", ()))
 
 

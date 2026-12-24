@@ -60,38 +60,17 @@ Plugins, themes, apps, dotfiles and desktop automation:
 
 ## The VM tool
 
-`scripts/omarchy-vm` wraps the image's own `vm-boot` in upstream's image layout,
-so `test/ci-vm` reads its cache. Its header lists options and variables.
+`scripts/omarchy-vm` wraps the image's own `vm-boot` in upstream's image layout (see its header for `OMARCHY_VM_OFFLINE`/`STRICT`/cache details and host deps):
 
 ```sh
-omarchy-vm fetch [stable|edge]   # verifies every sha256, prunes other versions
-omarchy-vm path [stable|edge]    # the image folder, for test/ci-vm
+omarchy-vm fetch [stable|edge]
+omarchy-vm path [stable|edge]
 omarchy-vm check [--refresh] [--no-kvm] [stable|edge]
 omarchy-vm run [--channel edge] [--copy <path>]... [--pkg <name>]... --out <dir> -- <cmd>
-omarchy-vm shell [stable|edge]   # interactive; prints the ssh line and QMP socket
+omarchy-vm shell [stable|edge]   # interactive; prints ssh line and QMP socket
 ```
 
-`run`, `path` and `shell` first compare the cache with the site and fetch a
-newer image (~4.5 GB). With no network they warn and use the cache;
-`OMARCHY_VM_OFFLINE=1` skips the check, `OMARCHY_VM_STRICT=1` makes it fail.
-`check` verifies the host, that upstream CI still fetches `stable`, and that
-the cache is current, verified and pruned. `--refresh` fixes the cache first;
-`--no-kvm` skips the KVM test.
-
-`run` copies each path to `~/src/<basename>` (Git metadata in, build output
-out), installs `--pkg` packages from the official repositories,
-waits for Hyprland, runs `<cmd>` as user `omarchy` in the desktop session,
-copies `~/out` back to `--out`, and powers off. Its exit status is the
-command's. The image's password is `omarchy`.
-
-In `<cmd>`: `grim ~/out/<name>.png` captures the screen; `hyprctl` and
-`omarchy-shell` reach the session; `OMARCHY_VM_CHANNEL` and
-`OMARCHY_VM_VERSION` name the image. Before a capture, wait for three
-`omarchy-shell` answers in a row: it drops calls while plugins load.
-
-The host needs `/dev/kvm`, about 10 GB of free memory, and
-`qemu-system-x86 qemu-img qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga
-openssh jq curl`; `aria2` speeds the fetch.
+In `<cmd>`: copied paths land in `~/src/<basename>`, `~/out` copies back to `--out`, `grim ~/out/<name>.png` captures, and `hyprctl`/`omarchy-shell` reach the session (image password `omarchy`). Wait for three `omarchy-shell` answers in a row before capturing: it drops calls while plugins load.
 
 ## Recipes
 

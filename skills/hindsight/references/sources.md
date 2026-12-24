@@ -27,9 +27,7 @@ so a date span is approximate.
   Sample five lines with `jq -c 'keys'` before you write a filter.
 - Stream with `jq -c` or `python3`. Do not load whole files into your context.
   Start from `--filter-jsonl` output, never from the raw file.
-- Skip Workspace-tainted sessions whole: `gmail*`, `google-*`,
-  `google_*`, `*mcp` Workspace servers, `mcp.googleapis.com`,
-  `people.googleapis.com`, `gwscli`. The full pattern sits in `WORKSPACE_RE`.
+- Skip Workspace-tainted sessions whole per `SKILL.md` (enforced by `WORKSPACE_RE` in `scripts/hindsight-discover --filter-jsonl`).
 - A parent session and its subagent files are one thread for the `>= 3` rule.
 
 ## OpenCode

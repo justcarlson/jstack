@@ -44,17 +44,11 @@ See [references/patterns.md](references/patterns.md) for `.cfg` templates, `tla-
 
 ## Anti-verification-theater rules
 
-Classify every checker run into three outcomes:
+Classify every checker run as `checked` (`queue_empty: true`, `distinct_states >= min_states` for safety or `>= 1` for liveness), `counterexample` (nonempty trace), or `not-checked` (timeout, cap, error, incomplete).
 
-| Outcome | Meaning |
-| --- | --- |
-| `checked` | Search completed (`queue_empty: true`) with `distinct_states >= min_states` |
-| `counterexample` | Invariant, property, or deadlock violation with a nonempty trace |
-| `not-checked` | Timeout, budget cap, invalid input, empty or incomplete search, or runner crash |
-
-- **`not-checked` is never a pass.** Safety `not-checked` fails CI. Liveness `not-checked` emits `::warning::not-checked: <config>: <reason>` and leaves the claim open; a liveness counterexample still fails CI.
+- **`not-checked` is never a pass** (`scripts/spec-lock.py` fails safety `not-checked`, warns liveness `not-checked` unless `--strict-liveness`, and fails any counterexample).
 - **Bound every claim.** Write "checked at these bounds", never "proved".
-- **Lock specs against `origin/main`.** Run `spec-lock.py` in CI so a PR cannot drop invariants, disable `CHECK_DEADLOCK`, lower `min_states`, or omit weaker configs or flips.
+- **Lock specs against `origin/main`.** Run `spec-lock.py` in CI (base-branch policy evaluation).
 
 ## Base-branch spec lock and CI gate
 

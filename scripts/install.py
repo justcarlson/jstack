@@ -67,6 +67,7 @@ DEPS: dict[str, tuple[str, ...]] = {
         "hindsight",
         "hill-climb",
         "distill",
+        "swarm",
         "t3-launch-worktrees",
     ),
     "model-protocol": ("prove",),

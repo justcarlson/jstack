@@ -24,13 +24,7 @@ When Executor `t3id` is unavailable and you have native T3 Code tools:
    - `https://app.t3.codes/threads/<envId>/<encodedId>` -> pass `environmentId` and URL-decode the thread segment **once**.
    - `[Title](t3-thread://v2/<envId>/<id>)` -> pass `environmentId` and keep literal `:` intact.
    - For `thread:delegated-task:...`, T3's canonical `threadId` keeps `command%3Amcp%3A...` single-encoded. Do not double-decode it; if pasted with literal `command:mcp:...`, re-encode the command tail.
-2. **Resolve by pattern.**
-   - Known thread (`mcp:launch:<sha256>`, `thread:delegated-task:...`, `thread:project:...`, `thread:subagent:...`, `thread:import:...`): call `t3_thread_read({ threadId, environmentId? })`.
-   - `run:thread:<encodedThreadId>:ordinal:<n>`: decode `<encodedThreadId>` once and call `t3_thread_read`.
-   - `command:mcp:<parentId>:delegate-task:<reqId>`: build `thread:delegated-task:` + `encodeURIComponent(id)` and call `t3_thread_read`.
-   - `scheduled-task:...`: call `list_scheduled_tasks({ scheduledTaskId })`.
-   - **Ambiguous `mcp:<uuid>`**: T3 uses `mcp:<uuid>` for **both** MCP-created projects and MCP-launched threads. Call `t3_thread_read` and `t3_project_read` (do not stop at `thread_not_found`).
-   - **Bare `<uuid>`**: check `t3_environment_read` / `t3_environment_links`, `t3_thread_read`, and `t3_project_read`.
+2. **Resolve by pattern.** Match the ID against the Pattern reference table below (`command:mcp:<parentId>:delegate-task:<reqId>` builds `thread:delegated-task:` + `encodeURIComponent(id)` before calling `t3_thread_read`).
 3. **Handle `thread_not_found` across hosts.**
    - IDs belong to one host. Call `t3_environment_links`, then retry with each reachable `environmentId`.
    - If Linked environments is off, ask the user to enable Settings -> Labs -> Linked environments.
@@ -54,5 +48,5 @@ When Executor `t3id` is unavailable and you have native T3 Code tools:
 ## Rules
 
 - Report any resolved T3 thread by its returned `link` verbatim.
-- Never echo raw API keys (`exp_...`) or read T3's SQLite files directly.
+- Never echo raw API keys (`exp_...`).
 - Non-T3 strings (40-char git SHAs, GitHub PR numbers/URLs, Slack channel IDs) are outside this skill; route them to their own tools.

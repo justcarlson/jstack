@@ -34,13 +34,13 @@ Wait with `scripts/pr-wait` from this skill's directory (absolute path). Delegat
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
 ```
 
-Prints one line per event. Exits 0 when `--until` is met or the PR merges, 1 when action is needed (failed check, conflicts, unresolved threads, closed), 2 on bad input. A repo with no required checks and no `pull_request` workflow counts as 0-CI (2 stable polls; `--allow-no-ci` forces this).
+Prints one line per event. Exits `0` when `--until` is met or the PR merges, `1` when action is needed, `2` on bad input or an existing watcher lock.
 
-- `ready` (default): required checks green, active gating review bots finished on the current head (GitHub Codex Review via `chatgpt-codex-connector` checking `codex-review-state:v1`, where resolving all Codex inline threads clears stale `has_unresolved_findings`; Greptile/Macroscope if installed), and zero unresolved review threads. Falls back to `green` if no gating bot is active.
+- `ready` (default): required checks green, active gating review bots (GitHub Codex Review via `chatgpt-codex-connector`, Greptile, Macroscope; CodeRabbit is advisory) finished on the current head, and zero unresolved review threads (falls back to `green` if none active).
 - `green`: required checks only.
 - `any-change`: exit on the first event.
 
-In Claude Code, use Monitor (`timeout_ms: 3600000`). Elsewhere, run one long command. Handle exit 1 before restarting. Resume watching after a push or interruption if checks or reviews remain pending. Never start a second watcher while another pid holds the lock. Kill the old pid only if events stop reaching you. Stay quiet when an event needs no action.
+In Claude Code, use Monitor (`timeout_ms: 3600000`). Elsewhere, run one long command. Handle exit 1 before restarting; resume after a push or interruption if checks or reviews remain pending. Stay quiet when an event needs no action.
 
 ### Merge
 

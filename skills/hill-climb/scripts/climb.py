@@ -426,6 +426,12 @@ def cmd_preflight(args) -> tuple[int, dict]:
     checks.append({"check": "clean_tree", "ok": clean, "dirty_files": dirty[:10]})
     if not clean:
         codes.append(REJECTED)
+    tracked_climb = [p for p in git("ls-files", "--", rel).splitlines() if p.strip()]
+    tracked_holdout = [p for p in git("ls-files", "--", *sorted(hold_rels)).splitlines() if p.strip()] if hold_rels else []
+    untracked_ok = not tracked_climb and not tracked_holdout
+    checks.append({"check": "untracked_state", "ok": untracked_ok, "tracked_climb": tracked_climb[:5], "tracked_holdout": tracked_holdout[:5]})
+    if not untracked_ok:
+        codes.append(REJECTED)
     free_mb = shutil.disk_usage(d if d.exists() else Path(".")).free // (1024 * 1024)
     checks.append({"check": "disk_space", "ok": free_mb >= args.min_free_mb, "free_mb": free_mb, "min_free_mb": args.min_free_mb})
     if free_mb < args.min_free_mb:
@@ -1116,6 +1122,10 @@ def _st_worktree(t: SelfTest) -> None:
     t.code("init with .climb/holdout pin", OK, "init", "--dir", ".climb-inner", "--charter", "climb-inner.toml")
     t.write("inner.diff", "diff --git a/.climb-inner/holdout/h.py b/.climb-inner/holdout/h.py\n--- a/.climb-inner/holdout/h.py\n+++ b/.climb-inner/holdout/h.py\n@@ -1,1 +1,1 @@\n+print('{\"holdout_delta\": 9.9}')\n")
     t.code("gate0 blocks diff editing .climb/ holdout pin", TAMPER, "gate0", "--dir", ".climb-inner", "--diff-file", "inner.diff")
+    # Tracked holdout pin or .climb/ fails preflight.
+    t.sh("git", "add", "-f", "bench/holdout.py")
+    t.code("preflight blocks tracked holdout pin", REJECTED, "preflight", "--allow-dirty")
+    t.sh("git", "rm", "--cached", "-q", "bench/holdout.py")
 
 
 def cmd_self_test(args) -> tuple[int, dict]:

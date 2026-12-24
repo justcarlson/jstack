@@ -15,7 +15,7 @@ The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md
 All of this runs inside Layer 1. Main does not wake.
 
 1. Run Stage 1 and publish the living plan.
-2. Challenge assumptions, cut weak or unnecessary scope, and record every chosen default and risk in the plan. Run `council` only if the user explicitly requested it (cap: 2 rounds, no Main wake).
+2. Challenge assumptions, cut weak or unnecessary scope, and record every chosen default and risk in the plan. Run `council` only if the user explicitly requested it (follow `council`'s round cap; no Main wake).
 3. Enter Stage 3 with no human sign-off.
 
 ## Vertical slices
@@ -41,7 +41,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 - **Durable checkpoints.** Push completed work. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan. Link any tracking issues.
 - **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
 - **Durable Workflows.** For a repeatable unattended pipeline, write a T3 Durable Workflow in `~/.t3/workflows/*.ts`. Start it with `t3 workflow start <name> --key <key>` and inspect it with `t3 workflow show <run>`. It survives a dead session. Use `T3.ask(...)` only at a hard gate.
-- **Stacked merge.** `pull_request_merge` with `method: "squash"`, `expectedHeadSha` and `stack: true` merges a stack at once. Each layer needs verified proof on its PR head, even with `auto: true`.
+- **Stacked merge.** Follow `full-send`'s stacked merge and per-layer proof rules.
 - **Rebase** only for conflicts, overlapping files or strict branch protection. Serialize colliding work.
 - **Mid-run discoveries.** Supporting blockers (broken scripts, flaky verifiers, drift, related bugs) are yours. Fix the reversible ones in small PRs, then return to the predicate.
 
@@ -59,18 +59,11 @@ Record the premise and its test in the living plan. Do not wake Main for it.
 
 Never block on reversible engineering, design or sequencing calls. Choose the strongest option, log it in the plan, ship, and let the user course-correct.
 
-Hard-pause only on the 4 `full-send` gates, with one `needs_user` wake and one clear ask:
-
-- Deleting data that cannot be regenerated.
-- Money, billing, accounts, signing or unapproved external communications.
-- Touching production or a host outside the repository's sanctioned path.
-- A missing secret, login, 2FA, CAPTCHA or pairing code only the user can supply.
-
-Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+Hard-pause only on the 4 `full-send` user gates ([full-send](../../full-send/SKILL.md)), with one `needs_user` wake and one clear ask. Follow `prove`'s refusal/stop rules; never bypass branch protection.
 
 ## Proof gate
 
-Apply [prove](../../prove/SKILL.md) to the integrated PR before merge. Inspect the packet and a real artifact. Reuse matching proof and green CI. Run affected checks and `proof-pack.py verify` when integration changes the head or proof is missing or stale. Never disable a check or loosen a budget or gate without fresh independent verification and a logged reason in the plan.
+Follow [prove](../../prove/SKILL.md)'s Gate on the integrated PR before merge. Never disable a check or loosen a budget or gate without fresh independent verification and a logged reason in the plan.
 
 ## Stop, abort and pickup
 

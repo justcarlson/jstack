@@ -52,4 +52,4 @@ Stock defaults, no local swarm roles. Run `jstack-setup` to define model aliases
 
 - Never run two Swarm Orchestrators at once for the same goal.
 - Never fan out Layer-2 workers from Main; Main starts one Layer-1 Orchestrator only.
-- Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+- Follow `full-send` user gates and `prove` stop rules; never bypass branch protection.

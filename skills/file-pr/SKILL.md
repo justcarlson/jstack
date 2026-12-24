@@ -34,23 +34,17 @@ GOOD
 
 > ✅ My "new worktree" default was ignored when starting new threads on existing worktrees. Super unintuitive. Now your preferences always apply.
 
-End the description with the public model name and harness that made the
-changes, for example `Created with <model> in <harness>.` Include subagent
-models that wrote part of the change. Use the model name the harness reports.
-If model identity is unavailable, name the harness without guessing a model.
+End the description with `Created with <model> in <harness>.` (include subagent models that wrote part of the change; follow `leaving-pr-comments` for verified model/harness identity).
 
 Before submission, check the title, description, quotes, and attachments for
 secrets and private details.
 
 Before `gh pr create`, `gh pr edit` or `pull_request_create`, write the body to a
 file and run the `pr` skill's `scripts/check-pr-body.py <file>` (add
-`--require-new-tests` when the diff adds tests). It checks `## Summary` with a
-visual, `## Evidence` with **Before:** and **After:**, `## Merge Danger` with
-**Door:** and **Blast Radius:**, and no placeholders. On exit 1, fix the body
-and rerun; do not file. CI runs the same script and does not re-run on edits.
-Run it again before any `gh pr edit` or `pull_request_update` that adds or
-changes `## Review ledger`; the check needs that section after a `sol-loop` or
-`council` review.
+`--require-new-tests` when adding net test lines). On exit 1, fix and rerun; do
+not file (CI runs the same script and does not re-run on edits). Re-run it
+before any `gh pr edit` or `pull_request_update` that adds or updates
+`## Review ledger`.
 
 Open a real PR rather than a draft so review bots run. If `gh pr create` fails
 because the GraphQL rate limit is used up, open it through REST with
