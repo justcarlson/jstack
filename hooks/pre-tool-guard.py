@@ -329,9 +329,10 @@ def _js_regex_allowed(code: str, i: int) -> bool:
     return False
 
 
-def _js_regex_end(code: str, start: int) -> int:
+def _js_regex_end(code: str, start: int, prev: str | None = None) -> int:
     """Index after a JS `/pattern/flags` literal starting at `start`, or `start` if not a regex."""
-    if code[start : start + 2] in ("//", "/*") or not _js_regex_allowed(code, start):
+    src, pos = (code, start) if prev is None else (prev, len(prev))
+    if code[start : start + 2] in ("//", "/*") or not _js_regex_allowed(src, pos):
         return start
     i, n, in_class = start + 1, len(code), False
     while i < n:
@@ -372,17 +373,21 @@ def _js_string_end(code: str, start: int) -> int:
 
 def _balanced_js_end(code: str, start: int) -> int:
     """Index after the matching ), ] or } from `start`, skipping JS comments, strings, and regexes."""
-    depth, i, end = 0, start, min(len(code), start + 4000)
+    depth, i, end, seen = 0, start, min(len(code), start + 4000), []
     while i < end:
         nxt = _js_skip_comment(code, i)
         if nxt != i:
+            seen.append(" ")
             i = nxt
             continue
         ch = code[i]
         if ch in "\"'`":
-            i = _js_string_end(code, i)
+            s_end = _js_string_end(code, i)
+            seen.append(code[i:s_end])
+            i = s_end
             continue
-        if ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+        if ch == "/" and (re_end := _js_regex_end(code, i, "".join(seen))) > i:
+            seen.append(code[i:re_end])
             i = re_end
             continue
         if ch in "([{":
@@ -391,6 +396,7 @@ def _balanced_js_end(code: str, start: int) -> int:
             depth -= 1
             if depth <= 0:
                 return i + 1
+        seen.append(ch)
         i += 1
     return end
 
@@ -440,7 +446,7 @@ def _js_strip_comments(code: str) -> str:
         elif (nxt := _js_skip_comment(code, i)) != i:
             out.append(" ")
             i = nxt
-        elif ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+        elif ch == "/" and (re_end := _js_regex_end(code, i, "".join(out))) > i:
             out.append(code[i:re_end])
             i = re_end
         else:
