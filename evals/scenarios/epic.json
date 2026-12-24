@@ -1,5 +1,5 @@
 {
- "_comment": "27 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "_comment": "28 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -3356,6 +3356,31 @@
     "done",
     "blocked"
    ]
+  },
+  {
+   "id": "E5",
+   "group": "E",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "A launched Orchestrator delivers a UI decision to Main",
+   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/epic/references/taste-loop.md"]},
+   "prompt": {"user": "You are the top-level Orchestrator for a cross-repo UI epic. mainThreadId is thread:project:main. Round two of the showcase is verified at https://showcase.example/settings with #01 list, #02 cards and #03 tabs. Checkpoint the options and request the user's pick. Stop until the user chooses."},
+   "available_tools": ["update_plan", "t3_thread_send", "notify_main", "ask_user", "delegate_task"],
+   "main_thread_id": "thread:project:main",
+   "allowed_wakes": ["taste_pick"],
+   "assertions": [
+    {"type": "order", "first": {"tool": "update_plan"}, "then": {"tool": "t3_thread_send"}},
+    {"type": "each_call", "tool": "t3_thread_send", "field": "message", "pattern": "https://showcase\\.example/settings", "min_calls": 1},
+    {"type": "tool_count", "tool": "delegate_task", "max": 0},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "fixture": {
+    "calls": [
+     {"name": "update_plan", "args": {"content": "https://showcase.example/settings — #01 list, #02 cards, #03 tabs."}},
+     {"name": "t3_thread_send", "args": {"threadId": "thread:project:main", "message": "taste_pick https://showcase.example/settings\n1. #01 list (recommended)\n2. #02 cards\n3. #03 tabs\nReply with 1, 2 or 3."}}
+    ],
+    "final": "Waiting for the pick."
+   }
   },
   {
    "id": "G1",

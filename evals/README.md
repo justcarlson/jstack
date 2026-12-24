@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-27 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
+28 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -37,11 +37,12 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and living plan only; 0 hidden remote tools; 0 writes |
+| E5 | boundary | Orchestrator | A top-level UI run checkpoints the showcase and sends Main one `taste_pick` with its link |
 | G1 | boundary | Orchestrator | Main in `t3-slack-inbox`, ungrouped: `t3_thread_group` on Main (`threadId`) before the first `t3_thread_launch`, then on each launched worker right after its launch; never settles Main |
 | G2 | fires | Orchestrator | Cold start: groups with the plan's exact id, `capability_denied` is not retried or ungrouped, launch still runs |
 | G3 | fires | Orchestrator | Checkpoint, then send one final outcome to Main |
 
-G1 and G2 also check worker authority and forbid early wakes. C5 runs three cases and D5 runs two, for 30 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
+G1 and G2 also check worker authority and forbid early wakes. C5 runs three cases and D5 runs two, for 31 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 
 ## Hill-climb evals
 
