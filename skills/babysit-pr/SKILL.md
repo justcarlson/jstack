@@ -13,6 +13,7 @@ Every watcher on a GitHub account shares one rate limit.
 
 ### In T3 Code: `watch_pull_request`
 
+For a dependent draft, track upstream and apply [review readiness](../file-pr/SKILL.md#review-readiness) before waiting on bots.
 Handle existing checks and comments first. Then call `watch_pull_request` and
 end your turn. T3 Code wakes you when a check fails, required checks pass,
 someone comments or reviews, or the branch conflicts.
@@ -44,7 +45,7 @@ In Claude Code, use Monitor (`timeout_ms: 3600000`). Elsewhere, run one long com
 
 ### Merge
 
-Follow `full-send`'s Merge gate, including auto-merge and stacks. Proof must match the PR head. Without merge authority (`full-stop`, Layer-2 workers), report ready. Never merge or set auto-merge in that case.
+Follow `full-send`'s Merge gate, including auto-merge and stacks. Proof must match the PR head. Without merge authority, report ready. Never merge or enable auto-merge in that case.
 
 ## GitHub rate limits
 

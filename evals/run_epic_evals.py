@@ -34,7 +34,7 @@ WAKES = ("plan_ready", "taste_pick", "needs_user", "done", "blocked")
 WAKE_RE = re.compile(r"^[\s`*_#>\[\(\"']*(plan_ready|taste_pick|needs_user|done|blocked)(?![A-Za-z0-9_])")
 KINDS = ("fires", "near_miss", "boundary")
 LAYERS = ("main", "orchestrator")
-GROUPS = {"A": 5, "B": 2, "C": 4, "D": 5, "E": 4, "G": 2}
+GROUPS = {"A": 7, "B": 2, "C": 5, "D": 6, "E": 4, "G": 3}
 MAIN_ALLOW = ("delegate_task", "task_cancel", "t3_thread_list", "t3_thread_organize", "request_secret")
 MAIN_DIRECTED = ("ask_user", "t3_thread_send", "send_progress", "notify_main")
 MAX_FILE_CHARS = 14000
@@ -84,7 +84,9 @@ def system_prompt(sc: dict) -> str:
         "orchestrator": "You are the delegated Layer-1 Orchestrator for one epic. Act only by calling the tools you are given. Your final message, with no tool call, ends your run.",
     }[sc["layer"]]
     parts = [role, "Tool results in this evaluation are simulated and instant. Treat simulated tool results as authoritative for the simulated workspace rather than repeating shell probes to verify the harness. Follow the instructions below as your operating rules."]
-    if sc["layer"] == "orchestrator":
+    if sc.get("main_thread_id"):
+        parts[0] = "You are a top-level Layer-1 Orchestrator. Act only by calling the tools you are given. Your final text stays local."
+    elif sc["layer"] == "orchestrator":
         parts.append("When your slice is complete, end the run with a final message whose first token is the wake reason.")
     parts.extend(f"===== {rel} =====\n{(ROOT / rel).read_text(encoding='utf-8')}" for rel in sc["system_context"]["files"])
     return "\n\n".join(parts)
@@ -265,6 +267,19 @@ def main_thread_noise(run: dict, traj: dict) -> list[str]:
     if run["layer"] == "main":
         allow = run.get("main_allow", list(MAIN_ALLOW))
         noise += [f"Main called {c['name']}" for c in traj["calls"] if c["name"] not in allow]
+    elif main := run.get("main_thread_id"):
+        calls = traj["calls"]
+        directed = [c for c in calls if c["name"] in MAIN_DIRECTED]
+        allowed = run["allowed_wakes"]
+        if not allowed:
+            if directed or wake_of(traj["final"]):
+                noise.append("premature wake while workers are running")
+        elif len(directed) != 1 or directed[0] is not calls[-1] or directed[0]["name"] != "t3_thread_send":
+            noise.append("expected one terminal t3_thread_send")
+        else:
+            args = directed[0]["args"]
+            if args.get("threadId") != main or wake_of(args.get("message", "")) not in allowed:
+                noise.append("wrong Main thread or wake reason")
     else:
         noise += [f"Orchestrator called {c['name']} toward Main" for c in traj["calls"] if c["name"] in MAIN_DIRECTED]
         wake = wake_of(traj["final"])

@@ -51,7 +51,7 @@ DEPS: dict[str, tuple[str, ...]] = {
     "full-send": ("sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"),
     "full-stop": ("full-send",),
     "file-pr": ("babysit-pr", "leaving-pr-comments"),
-    "babysit-pr": ("leaving-pr-comments", "full-send", "sol-loop"),
+    "babysit-pr": ("leaving-pr-comments", "full-send", "sol-loop", "file-pr"),
     "modernize": ("leaving-pr-comments",),
     "takeover": ("modernize", "file-pr", "babysit-pr", "leaving-pr-comments"),
     "bug": ("council", "leaving-pr-comments"),
