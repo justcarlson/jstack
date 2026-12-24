@@ -59,7 +59,7 @@ codex plugin add jstack@jstack
 
 The plugin ships two stdlib Python hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error. jstack is a pure plugin: skills, rules, hooks and Python scripts. There is no app, server, TUI or Bun workspace.
 
-- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). It does not block PR merges: merge a ready PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
+- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
 - `hooks/stop-proof-guard.py` blocks a stop on a feature branch when `.proof/pack.json` records a `head_sha` that is not `HEAD`. Run `proof-pack.py verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
 
 `council` and `sol-loop` record reviews in the PR body `## Review ledger`. `hindsight` reads the ClickHouse `agent.*` tables. The living plan and issues hold epic state.
@@ -72,7 +72,7 @@ Skills sit in three layers so the thread you talk to stays quiet. Main holds int
 
 | Skill | Use it to |
 | --- | --- |
-| `epic` | Route `epic`, `ship epic` and `epic full auto`: turn a terse, voice or screenshot steer into a brief, start one async Orchestrator, and answer side questions without polling |
+| `epic` | Route epics, multi-repo work, 3+ parallel threads or multiple waves through one Orchestrator without polling |
 | `swarm` | Route `swarm` and `swarm plan`: brief one async Swarm Orchestrator that fans out parallel `swarm_worker` leaves on your configured model alias and stays quiet |
 
 `epic` wakes only on `plan_ready`, `taste_pick`, `needs_user`, `done` and `blocked`; `swarm` wakes only on `plan_ready`, `needs_user`, `done` and `blocked`.
@@ -153,7 +153,7 @@ python3 scripts/validate_skills.py        # frontmatter, links, manifests, size 
 python3 scripts/check_privacy.py --all    # secret files and private markers in tree and history
 python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
 python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
-python3 evals/run_epic_evals.py --self-test  # offline check of the 20 epic behavior evals
+python3 evals/run_epic_evals.py --self-test  # offline epic behavior evals
 python3 evals/run_hill_climb_evals.py --self-test  # offline check of the 8 hill-climb behavior evals
 python3 skills/hill-climb/scripts/climb.py self-test  # black-box check of the climb engine
 python3 skills/distill/scripts/distill-metrics.py self-test  # black-box check of distill metrics

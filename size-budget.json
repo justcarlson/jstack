@@ -3,10 +3,10 @@
   "caps": {
     "description_bytes": 250,
     "body_bytes": 6144,
-    "total_description_bytes": 4156,
-    "total_body_bytes": 111595,
-    "total_reference_bytes": 95940,
-    "rules_bytes": 1689
+    "total_description_bytes": 4083,
+    "total_body_bytes": 110961,
+    "total_reference_bytes": 96020,
+    "rules_bytes": 1636
   },
   "grandfathered": {}
 }

@@ -10,46 +10,44 @@ pass, including under `full-send`. Before proof, review `git diff <base>...HEAD`
 against the goal. Remove dead helpers, speculative fallbacks, redundant comments
 and wrappers. Commit any edits. Reuse proof that covers the resulting head.
 
-PR titles usually become commit messages, so follow the repository's title
-conventions. Look at recently merged PRs and Git history for examples. Prefer a
-concise, human-readable title that explains why the change matters:
+## Authority
 
-BAD
+A user request to open or update a PR covers its feature-branch push.
+On a PR-only request, leave it open without auto-merge.
+Shipping or full-auto delivery includes that PR and gated merge unless limited.
+Honor the assigned stop. A coordinator can narrow the user's grant, never expand it.
 
-> ❌ perf(server): negotiate permessage-deflate on the websocket
+Check target repo instructions. A ban limited to direct pushes to the
+default branch or to deploys leaves PRs open. Never push to `main`, `master`
+or the default branch. Deploys, live calls and other publication
+need separate authority. Only an explicit user exception can resolve a blanket
+“do not push” rule for this branch. Preserve higher-priority instructions,
+approval gates and access denials. If unresolved, return the rule and local
+proof to the coordinator without pushing or asking the user. The coordinator
+or solo agent checks prior decisions and asks once only for a missing grant.
 
-GOOD
+## Review readiness
 
-> ✅ perf(server): cut websocket frame size by 70%+ with gzipping
+Keep cohesive same-repo changes together. If a separate PR needs
+a new command or symbol still absent from the base or branch, open a draft (`--draft`, `draft: true`).
+After upstream merges, integrate the merged change and verify the new head
+before marking ready or requesting review. Otherwise open ready for review.
 
-Open the description with a simple explanation of the problem based on the
-user's original prompt, then briefly explain the solution. Do not lead with an
-implementation inventory:
+## Body
 
-BAD
-
-> ❌ Removed implicit workspace carry-over from every "new thread" entry point (cmd+n / cmd+shift+o, sidebar v1/v2 buttons, command palette). New threads inherit only the project from context; branch, worktree, and env mode always come from the configured defaults. Deleted buildContextualThreadOptions, startNewThreadInProjectFromContext, and the v1 sidebar's seed-context machinery.
-
-GOOD
-
-> ✅ My "new worktree" default was ignored when starting new threads on existing worktrees. Super unintuitive. Now your preferences always apply.
+Follow recent repo titles. Name the benefit, e.g. `perf(server): cut websocket
+frame size by 70% with gzip`. Explain the user's problem and the fix briefly.
 
 End the description with `Created with <model> in <harness>.` (include subagent models that wrote part of the change; follow `leaving-pr-comments` for verified model/harness identity).
 
 Before submission, check the title, description, quotes, and attachments for
 secrets and private details.
 
-Before `gh pr create`, `gh pr edit` or `pull_request_create`, write the body to a
-file and run the `pr` skill's `scripts/check-pr-body.py <file>` (add
-`--require-new-tests` when adding net test lines). On exit 1, fix and rerun; do
-not file (CI runs the same script and does not re-run on edits). Re-run it
-before any `gh pr edit` or `pull_request_update` that adds or updates
-`## Review ledger`.
+Before filing or editing, including ledger updates, save the body and run
+`pr`'s `scripts/check-pr-body.py <file>` (add `--require-new-tests` for new
+tests). Fix failures first. CI does not rerun on edits.
 
-Open a real PR rather than a draft so review bots run. If `gh pr create` fails
-because the GraphQL rate limit is used up, open it through REST with
-`gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>`. If the user also asked
-to babysit it, continue with the `babysit-pr` skill.
+If GraphQL quota blocks `gh pr create`, use `gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>` (add `-F draft=true` for drafts). Continue with `babysit-pr` when requested.
 
 Do not post a follow-up PR comment unless it serves the user's request. When a
 comment is needed, use the `leaving-pr-comments` skill.

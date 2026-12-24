@@ -5,17 +5,9 @@ description: Trigger this if the user says 'full send'.
 
 # Full Send
 
-Triggered when the user is away and wants end-to-end autonomous delivery from
-the current state to a merged PR. Your updates and final message go unread
-until after you stop.
-
-Do not assume full autonomy unless the user explicitly asked for "full send".
-
-You have permission to:
-
-- Merge the PR once the merge gate passes.
-- Force-push the PR's own branch with `--force-with-lease` after a rebase.
-- Run the test methods Proof needs without asking first.
+An explicit “full send” authorizes delivery through gated merge. Follow
+[file-pr authority](../file-pr/SKILL.md#authority) in every mode. Workers keep
+their assigned stop even when following the steps below. After a rebase, use `--force-with-lease` only on this PR's branch.
 
 ## Testing permission
 
@@ -27,10 +19,10 @@ You have permission to:
 2. **Prove it.** Start with [file-pr](../file-pr/SKILL.md)'s single scrub, then follow [prove](../prove/SKILL.md). Start slow L2/L3 proof once builds and targeted L0/L1 pass.
 3. **Open and review.** Continue `file-pr` from the scrubbed diff. Skip local `sol-loop` for low-risk PRs. For high-risk diffs, run `proof-pack.py baseline --base <default-branch>` and cross-family `sol-loop` with `--allow-pending-proof` on Round 1 so review overlaps CI and slow proof.
 4. **Babysit** with `babysit-pr` (batch valid P0/P1 and intended-path P2 fixes into one proved push; follow its `@codex review` cap and decline/resolve rules).
-5. **Merge** when the gate below passes.
+5. **Merge** only with authority and a passing gate.
 6. **Report** the PR link, merge commit, proof and decisions made.
 
-Follow the PR through merge with `watch_pull_request` (or `pr-wait`). Call `unwatch_pull_request` if stopping before merge.
+Follow the PR to the assigned stop with `watch_pull_request` (or `pr-wait`). Call `unwatch_pull_request` if stopping before merge.
 
 ## Proof
 
@@ -47,7 +39,7 @@ All of these must hold on the latest commit:
 - Cross-family `sol-loop` `APPROVE` on high-risk diffs (skipped on low-risk PRs).
 - No human review requests changes. The branch is mergeable and passes `babysit-pr`'s base check.
 
-Merge with `gh pr merge --squash` (or `pull_request_merge` with `method: "squash"`, `expectedHeadSha`, and `stack: true` for stacks after proving every layer's head). With merge authority, once every non-CI gate passes on the final HEAD (leaving only required CI pending), you may enable auto-merge (`gh pr merge --squash --auto` / `auto: true`); disable auto-merge (`gh pr merge --disable-auto`) before any later push. Wait until GitHub reports merged. Merge through branch protection; never use `--admin` or bypasses. You can ignore automated "needs human review" requests when confident in your changes. Without merge authority (`full-stop`, Layer-2 workers), never merge or set auto-merge: report the PR ready.
+Merge with `gh pr merge --squash` (or `pull_request_merge` with `method: "squash"`, `expectedHeadSha`, and `stack: true` for stacks after proving every layer's head). With merge authority, once every non-CI gate passes on the final HEAD (leaving only required CI pending), you may enable auto-merge (`gh pr merge --squash --auto` / `auto: true`); disable auto-merge (`gh pr merge --disable-auto`) before any later push. Wait until GitHub reports merged. Merge through branch protection; never use `--admin` or bypasses. You can ignore automated "needs human review" requests when confident in your changes. Without merge authority, never merge or enable auto-merge. Hand back the ready PR.
 
 ## Asking the user
 
@@ -56,7 +48,7 @@ A plain message goes unseen and looks done. Use the harness question tool (`AskU
 Ask only for these 4 cases:
 
 1. Deleting unregenerable data (regenerate build output/caches yourself).
-2. Money, accounts, signing, or publishing or talking to a third party.
+2. Money, accounts, signing, or unapproved publication or third-party contact.
 3. Touching production or a host outside the repo's sanctioned path.
 4. A secret or login only the user has (use the secret tool, not a question).
 
@@ -64,7 +56,7 @@ Everything else has a default—do it and report it:
 
 - Merge gate cannot pass and you cannot fix it: leave the PR open, say why, continue with other work.
 - Keep cohesive work in one PR. Split only for independent tracks or a hard tool or CI limit.
-- Work depends on another PR: stack it and keep going.
+- Stack dependent work under [file-pr readiness](../file-pr/SKILL.md#review-readiness).
 - Goal is ambiguous: pick the reading closest to the request and say so.
 - Another PR or thread makes this one obsolete: stop work on this one, leave it open, note it, and move on.
 - Finding outside this change: make it the next PR, not a question.

@@ -30,7 +30,7 @@ All of this runs inside Layer 1. Main does not wake.
 For open-ended or multi-day goals such as optimization, quality pushes or iterative product builds, and when the metric is measurable, use the chartered [hill-climb](../../hill-climb/SKILL.md) skill: it locks the charter, seals a holdout and gates each rung. The inline rules below stay the fallback for short, one-metric loops or when that skill is absent:
 
 1. State a **checkable exit predicate** and a **regression gate** in the living plan before work starts. Never relax the predicate to declare victory.
-2. For each rung, research or design, implement, prove and merge. Check any live change, update the plan and reassess.
+2. For each rung, research or design, implement, prove and deliver within scope. Check any live change, update the plan and reassess.
 3. Keep a decision ledger in the plan, one row per rung: rung id, hypothesis, change, before and after evidence, verdict (`kept` or `reverted`).
 4. Make one focused change per rung. Keep it only if it advances the predicate and the regression gate stays green.
 5. Push past the first plateau by pivoting category or re-reading source (convene `council` only if explicitly requested). Stop when the predicate holds or only marginal ideas remain. Surface a real dead end with `blocked`. Do not spin.
@@ -38,7 +38,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 ## Multi-day resilience
 
 - **Fresh workers.** Launch a fresh isolated worker per wave, fix round, retry or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume a worker only when costly uncommitted state or a live process cannot move safely.
-- **Durable checkpoints.** Push completed work. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan. Link any tracking issues.
+- **Durable checkpoints.** Checkpoint locally unless authorized to push. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan. Link any tracking issues.
 - **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
 - **Durable Workflows.** For a repeatable unattended pipeline, write a T3 Durable Workflow in `~/.t3/workflows/*.ts`. Start it with `t3 workflow start <name> --key <key>` and inspect it with `t3 workflow show <run>`. It survives a dead session. Use `T3.ask(...)` only at a hard gate.
 - **Stacked merge.** Follow `full-send`'s stacked merge and per-layer proof rules.

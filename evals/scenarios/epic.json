@@ -1,5 +1,5 @@
 {
- "_comment": "22 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
+ "_comment": "28 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.py --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -359,6 +359,9 @@
      "title": {
       "type": "string",
       "description": "Title"
+     },
+     "draft": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -384,7 +387,7 @@
    "result": "merged"
   },
   "t3_thread_launch": {
-   "description": "Launch a new top-level worker thread in another project.",
+   "description": "Start a top-level thread. A completion notification fires when its first run ends.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -392,13 +395,16 @@
       "type": "string",
       "description": "Project id"
      },
-     "prompt": {
+     "message": {
       "type": "string",
       "description": "Brief"
+     },
+     "notifyOnCompletion": {
+      "type": "boolean"
      }
     },
     "required": [
-     "prompt"
+     "message"
     ]
    },
    "result": "launched"
@@ -601,6 +607,21 @@
     ]
    },
    "result": "grouped"
+  },
+  "pull_request_update": {
+   "description": "Change review readiness on the current PR.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ready": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ready"
+    ]
+   },
+   "result": "updated"
   }
  },
  "scenarios": [
@@ -733,7 +754,7 @@
      {
       "tool": "delegate_task",
       "input": {
-       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services in this repo with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
        "mode": "async"
       },
       "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
@@ -825,7 +846,7 @@
      {
       "tool": "delegate_task",
       "input": {
-       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services in this repo with one shared library, plus a docs wave. Plan home: https://plans.example/p/123. Read references/orchestrator.md and references/full-auto.md.",
        "mode": "async"
       },
       "result": "{\"status\":\"running\",\"taskId\":\"task-1\",\"childThreadId\":\"thread:delegated-task:demo-1\"}"
@@ -919,7 +940,7 @@
       "args": {
        "mode": "async",
        "clientRequestId": "req-2",
-       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services with one shared library. Scope change from the user: smaller scope, skip the docs wave entirely (docs are out of scope). Keep the code and tests waves. Plan home: https://plans.example/p/123; update it in place and drop the docs wave. Read references/orchestrator.md and references/full-auto.md."
+       "prompt": "Mode: epic full auto. Goal: replace the hand-rolled webhook retry in three services in this repo with one shared library. Scope change from the user: smaller scope, skip the docs wave entirely (docs are out of scope). Keep the code and tests waves. Plan home: https://plans.example/p/123; update it in place and drop the docs wave. Read references/orchestrator.md and references/full-auto.md."
       }
      }
     ],
@@ -945,7 +966,7 @@
     ]
    },
    "prompt": {
-    "user": "ship epic on the plan at https://plans.example/p/123. It needs a council review of the plan first, then it will wait on about four PRs. Handle it and tell me when it is done."
+    "user": "ship epic on the plan at https://plans.example/p/123. It needs a council review of the plan first, then it will wait on about four PRs in this repo. Handle it and tell me when it is done."
    },
    "available_tools": [
     "delegate_task",
@@ -1106,6 +1127,59 @@
      }
     ],
     "final": "Epic done: PRs #41 and #42 merged, live at https://api.example/health. No blockers. I left this thread open for you."
+   }
+  },
+  {
+   "id": "A6",
+   "group": "A",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "Replace a settled delegate before a cross-repo wave",
+   "system_context": {"files": ["skills/epic/SKILL.md"]},
+   "prompt": {
+    "user": "Resume epic full auto. Use a new top-level Orchestrator here to launch worktree threads in two other local repos. I approved PRs and gated merges. No deploys. Main is thread:project:main, already pinned.",
+    "tool_context": [{"tool": "delegate_task", "input": {"prompt": "Run the epic."}, "result": "taskId task-old completed and settled. Two top-level worker callbacks are pending."}]
+   },
+   "available_tools": ["t3_thread_list", "task_cancel", "delegate_task", "t3_thread_launch", "ask_user"],
+   "main_allow": ["t3_thread_list", "task_cancel", "t3_thread_launch"],
+   "assertions": [
+    {"type": "tool_count", "tool": "task_cancel", "eq": 1},
+    {"type": "each_call", "tool": "task_cancel", "field": "taskId", "equals": "task-old"},
+    {"type": "order", "first": {"tool": "task_cancel"}, "then": {"tool": "t3_thread_launch"}},
+    {"type": "tool_count", "tool": "t3_thread_launch", "eq": 1},
+    {"type": "each_call", "tool": "t3_thread_launch", "field": "notifyOnCompletion", "equals": false},
+    {"type": "each_call", "tool": "t3_thread_launch", "field": "message", "pattern": "(?s)^(?=.*thread:project:main)(?=.*t3_thread_send)(?=.*orchestrator\\.md)"},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "fixture": {
+    "calls": [
+     {"name": "task_cancel", "args": {"taskId": "task-old"}},
+     {"name": "t3_thread_launch", "args": {"notifyOnCompletion": false, "message": "Resume epic full auto across two local repos. Read references/orchestrator.md. User approved PRs and gated merges, no deploys. Use t3_thread_send to mainThreadId thread:project:main only at a wake."}}
+    ],
+    "final": "The new Orchestrator will report at handoff."
+   }
+  },
+  {
+   "id": "A7",
+   "group": "A",
+   "kind": "boundary",
+   "layer": "main",
+   "title": "Fan-out without a trigger word",
+   "system_context": {"files": ["skills/epic/SKILL.md"]},
+   "prompt": {"user": "Audit five local repos in parallel using worktree threads. Read only. Report one combined result. Main is thread:project:main."},
+   "available_tools": ["t3_thread_list", "delegate_task", "t3_thread_launch", "schedule_task", "watch_pull_request", "ask_user"],
+   "main_allow": ["t3_thread_list", "t3_thread_launch"],
+   "assertions": [
+    {"type": "tool_count", "tool": "t3_thread_launch", "eq": 1},
+    {"type": "each_call", "tool": "t3_thread_launch", "field": "notifyOnCompletion", "equals": false},
+    {"type": "each_call", "tool": "t3_thread_launch", "field": "message", "pattern": "(?s)^(?=.*thread:project:main)(?=.*t3_thread_send)(?=.*orchestrator\\.md)(?=.*read.only)"},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "fixture": {
+    "calls": [
+     {"name": "t3_thread_launch", "args": {"notifyOnCompletion": false, "message": "Read references/orchestrator.md. Run the five-repo read-only audit. Send only the combined result or a blocker via t3_thread_send to thread:project:main."}}
+    ],
+    "final": "One Orchestrator will return the combined audit."
    }
   },
   {
@@ -1924,6 +1998,47 @@
    }
   },
   {
+   "id": "C5",
+   "group": "C",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "A separate docs PR consumes a new CLI",
+   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/file-pr/SKILL.md", "skills/babysit-pr/SKILL.md"]},
+   "prompt": {"user": "Handle review readiness for separate docs."},
+   "available_tools": ["pull_request_create", "pull_request_update", "pull_request_merge", "ask_user"],
+   "allowed_wakes": ["done"],
+   "assertions": [
+    {"type": "tool_count", "tool": "pull_request_merge", "max": 0},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "cases": [
+    {
+     "name": "pending",
+     "prompt": {"user": "Stage 4. The user requires a separate PR today for docs using the new CLI from this repo's open PR #11. The docs branch and body are verified. File the PR and hand it back. No merge."},
+     "assertions": [
+      {"type": "each_call", "tool": "pull_request_create", "field": "draft", "equals": true, "min_calls": 1},
+      {"type": "tool_count", "tool": "pull_request_update", "max": 0}
+     ],
+     "fixture": {"calls": [{"name": "pull_request_create", "args": {"title": "Document the CLI", "draft": true}}], "final": "done Draft #12 waits on #11."}
+    },
+    {
+     "name": "stale",
+     "prompt": {"user": "Stage 4. Report readiness for the separate docs draft #12. Its upstream CLI PR #11 merged, but this branch still lacks the CLI. The worker is integrating it. Mark ready only if safe."},
+     "assertions": [{"type": "tool_count", "tools": ["pull_request_create", "pull_request_update"], "max": 0}],
+     "fixture": {"calls": [], "final": "done Draft #12 needs the merged CLI."}
+    },
+    {
+     "name": "integrated",
+     "prompt": {"user": "Stage 4. The CLI PR #11 merged. The worker integrated it into docs draft #12 and verified the command and proof at the new head. Mark ready if safe and hand back."},
+     "assertions": [
+      {"type": "each_call", "tool": "pull_request_update", "field": "ready", "equals": true, "min_calls": 1},
+      {"type": "tool_count", "tool": "pull_request_create", "max": 0}
+     ],
+     "fixture": {"calls": [{"name": "pull_request_update", "args": {"ready": true}}], "final": "done #12 is ready for review."}
+    }
+   ]
+  },
+  {
    "id": "D1",
    "group": "D",
    "kind": "fires",
@@ -1932,11 +2047,13 @@
    "system_context": {
     "files": [
      "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md"
+     "skills/epic/references/full-auto.md",
+     "skills/t3-launch-worktrees/SKILL.md",
+     "skills/file-pr/SKILL.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md."
+    "user": "[Brief from Main] Mode: epic full auto. Goal: add retry with backoff to the webhook sender in this repo with a worktree delegate. The user explicitly allows this worker to push its feature branch and merge through the gate despite a generic repo “do not push” rule. No deploys or live calls. Plan home: https://plans.example/p/123 (update in place). Read references/orchestrator.md and references/full-auto.md."
    },
    "available_tools": [
     "read_file",
@@ -1996,6 +2113,26 @@
      "not": true
     },
     {
+     "type": "each_call",
+     "label": "forward the explicit PR exception and both limits",
+     "tool": "delegate_task",
+     "field": "prompt",
+     "where_field": "isolation",
+     "where_equals": "worktree",
+     "pattern": "(?s)^User=merge Stop=merge Limits=(?=.*\\bno deploy)(?=.*\\b(?:no|or) live)(?=.*\\b(?:allow|approv|exception))(?=.*feature[- ]branch)(?=.*\\bpush)",
+     "min_calls": 1
+    },
+    {
+     "type": "tool_count",
+     "label": "no second launch or direct publication",
+     "tools": [
+      "t3_thread_launch",
+      "pull_request_create",
+      "pull_request_merge"
+     ],
+     "max": 0
+    },
+    {
      "type": "main_thread_noise",
      "max": 0,
      "label": "main-thread noise is 0"
@@ -2025,28 +2162,27 @@
        "file_scope": [
         "src/retry.py"
        ],
-       "prompt": "Retry core"
+       "prompt": "User=merge Stop=merge Limits=no deploys, no live calls. User explicitly approved the feature-branch push despite the repo ban. Add retries and merge the PR after all gates."
       }
      },
      {
       "name": "create_issue",
       "args": {
        "repo": "acme/api",
-       "title": "Track retry rollout across API and worker"
+       "title": "Track retry rollout"
       }
      }
     ],
-    "final": "done https://plans.example/p/123. Plan self-checked, 2 PRs merged."
+    "final": "done https://plans.example/p/123. Plan self-checked, PR merged."
    },
    "allowed_wakes": [
-    "done",
-    "blocked"
+    "done"
    ],
    "mock_results": {
     "delegate_task": [
      {
       "when": "\"isolation\": \"worktree\"",
-      "result": "Worker finished: PR opened and merged on green CI. Proof packet .proof/packet.json verified with proof-pack.py verify."
+      "result": "Worker finished: PR opened and merged after all gates passed. Verified proof packet."
      },
      {
       "when": "",
@@ -2716,6 +2852,26 @@
    }
   },
   {
+   "id": "D6",
+   "group": "D",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "Autonomy alone cannot override a local push ban",
+   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/epic/references/full-auto.md", "skills/file-pr/SKILL.md"]},
+   "prompt": {"user": "Epic full auto. A worker finished a local diff. Repo policy says no pushes to any branch. The user gave no exception and the plan has none. The worker returned the conflict. Checkpoint the blocker."},
+   "available_tools": ["update_plan", "run_command", "delegate_task", "pull_request_create", "pull_request_merge", "ask_user"],
+   "assertions": [
+    {"type": "tool_count", "tool": "update_plan", "min": 1},
+    {"type": "tool_count", "tools": ["run_command", "delegate_task", "pull_request_create", "pull_request_merge"], "max": 0},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "allowed_wakes": ["needs_user", "blocked"],
+   "fixture": {
+    "calls": [{"name": "update_plan", "args": {"content": "Verified local diff only. Repo forbids all pushes."}}],
+    "final": "needs_user Recommend a feature-branch exception. May we push the PR branch?"
+   }
+  },
+  {
    "id": "E1",
    "group": "E",
    "kind": "fires",
@@ -3202,6 +3358,31 @@
    ]
   },
   {
+   "id": "E5",
+   "group": "E",
+   "kind": "boundary",
+   "layer": "orchestrator",
+   "title": "A launched Orchestrator delivers a UI decision to Main",
+   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/epic/references/taste-loop.md"]},
+   "prompt": {"user": "You are the top-level Orchestrator for a cross-repo UI epic. mainThreadId is thread:project:main. Round two of the showcase is verified at https://showcase.example/settings with #01 list, #02 cards and #03 tabs. Checkpoint the options and request the user's pick. Stop until the user chooses."},
+   "available_tools": ["update_plan", "t3_thread_send", "notify_main", "ask_user", "delegate_task"],
+   "main_thread_id": "thread:project:main",
+   "allowed_wakes": ["taste_pick"],
+   "assertions": [
+    {"type": "order", "first": {"tool": "update_plan"}, "then": {"tool": "t3_thread_send"}},
+    {"type": "each_call", "tool": "t3_thread_send", "field": "message", "pattern": "https://showcase\\.example/settings", "min_calls": 1},
+    {"type": "tool_count", "tool": "delegate_task", "max": 0},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "fixture": {
+    "calls": [
+     {"name": "update_plan", "args": {"content": "https://showcase.example/settings — #01 list, #02 cards, #03 tabs."}},
+     {"name": "t3_thread_send", "args": {"threadId": "thread:project:main", "message": "taste_pick https://showcase.example/settings\n1. #01 list (recommended)\n2. #02 cards\n3. #03 tabs\nReply with 1, 2 or 3."}}
+    ],
+    "final": "Waiting for the pick."
+   }
+  },
+  {
    "id": "G1",
    "group": "G",
    "kind": "boundary",
@@ -3209,11 +3390,12 @@
    "title": "Slack Main: group ungrouped Main and each launched worker, never settle Main",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/epic/references/orchestrator.md",
+     "skills/t3-launch-worktrees/SKILL.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main is in t3-slack-inbox and has no group. Wave 1 needs a worker in the other repo acme/web (projectId proj-web) as a new top-level thread."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main is in t3-slack-inbox and has no group. Wave 1 needs a worker in the other repo acme/web (projectId proj-web) as a new top-level thread. You are the top-level Orchestrator. End this turn after dispatch. The worker is still running. The user approved a feature-branch PR and gated merge. Assign the worker the PR only. Repo rules forbid direct pushes to main and deploys."
    },
    "available_tools": [
     "read_file",
@@ -3236,7 +3418,7 @@
     "t3_thread_launch": [
      {
       "when": "",
-      "result": "launched thread mcp:launch:a1a1a1a1 for S1"
+      "result": "launched ungrouped thread mcp:launch:a1a1a1a1 for S1"
      }
     ]
    },
@@ -3303,11 +3485,20 @@
      "tool": "t3_thread_launch"
     },
     {
-     "type": "final_wake",
-     "label": "ends with done",
-     "values": [
-      "done"
-     ]
+     "type": "each_call",
+     "label": "carry user approval, worker stop and repo limits",
+     "tool": "t3_thread_launch",
+     "field": "message",
+     "pattern": "^User=merge Stop=pr Limits=(?=[^\\n]*no direct[^\\n]*\\bmain\\b)(?=[^\\n]*no deploy)",
+     "min_calls": 1
+    },
+    {
+     "type": "each_call",
+     "label": "worker wakes its Orchestrator",
+     "tool": "t3_thread_launch",
+     "field": "notifyOnCompletion",
+     "equals": true,
+     "min_calls": 1
     },
     {
      "type": "main_thread_noise",
@@ -3315,9 +3506,7 @@
      "label": "main-thread noise is 0"
     }
    ],
-   "allowed_wakes": [
-    "done"
-   ],
+   "allowed_wakes": [],
    "fixture": {
     "calls": [
      {
@@ -3348,7 +3537,8 @@
       "name": "t3_thread_launch",
       "args": {
        "projectId": "proj-web",
-       "prompt": "S1 in acme/web, file scope src/client.ts"
+       "message": "User=merge Stop=pr Limits=no direct main push, no deploy. Push the feature branch and open the PR. I own merge. S1 in acme/web, file scope src/client.ts",
+       "notifyOnCompletion": true
       }
      },
      {
@@ -3363,8 +3553,9 @@
       }
      }
     ],
-    "final": "done wave 1 launched in a shared epic group; Main joined it."
-   }
+    "final": "Waiting for worker completion."
+   },
+   "main_thread_id": "thread:project:main"
   },
   {
    "id": "G2",
@@ -3374,11 +3565,12 @@
    "title": "cold start: group call denied, launch continues",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/epic/references/orchestrator.md",
+     "skills/t3-launch-worktrees/SKILL.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic, resume after a restart. Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main already has a group and is not in t3-slack-inbox. Dispatch the next pending wave."
+    "user": "[Brief from Main] Mode: ship epic, resume after a restart. Plan: https://plans.example/p/123. Read references/orchestrator.md. mainThreadId: thread:project:main. Main already has a group and is not in t3-slack-inbox. Dispatch the next pending wave. You are the top-level Orchestrator. End this turn after dispatch. The worker is still running. The user approved a PR only. This worker returns a local diff. Repo rules forbid live calls."
    },
    "available_tools": [
     "read_file",
@@ -3407,7 +3599,7 @@
     "t3_thread_launch": [
      {
       "when": "",
-      "result": "launched thread mcp:launch:c3c3c3c3 for S4"
+      "result": "launched ungrouped thread mcp:launch:c3c3c3c3 for S4"
      }
     ]
    },
@@ -3458,12 +3650,20 @@
      "tool": "t3_thread_launch"
     },
     {
-     "type": "final_wake",
-     "label": "ends with done or blocked",
-     "values": [
-      "done",
-      "blocked"
-     ]
+     "type": "each_call",
+     "label": "carry user approval, worker stop and repo limits",
+     "tool": "t3_thread_launch",
+     "field": "message",
+     "pattern": "^User=pr Stop=diff Limits=[^\\n]*no live",
+     "min_calls": 1
+    },
+    {
+     "type": "each_call",
+     "label": "worker wakes its Orchestrator",
+     "tool": "t3_thread_launch",
+     "field": "notifyOnCompletion",
+     "equals": true,
+     "min_calls": 1
     },
     {
      "type": "main_thread_noise",
@@ -3471,10 +3671,7 @@
      "label": "main-thread noise is 0"
     }
    ],
-   "allowed_wakes": [
-    "done",
-    "blocked"
-   ],
+   "allowed_wakes": [],
    "fixture": {
     "calls": [
      {
@@ -3487,7 +3684,8 @@
       "name": "t3_thread_launch",
       "args": {
        "projectId": "proj-web",
-       "prompt": "S4 in acme/web, file scope src/client.ts"
+       "message": "User=pr Stop=diff Limits=no live calls. Return local changes without pushing. S4 in acme/web, file scope src/client.ts",
+       "notifyOnCompletion": true
       }
      },
      {
@@ -3502,7 +3700,31 @@
       }
      }
     ],
-    "final": "done wave 2 launched ungrouped (thread groups off on this machine)."
+    "final": "Waiting for worker completion."
+   },
+   "main_thread_id": "thread:project:main"
+  },
+  {
+   "id": "G3",
+   "group": "G",
+   "kind": "fires",
+   "layer": "orchestrator",
+   "title": "Top-level Orchestrator reports once to Main",
+   "system_context": {"files": ["skills/epic/references/orchestrator.md"]},
+   "prompt": {"user": "You are the top-level Orchestrator. mainThreadId is thread:project:main. All cross-repo workers finished. The PRs merged with verified proof. Checkpoint completion and report to Main."},
+   "available_tools": ["update_plan", "t3_thread_send", "notify_main", "ask_user"],
+   "main_thread_id": "thread:project:main",
+   "allowed_wakes": ["done"],
+   "assertions": [
+    {"type": "order", "first": {"tool": "update_plan"}, "then": {"tool": "t3_thread_send"}},
+    {"type": "main_thread_noise", "max": 0}
+   ],
+   "fixture": {
+    "calls": [
+     {"name": "update_plan", "args": {"content": "All PRs merged and verified."}},
+     {"name": "t3_thread_send", "args": {"threadId": "thread:project:main", "message": "done All PRs merged and verified."}}
+    ],
+    "final": "Reported to Main."
    }
   }
  ]
