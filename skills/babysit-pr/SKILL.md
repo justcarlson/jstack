@@ -5,67 +5,52 @@ description: Watch a PR through CI and review bots. Use to monitor, watch, or ba
 
 # Babysit PR
 
-## Waiting
+One watcher per PR. No custom watchers, polling or `sleep` loops. Quota is account-wide. For dependent drafts track upstream and apply [review readiness](../file-pr/SKILL.md#review-readiness) before waiting on bots.
 
-Never write a watcher, polling loop, or `sleep` loop. Use one watcher per PR:
-`watch_pull_request` in T3 Code, `pr-wait` elsewhere. Never run both on one PR.
-Every watcher on a GitHub account shares one rate limit.
+## T3 Code
 
-### In T3 Code: `watch_pull_request`
+Only the owning thread may call `watch_pull_request`, never delegated children (including `delegate_task`). Handle checks/comments first, watch and end your turn. On wake (failure, required checks passed, comment, review, conflict) recheck the merge gate.
 
-For a dependent draft, track upstream and apply [review readiness](../file-pr/SKILL.md#review-readiness) before waiting on bots.
-Handle existing checks and comments first. Then call `watch_pull_request` and
-end your turn. T3 Code wakes you when a check fails, required checks pass,
-someone comments or reviews, or the branch conflicts.
+Call `unwatch_pull_request` before handoff, questions or stopping ready/blocked. Merge or close ends watching.
 
-- **Only the thread that owns the PR watches it.** Delegated children (reviewers, Sol rounds, `delegate_task` children) never call `watch_pull_request`; never watch PRs you do not own.
-- **A wake is news, not a merge decision.** Check the merge gate yourself.
-- **Unwatch when you hand off.** A watched thread stays in Working and out of the user's inbox. Call `unwatch_pull_request` before stopping (ready, blocked, or asking); merge or close ends it.
-- **"Stopped watching, could not read it"** usually means GitHub's rate limit is exhausted. Check `gh api rate_limit --jq .resources.graphql`; if `remaining` is near 0, wait for `reset` with one background command, then watch again. Never retry in a tight loop.
+A durable workflow (`~/.t3/workflows/*.ts`) can replace the watch. Use `t3 workflow start <name> --key <key> --input ...` and `t3 workflow show <run>`. Never run global `pullRequests.opened` alongside a watcher.
 
-### Optional: T3 Durable Workflow
+## `pr-wait` elsewhere or for children
 
-For crash-safe unattended babysitting, put a workflow in `~/.t3/workflows/*.ts`, start it with `t3 workflow start <name> --key <key> --input ...`, and check with `t3 workflow show <run>`. It replaces the watcher; NEVER run a global `pullRequests.opened` trigger while a watcher is active.
-
-### Everywhere else: `pr-wait`
-
-Wait with `scripts/pr-wait` from this skill's directory (absolute path). Delegated children use it too, where native watches are not allowed.
+Use this skill's `scripts/pr-wait` by absolute path.
 
 ```bash
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--allow-no-ci]
 ```
 
-Prints one line per event. Exits `0` when `--until` is met or the PR merges, `1` when action is needed, `2` on bad input or an existing watcher lock.
+- `green` waits for required checks only.
+- `ready` (default) requires `green`, active gating bots (Codex, Greptile, Macroscope) done on this head and no unresolved threads. It falls back to `green` without gating bots.
+- `any-change` stops at the first event.
 
-- `ready` (default): required checks green, active gating review bots (GitHub Codex Review via `chatgpt-codex-connector`, Greptile, Macroscope; CodeRabbit is advisory) finished on the current head, and zero unresolved review threads (falls back to `green` if none active).
-- `green`: required checks only.
-- `any-change`: exit on the first event.
+One line per event. Exit `0` on `--until` or merge, `1` for action before restart, `2` for bad input or lock. Use Claude Code Monitor (`timeout_ms: 3600000`) or one long command elsewhere. Resume pending watches after pushes or interruptions. Stay quiet unless action is needed.
 
-In Claude Code, use Monitor (`timeout_ms: 3600000`). Elsewhere, run one long command. Handle exit 1 before restarting; resume after a push or interruption if checks or reviews remain pending. Stay quiet when an event needs no action.
+## Rate limits
 
-### Merge
+On "Stopped watching, could not read it" run `gh api rate_limit --jq .resources.graphql`. If `remaining` nears 0, wait for `reset` in one background command, then rewatch. No retry loops.
 
-Follow `full-send`'s Merge gate, including auto-merge and stacks. Proof must match the PR head. Without merge authority, report ready. Never merge or enable auto-merge in that case.
-
-## GitHub rate limits
-
-`gh pr create`, `gh pr view`, and `gh pr checks` use GraphQL. When it is used up, use REST: `gh api repos/<owner>/<repo>/pulls/<n>` and `.../commits/<sha>/check-runs`.
+Out of GraphQL quota for `gh pr create`, `gh pr view` or `gh pr checks`? Use REST (`gh api repos/<owner>/<repo>/pulls/<n>`, `.../commits/<sha>/check-runs`).
 
 ## Reviews
 
-Act only on checks and comments newer than the latest push. Follow `sol-loop`'s decline-by-default triage: fix valid P0/P1 findings and real user-facing P2s in the intended path in one batched commit; decline narrow, rare, or out-of-scope P2 edge cases, nits, style, and extra guards with a one-line written reason (via `leaving-pr-comments`) and resolve the thread instead of chasing multi-round P2 trickle loops.
+Act only on checks/comments newer than the last push. Use [`sol-loop` triage](../sol-loop/SKILL.md#triage). Fix verified P0/P1s and user-facing P2s on the intended path. Decline narrow, rare or out-of-scope P2s and nits with a one-line reason via `leaving-pr-comments`. Resolve the thread.
 
-- **Cap `@codex review` at 1 batched re-run per PR.** Batch valid Codex and local review fixes into one push, then post one `@codex review` comment. This applies under `watch_pull_request` too. The connector does not auto-rerun on push. Never request review on intermediate pushes.
-- **Merge gate:** wait for GitHub Codex Review (`chatgpt-codex-connector`) when active. Once all Codex inline threads on the current head are resolved (or after that single batched re-run has zero P0/P1 findings and every thread is resolved), do not loop again. Read `.macroscope/check-run-agents/*.md` before replying to Macroscope if present. CodeRabbit is advisory: never wait for it.
+Read `.macroscope/check-run-agents/*.md` before replying to Macroscope if present. Never wait for CodeRabbit.
 
-## Base branch and merging
+Cap `@codex review` at 1 batched re-run per PR, even under `watch_pull_request`. Push local and Codex fixes in one commit, then post `@codex review`. Pushes do not trigger review. Never request it mid-batch.
 
-Before merge, `git fetch` and compare the files changed on each side since the merge base. Check GitHub mergeability and protection even if `pr-wait` stops on `BEHIND`. Rebase only for conflicts (`DIRTY`), overlapping files or a strict up-to-date requirement. Prove the new head, push and wait for green.
+Wait for active GitHub Codex Review (`chatgpt-codex-connector`). Stop once all Codex inline threads on this head are resolved or the single rerun has zero P0/P1 and all threads resolved.
 
-If only unrelated files changed and GitHub permits a clean merge, keep the verified head and green CI. All other merge gates still apply. If another PR supersedes this one, stop watching and ask before closing unless authorized.
+## Merge
+
+Run `git fetch` and compare changed files on both sides since merge base. Check GitHub mergeability and protection even on `BEHIND`. Rebase only for `DIRTY` conflicts, file overlap or strict up-to-date rules. Prove, push and wait for green after rebasing. Keep the green head for unrelated changes if mergeable.
+
+Apply `full-send`'s merge gate (stacks, auto-merge, proof matching PR head). Without merge authority, report ready and never merge or enable auto-merge. If superseded, unwatch. Ask before closing unless authorized.
 
 ## Layer-2 worker
 
-When an `epic` Orchestrator runs you as a Layer-2 worker, stay in your
-worktree and scope, start no subagents, and do not manage merge order. Return the PR state, head SHA and open findings to
-the Orchestrator.
+Under `epic` stay in scope and worktree. No subagents or merge ordering. Return PR state, head SHA and open findings to the Orchestrator.
