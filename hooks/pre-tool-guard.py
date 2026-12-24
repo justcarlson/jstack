@@ -272,23 +272,63 @@ def organize_reason(args) -> str | None:
     return organize_verdict(unquote(str(flat.get("threadid") or "")).strip(), bool(flat.get("environmentid")))
 
 
+_JS_SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "v": "\v", "f": "\f", "b": "\b", "0": "\0"}
+_JS_ESCAPE_RE = re.compile(r"\\(?:\r\n|[\r\n]|u\{([0-9A-Fa-f]+)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(.))")
+_JS_NULLISH_END = re.compile(r"^(?:null|undefined)\b\s*(?:[,}]|$)")
+
+
+def _js_unescape(m: re.Match[str]) -> str:
+    if hex_val := (m.group(1) or m.group(2) or m.group(3)):
+        code = int(hex_val, 16)
+        return chr(code) if code <= 0x10FFFF else ""
+    ch = m.group(4)
+    return "" if ch is None else _JS_SIMPLE_ESCAPES.get(ch, ch)
+
+
+def _js_decode_string(lit: str) -> str | None:
+    """Decode a JS string/template literal, returning None for templates with `${...}`."""
+    if len(lit) < 2 or lit[0] not in "\"'`":
+        return None
+    inner = lit[1:-1]
+    if lit[0] == "`" and re.search(r"(?<!\\)(?:\\\\)*\$\{", inner):
+        return None
+    return _JS_ESCAPE_RE.sub(_js_unescape, inner)
+
+
+def _js_skip_comment(code: str, i: int) -> int:
+    if code[i : i + 2] == "//":
+        nl = code.find("\n", i + 2)
+        return len(code) if nl < 0 else nl
+    if code[i : i + 2] == "/*":
+        end = code.find("*/", i + 2)
+        return len(code) if end < 0 else end + 2
+    return i
+
+
 def _js_string_end(code: str, start: int) -> int:
-    """Index after the closing quote of a JS string literal starting at `start`."""
-    quote, i = code[start], start + 1
-    while i < len(code):
-        if code[i] == "\\":
+    """Index after the closing quote of a JS string or template literal starting at `start`."""
+    quote, i, n = code[start], start + 1, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "\\":
             i += 2
-        elif code[i] == quote:
+        elif ch == quote:
             return i + 1
+        elif quote == "`" and code[i : i + 2] == "${":
+            i = _balanced_js_end(code, i + 1)
         else:
             i += 1
-    return len(code)
+    return n
 
 
-def _balanced_js(code: str, start: int) -> str:
-    """Balanced (), [] or {} slice from `start`, skipping JS string literals."""
+def _balanced_js_end(code: str, start: int) -> int:
+    """Index after the matching ), ] or } from `start`, skipping JS comments and string literals."""
     depth, i, end = 0, start, min(len(code), start + 4000)
     while i < end:
+        nxt = _js_skip_comment(code, i)
+        if nxt != i:
+            i = nxt
+            continue
         ch = code[i]
         if ch in "\"'`":
             i = _js_string_end(code, i)
@@ -298,38 +338,95 @@ def _balanced_js(code: str, start: int) -> str:
         elif ch in ")]}":
             depth -= 1
             if depth <= 0:
-                return code[start : i + 1]
+                return i + 1
         i += 1
-    return code[start:end]
+    return end
+
+
+def _balanced_js(code: str, start: int) -> str:
+    return code[start : _balanced_js_end(code, start)]
+
+
+def _js_strip_comments(code: str) -> str:
+    """Replace JS // and /* */ comments with spaces while keeping string literals intact."""
+    out: list[str] = []
+    i, n = 0, len(code)
+    while i < n:
+        if code[i] in "\"'`":
+            end = _js_string_end(code, i)
+            out.append(code[i:end])
+            i = end
+        elif (nxt := _js_skip_comment(code, i)) != i:
+            out.append(" ")
+            i = nxt
+        else:
+            out.append(code[i])
+            i += 1
+    return "".join(out)
+
+
+def _js_outside_strings(code: str) -> str:
+    """Blank string literal bodies (preserving offsets), keeping bracket keys like `["t3_thread_launch"]`."""
+    out: list[str] = []
+    i, n = 0, len(code)
+    while i < n:
+        if code[i] in "\"'`":
+            end = _js_string_end(code, i)
+            inner = code[i + 1 : end - 1]
+            if inner.isidentifier() and code[end:].lstrip().startswith("]"):
+                out.append(code[i:end])
+            else:
+                tail = code[end - 1] if end - i > 1 else ""
+                out.append(code[i] + " " * max(0, end - i - 2) + tail)
+            i = end
+        else:
+            out.append(code[i])
+            i += 1
+    return "".join(out)
+
+
+def _js_prop_match(obj: str, i: int, want_low: str) -> tuple[int, bool, str]:
+    """Read a JS object key (quoted, identifier, or shorthand) at `i`."""
+    if obj[i] in "\"'`":
+        end = _js_string_end(obj, i)
+        key = _js_decode_string(obj[i:end])
+        rest = obj[end:].lstrip()
+        if key is not None and key.lower() == want_low and rest.startswith(":"):
+            return end, True, rest[1:].lstrip()
+        return end, False, ""
+    j = i + 1
+    while j < len(obj) and (obj[j].isalnum() or obj[j] in "_$"):
+        j += 1
+    rest = obj[j:].lstrip()
+    if obj[i:j].lower() == want_low:
+        if rest.startswith(":"):
+            return j, True, rest[1:].lstrip()
+        if rest[:1] in (",", "}", ""):
+            return j, True, obj[i:j]
+    return j, False, ""
 
 
 def _js_top_prop(obj: str, want: str) -> tuple[bool, str]:
-    """(found, value_slice) for a top-level property of a JS `{...}` literal, ignoring string contents."""
-    depth, i, want_low = 0, 0, want.lower()
+    """(found, value_slice) for a top-level property of a comment-stripped JS `{...}` literal."""
+    depth, i, want_low, expect_key = 0, 0, want.lower(), False
     while i < len(obj):
         ch = obj[i]
+        if depth == 1 and expect_key and (ch in "\"'`" or ch.isalpha() or ch in "_$"):
+            i, matched, value = _js_prop_match(obj, i, want_low)
+            if matched:
+                return True, value
+            expect_key = False
+            continue
         if ch in "\"'`":
-            end = _js_string_end(obj, i)
-            if depth == 1:
-                key = obj[i + 1 : end - 1].lower()
-                rest = obj[end:].lstrip()
-                if key == want_low and rest.startswith(":"):
-                    return True, rest[1:].lstrip()
-            i = end
+            i = _js_string_end(obj, i)
             continue
         if ch in "([{":
             depth += 1
+            expect_key = expect_key or (depth == 1 and ch == "{")
         elif ch in ")]}":
             depth -= 1
-        elif depth == 1 and (ch.isalpha() or ch == "_"):
-            j = i + 1
-            while j < len(obj) and (obj[j].isalnum() or obj[j] == "_"):
-                j += 1
-            rest = obj[j:].lstrip()
-            if obj[i:j].lower() == want_low and rest.startswith(":"):
-                return True, rest[1:].lstrip()
-            i = j
-            continue
+        elif depth == 1 and ch in ",:":
+            expect_key = ch == ","
         i += 1
     return False, ""
 
@@ -338,30 +435,32 @@ def _js_launch_reason(call_window: str) -> str | None:
     brace = call_window.find("{")
     if brace < 0:
         return None
-    arg_obj = _balanced_js(call_window, brace)
-    found_ws, ws_rest = _js_top_prop(arg_obj, "workspaceStrategy")
+    found_ws, ws_rest = _js_top_prop(_balanced_js(call_window, brace), "workspaceStrategy")
     if not found_ws or not ws_rest.startswith("{"):
         return None
     ws_obj = _balanced_js(ws_rest, 0)
     found_type, type_rest = _js_top_prop(ws_obj, "type")
     if not found_type or not type_rest or type_rest[0] not in "\"'`":
         return None
-    ws_type = type_rest[1 : _js_string_end(type_rest, 0) - 1].strip().lower()
-    if ws_type != "worktree":
+    ws_type = _js_decode_string(type_rest[: _js_string_end(type_rest, 0)])
+    if ws_type is None or ws_type.strip().lower() != "worktree":
         return None
     found_ref, ref_rest = _js_top_prop(ws_obj, "baseRef")
     if not found_ref:
         return WORKTREE_BASE_REF_REASON
     if ref_rest and ref_rest[0] in "\"'`":
-        val = ref_rest[1 : _js_string_end(ref_rest, 0) - 1].strip()
-        return WORKTREE_BASE_REF_REASON if not val else None
-    return WORKTREE_BASE_REF_REASON if ref_rest.startswith(("null", "undefined")) else None
+        end = _js_string_end(ref_rest, 0)
+        val = _js_decode_string(ref_rest[:end]) if ref_rest[end:].lstrip()[:1] in (",", "}", "") else None
+        return WORKTREE_BASE_REF_REASON if val is not None and not val.strip() else None
+    return WORKTREE_BASE_REF_REASON if _JS_NULLISH_END.match(ref_rest) else None
 
 
 def scan_organize_code(code: str) -> str | None:
     """Literal guarded T3 calls in a program. Dynamic arguments pass."""
-    for call in ORGANIZE_CALL.finditer(code):
-        window = _balanced_js(code, call.end() - 1)
+    clean = _js_strip_comments(code)
+    masked = _js_outside_strings(clean)
+    for call in ORGANIZE_CALL.finditer(masked):
+        window = _balanced_js(clean, call.end() - 1)
         action = CODE_ACTION.search(window)
         if not action or action.group(1).lower() not in SETTLE_ACTIONS:
             continue
@@ -371,14 +470,14 @@ def scan_organize_code(code: str) -> str | None:
         reason = organize_verdict(unquote(thread.group(2) if thread else "").strip(), bool(CODE_ENVIRONMENT_ID.search(window)))
         if reason:
             return reason
-    for call in GROUP_CALL.finditer(code):
-        action = CODE_ACTION.search(_balanced_js(code, call.end() - 1))
+    for call in GROUP_CALL.finditer(masked):
+        action = CODE_ACTION.search(_balanced_js(clean, call.end() - 1))
         if action and action.group(1).lower() in UNGROUP_ACTIONS:
             return UNGROUP_REASON
-    if is_child_thread() and WATCH_CALL.search(code):
+    if is_child_thread() and WATCH_CALL.search(masked):
         return CHILD_WATCH_REASON
-    for call in LAUNCH_CALL.finditer(code):
-        if reason := _js_launch_reason(_balanced_js(code, call.end() - 1)):
+    for call in LAUNCH_CALL.finditer(masked):
+        if reason := _js_launch_reason(_balanced_js(clean, call.end() - 1)):
             return reason
     return None
 
