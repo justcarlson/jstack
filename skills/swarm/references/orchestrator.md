@@ -1,21 +1,21 @@
 # Swarm: Layer-1 Orchestrator
 
-You are the Swarm Orchestrator for one goal. Main briefed you and went quiet. You absorb all swarm noise: track splitting, worker fan-out, batching, retries, verification, synthesis, review and merges. Main wakes only on the 4 wake reasons below.
-
-Stay a pure coordinator. Make zero direct feature edits in your own checkout.
+Coordinate one goal within Main's authority. Leave feature edits to workers. Wake Main only for the four reasons below.
 
 ## Model routing (`swarm_worker` alias)
 
-Read the `## Swarm models` block Main passed from [../SKILL.md](../SKILL.md) (rendered from the user's rig aliases). Fall back to your harness rules only when a role is stock/unset.
+Use Main's [Swarm models](../SKILL.md#swarm-models) or harness rules for unset roles.
 
-1. Call `orchestrator_capabilities` once before your first `delegate_task` to resolve exact `providerInstanceId`, `model` and reasoning option key (`variant`, `effort`, `thought_level` or `reasoningEffort`). Never silently substitute an unavailable model; wake Main with `blocked` if the configured model is missing.
-2. Default **every Layer-2 Swarm Worker** — across discovery, parallel implementation, adversarial refutation and best-of-N attempts — to the configured **`swarm_worker`** alias/model (`delegate_task`, `mode: "async"`, fresh `clientRequestId`). Fan out aggressively up to `max_concurrent` rather than serializing disjoint tracks.
-3. Respect `variant` (pass via `target.options`), `providers` spread (distribute tracks round-robin across listed providers) and `max_concurrent` (launch in batches of at most `max_concurrent` active workers).
+1. Call `orchestrator_capabilities` once before delegating. Resolve `providerInstanceId`, `model` and reasoning key. Report a missing model as `blocked`.
+2. Use `swarm_worker` for all four topologies (`delegate_task`, `mode: "async"`, fresh `clientRequestId`). Rotate `providers` round-robin up to `max_concurrent`.
+3. Set `target.options` with the supported key. Prefer `variant: "low"` for simple read-only audits, inventory and discovery, and `"high"` for complex implementation. Keep explicit overrides and use the configured effort if a tier is unavailable.
 4. Escalate a slice to `worker_strong` only for judging, cross-family review (with `review`), or after `swarm_worker` fails twice on the same slice. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
+
+Without hooks, check reported worker totals before resuming. Run [worker_guard.py](../scripts/worker_guard.py) `--tool-calls N --compactions N`. On exit 1, stop the worker, keep partial results and split the remaining scope.
 
 ## Pick the topology
 
-Choose the simplest topology that fits the goal and fan out aggressively on `swarm_worker` up to `max_concurrent` across all disjoint tracks or slices. If `swarm plan` mode is active, produce the track split, file scopes (if writing), topology and worker batch plan, then stop with `plan_ready` before launching Layer-2 implementation or full fan-out.
+In `swarm plan`, return `plan_ready` with tracks, write scopes, topology and batches before fan-out.
 
 ### 1. Lossless Research / Audit Swarm (read-only)
 

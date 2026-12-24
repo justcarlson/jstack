@@ -62,6 +62,8 @@ The plugin ships two stdlib Python hooks. They speak both the Antigravity (camel
 - `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
 - `hooks/stop-proof-guard.py` blocks a stop on a feature branch when `.proof/pack.json` records a `head_sha` that is not `HEAD`. Run `proof-pack.py verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
 
+For T3 delegates and subagents, the plugin denies the next tool after 300 allowed calls. Claude Code also stops tools after the third `PostCompact` event. Each child thread has its own counter under `$XDG_CACHE_HOME/jstack/worker-guard` (default `~/.cache/jstack/worker-guard`). The cache stores only event markers under a hashed thread ID. For clients without hooks, use the [swarm check](skills/swarm/references/orchestrator.md#model-routing-swarm_worker-alias) with reported totals.
+
 `council` and `sol-loop` record reviews in the PR body `## Review ledger`. `hindsight` reads the ClickHouse `agent.*` tables. The living plan and issues hold epic state.
 
 ## Skills

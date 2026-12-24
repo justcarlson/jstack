@@ -3,6 +3,7 @@
 
 Reads one hook payload on stdin and denies:
 
+- further tools for a T3 child that exhausted its worker budget;
 - ruleset and branch-protection edits (REST and GraphQL), plus `gh pr merge --admin`;
 - `gh auth token` and `--show-token`, which print a credential;
 - `git push` to `main` or `master`;
@@ -55,6 +56,7 @@ import shlex
 import subprocess
 import sys
 from fnmatch import fnmatchcase
+from pathlib import Path
 from urllib.parse import unquote
 
 AUTH_TOKEN_REASON = (
@@ -207,8 +209,9 @@ def launch_tool(name) -> bool:
     return _tool_tail(name) == LAUNCH_TOOL
 
 
-def is_child_thread() -> bool:
-    return unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip().startswith(CHILD_THREAD_PREFIXES)
+def child_thread_id() -> str | None:
+    thread = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
+    return thread if thread.startswith(CHILD_THREAD_PREFIXES) else None
 
 
 def group_reason(args) -> str | None:
@@ -232,7 +235,7 @@ def tool_call_reason(name, args) -> str | None:
         return organize_reason(args)
     if group_tool(name):
         return group_reason(args)
-    if watch_tool(name) and is_child_thread():
+    if watch_tool(name) and child_thread_id():
         return CHILD_WATCH_REASON
     if launch_tool(name):
         return launch_reason(args)
@@ -574,7 +577,7 @@ def scan_organize_code(code: str) -> str | None:
         action = CODE_ACTION.search(_balanced_js(clean, call.end() - 1))
         if action and action.group(1).lower() in UNGROUP_ACTIONS:
             return UNGROUP_REASON
-    if is_child_thread() and WATCH_CALL.search(masked):
+    if child_thread_id() and WATCH_CALL.search(masked):
         return CHILD_WATCH_REASON
     for call in LAUNCH_CALL.finditer(masked):
         if reason := _js_launch_reason(_balanced_js(clean, call.end() - 1)):
@@ -1023,7 +1026,7 @@ def scan_string(key: str, text: str, cwd: str | None) -> str | None:
 def check_tool_name(name: str) -> str | None:
     if name == "schedule":
         return SCHEDULE_REASON
-    if watch_tool(name) and is_child_thread():
+    if watch_tool(name) and child_thread_id():
         return CHILD_WATCH_REASON
     if ruleset_tool(name):
         return RULESET_REASON
@@ -1123,13 +1126,35 @@ def emit(contract: str, reason: str | None) -> None:
         }}))
 
 
+def worker_reason(*, compacted: bool = False) -> str | None:
+    worker = child_thread_id()
+    if not worker:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/swarm/scripts"))
+    try:
+        from worker_guard import record
+
+        return record(worker, compacted=compacted)
+    except (ImportError, OSError):
+        return None
+    finally:
+        sys.path.pop(0)
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict):
             return 0
         contract, tool, args, cwd = parse(payload)
-        reason = None if os.environ.get("JSTACK_HUMAN_BREAK_GLASS") == "1" else evaluate(tool, args, cwd)
+        reason = None
+        if os.environ.get("JSTACK_HUMAN_BREAK_GLASS") != "1":
+            if not tool and payload.get("hook_event_name") == "PostCompact":
+                worker_reason(compacted=True)
+                return 0
+            reason = evaluate(tool, args, cwd)
+            if tool and not reason:
+                reason = worker_reason()
     except Exception:
         return 0
     emit(contract, reason)
