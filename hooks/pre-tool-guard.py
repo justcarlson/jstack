@@ -147,6 +147,7 @@ LAUNCH_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_launch[\"'`\]\s]*\(")
 CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
 CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
 CODE_ENVIRONMENT_ID = re.compile(r"""["'`]?environmentId["'`]?\s*:\s*(?!null\b|undefined\b|["'`]{2})\S""")
+CODE_WORKSPACE_STRATEGY = re.compile(r"""["'`]?workspaceStrategy["'`]?\s*:\s*\{""")
 CODE_WORKTREE_TYPE = re.compile(r"""["'`]?type["'`]?\s*:\s*["'`]worktree["'`]""", re.IGNORECASE)
 CODE_BASE_REF = re.compile(r"""["'`]?baseRef["'`]?\s*:\s*(["'`])(.*?)\1""")
 
@@ -308,10 +309,14 @@ def scan_organize_code(code: str) -> str | None:
         return CHILD_WATCH_REASON
     for call in LAUNCH_CALL.finditer(code):
         window = _balanced(code, call.end() - 1)
-        if not CODE_WORKTREE_TYPE.search(window):
+        ws_match = CODE_WORKSPACE_STRATEGY.search(window)
+        if not ws_match:
             continue
-        base_ref = CODE_BASE_REF.search(window)
-        if not base_ref and "baseRef" in window:
+        ws_obj = _balanced(window, ws_match.end() - 1)
+        if not CODE_WORKTREE_TYPE.search(ws_obj):
+            continue
+        base_ref = CODE_BASE_REF.search(ws_obj)
+        if not base_ref and "baseRef" in ws_obj:
             continue
         if not base_ref or not base_ref.group(2).strip():
             return WORKTREE_BASE_REF_REASON

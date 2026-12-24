@@ -98,6 +98,7 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "council",
         (
+            "explicit-only: run `council` only when the user explicitly asks",
             "cap: 2 rounds",
         ),
     ),
@@ -110,12 +111,30 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "leaving-pr-comments",
         (
-            "if your harness does not expose",
+            "prefix every agent-authored comment",
+            "if the harness does not expose a model name",
         ),
     ),
 )
 ENFORCEMENT_COVERAGES = frozenset({"validator", "script", "hook + prose", "judgment"})
 ENFORCER_FILE_EXTS = (".py", ".ts", ".sh", ".json", ".yml", ".yaml", ".md")
+REQUIRED_SKILL_INVARIANTS: tuple[tuple[str, str], ...] = (
+    ("Never merge with `--admin`", "hooks/pre-tool-guard.py"),
+    ("Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.py"),
+    ("Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.py"),
+    ("Worktree `t3_thread_launch` supplies `baseRef`", "hooks/pre-tool-guard.py"),
+    ("Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`)", "hooks/pre-tool-guard.py"),
+    ("Single canonical owner and reference byte ratchet", "scripts/validate_skills.py"),
+    ("Liveness `checked` requires completed nonempty search", "skills/model-protocol/scripts/spec-lock.py"),
+    ("Distill cuts must not grow `slop_signals`", "skills/distill/scripts/distill-metrics.py"),
+    ("Keep `.climb/` and `holdout.pin_files` untracked", "skills/hill-climb/scripts/climb.py"),
+    ("No secrets in `~/.config/hindsight/sources.json`", "skills/hindsight/scripts/hindsight-discover"),
+    ("No secrets or dangling aliases in `rig.json`", "skills/jstack-setup/scripts/jstack-rig.py"),
+    ("Disjoint wave scopes and brief token cap", "skills/epic/scripts/epic-state.py"),
+    ("Proof packet, guard replay, mutation, and test-bar checks", "skills/prove/scripts/proof-pack.py"),
+    ("PR body shape and `## Review ledger` schema", "skills/pr/scripts/check-pr-body.py"),
+    ("Review bot and CI readiness without duplicate watchers", "skills/babysit-pr/scripts/pr-wait"),
+)
 NON_SCRIPT_NAMES = frozenset({"README.md", "package.json", "__init__.py"})
 
 
@@ -446,8 +465,28 @@ def _check_enforcer_paths(root: Path, label: str, enforcer: str, *, allow_judgme
     return [f"{ENFORCEMENT}: row {label[:50]!r} names {path}, which does not exist" for path in paths if not (root / path).exists()]
 
 
+def _check_skill_enforcers(root: Path, skill_rows: list[list[str]]) -> list[str]:
+    errors: list[str] = []
+    seen: dict[str, str] = {}
+    for row in skill_rows:
+        invariant, enforcer = row[0], row[1]
+        coverage = row[2] if len(row) >= 3 else ""
+        if invariant in seen:
+            errors.append(f"{ENFORCEMENT}: duplicate skill invariant {invariant[:50]!r}")
+        seen[invariant] = enforcer
+        if coverage not in ENFORCEMENT_COVERAGES:
+            errors.append(f"{ENFORCEMENT}: skill row {invariant[:50]!r} has invalid coverage {coverage!r}")
+        errors += _check_enforcer_paths(root, invariant, enforcer, allow_judgment=(coverage == "judgment"))
+    for req_inv, req_path in REQUIRED_SKILL_INVARIANTS:
+        if req_inv not in seen:
+            errors.append(f"{ENFORCEMENT}: missing required skill invariant {req_inv!r}")
+        elif req_path not in BACKTICK.findall(seen[req_inv]):
+            errors.append(f"{ENFORCEMENT}: skill invariant {req_inv!r} must name `{req_path}`")
+    return errors
+
+
 def check_enforcement(root: Path) -> list[str]:
-    """Every always-on bullet and skill enforcer row maps to an existing enforcer path or `judgment`."""
+    """Every always-on bullet and required skill invariant maps to an existing enforcer path or `judgment`."""
     rules = root / "rules" / "AGENTS.md"
     if not rules.is_file():
         return []
@@ -463,19 +502,7 @@ def check_enforcement(root: Path) -> list[str]:
         if not any(b.startswith(rule) for b in bullets):
             errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} matches no rules/AGENTS.md bullet")
         errors += _check_enforcer_paths(root, rule, enforcer)
-    if not skill_rows:
-        errors.append(f"{ENFORCEMENT}: missing ## Skill enforcers table rows")
-    seen_invariants: set[str] = set()
-    for row in skill_rows:
-        invariant, enforcer = row[0], row[1]
-        coverage = row[2] if len(row) >= 3 else ""
-        if invariant in seen_invariants:
-            errors.append(f"{ENFORCEMENT}: duplicate skill invariant {invariant[:50]!r}")
-        seen_invariants.add(invariant)
-        if coverage not in ENFORCEMENT_COVERAGES:
-            errors.append(f"{ENFORCEMENT}: skill row {invariant[:50]!r} has invalid coverage {coverage!r}")
-        errors += _check_enforcer_paths(root, invariant, enforcer, allow_judgment=(coverage == "judgment"))
-    return errors
+    return errors + _check_skill_enforcers(root, skill_rows)
 
 
 # The version every release manifest must share. plugin.json at the repo root is the reference.

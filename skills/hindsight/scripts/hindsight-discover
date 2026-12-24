@@ -94,9 +94,9 @@ SECRET_VALUE_RE = re.compile(
 
 
 def redact_secrets(value: object) -> object:
-    """Scrub secret-like substrings from every string in output structures."""
+    """Replace any string containing a secret-like pattern so bodies (e.g. PEM) never leak."""
     if isinstance(value, str):
-        return SECRET_VALUE_RE.sub("<redacted>", value)
+        return "<redacted>" if SECRET_VALUE_RE.search(value) else value
     if isinstance(value, dict):
         return {redact_secrets(k): redact_secrets(v) for k, v in value.items()}
     if isinstance(value, list):
