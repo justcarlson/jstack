@@ -147,9 +147,6 @@ LAUNCH_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_launch[\"'`\]\s]*\(")
 CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
 CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
 CODE_ENVIRONMENT_ID = re.compile(r"""["'`]?environmentId["'`]?\s*:\s*(?!null\b|undefined\b|["'`]{2})\S""")
-CODE_WORKSPACE_STRATEGY = re.compile(r"""["'`]?workspaceStrategy["'`]?\s*:\s*\{""")
-CODE_WORKTREE_TYPE = re.compile(r"""["'`]?type["'`]?\s*:\s*["'`]worktree["'`]""", re.IGNORECASE)
-CODE_BASE_REF = re.compile(r"""["'`]?baseRef["'`]?\s*:\s*(["'`])(.*?)\1""")
 
 RULESET_MUTATION = re.compile(r"(?:create|update|delete)(?:RepositoryRuleset|BranchProtectionRule)", re.IGNORECASE)
 RULESET_URL = re.compile(r"/(?:rulesets?|branches/[^/\s'\"]+/protection)(?:[/?\s'\"]|$)", re.IGNORECASE)
@@ -275,23 +272,96 @@ def organize_reason(args) -> str | None:
     return organize_verdict(unquote(str(flat.get("threadid") or "")).strip(), bool(flat.get("environmentid")))
 
 
-def _balanced(code: str, start: int) -> str:
-    depth = 0
-    end = min(len(code), start + 4000)
-    for index in range(start, end):
-        if code[index] in "([{":
+def _js_string_end(code: str, start: int) -> int:
+    """Index after the closing quote of a JS string literal starting at `start`."""
+    quote, i = code[start], start + 1
+    while i < len(code):
+        if code[i] == "\\":
+            i += 2
+        elif code[i] == quote:
+            return i + 1
+        else:
+            i += 1
+    return len(code)
+
+
+def _balanced_js(code: str, start: int) -> str:
+    """Balanced (), [] or {} slice from `start`, skipping JS string literals."""
+    depth, i, end = 0, start, min(len(code), start + 4000)
+    while i < end:
+        ch = code[i]
+        if ch in "\"'`":
+            i = _js_string_end(code, i)
+            continue
+        if ch in "([{":
             depth += 1
-        elif code[index] in ")]}":
+        elif ch in ")]}":
             depth -= 1
             if depth <= 0:
-                return code[start : index + 1]
+                return code[start : i + 1]
+        i += 1
     return code[start:end]
+
+
+def _js_top_prop(obj: str, want: str) -> tuple[bool, str]:
+    """(found, value_slice) for a top-level property of a JS `{...}` literal, ignoring string contents."""
+    depth, i, want_low = 0, 0, want.lower()
+    while i < len(obj):
+        ch = obj[i]
+        if ch in "\"'`":
+            end = _js_string_end(obj, i)
+            if depth == 1:
+                key = obj[i + 1 : end - 1].lower()
+                rest = obj[end:].lstrip()
+                if key == want_low and rest.startswith(":"):
+                    return True, rest[1:].lstrip()
+            i = end
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 1 and (ch.isalpha() or ch == "_"):
+            j = i + 1
+            while j < len(obj) and (obj[j].isalnum() or obj[j] == "_"):
+                j += 1
+            rest = obj[j:].lstrip()
+            if obj[i:j].lower() == want_low and rest.startswith(":"):
+                return True, rest[1:].lstrip()
+            i = j
+            continue
+        i += 1
+    return False, ""
+
+
+def _js_launch_reason(call_window: str) -> str | None:
+    brace = call_window.find("{")
+    if brace < 0:
+        return None
+    arg_obj = _balanced_js(call_window, brace)
+    found_ws, ws_rest = _js_top_prop(arg_obj, "workspaceStrategy")
+    if not found_ws or not ws_rest.startswith("{"):
+        return None
+    ws_obj = _balanced_js(ws_rest, 0)
+    found_type, type_rest = _js_top_prop(ws_obj, "type")
+    if not found_type or not type_rest or type_rest[0] not in "\"'`":
+        return None
+    ws_type = type_rest[1 : _js_string_end(type_rest, 0) - 1].strip().lower()
+    if ws_type != "worktree":
+        return None
+    found_ref, ref_rest = _js_top_prop(ws_obj, "baseRef")
+    if not found_ref:
+        return WORKTREE_BASE_REF_REASON
+    if ref_rest and ref_rest[0] in "\"'`":
+        val = ref_rest[1 : _js_string_end(ref_rest, 0) - 1].strip()
+        return WORKTREE_BASE_REF_REASON if not val else None
+    return WORKTREE_BASE_REF_REASON if ref_rest.startswith(("null", "undefined")) else None
 
 
 def scan_organize_code(code: str) -> str | None:
     """Literal guarded T3 calls in a program. Dynamic arguments pass."""
     for call in ORGANIZE_CALL.finditer(code):
-        window = _balanced(code, call.end() - 1)
+        window = _balanced_js(code, call.end() - 1)
         action = CODE_ACTION.search(window)
         if not action or action.group(1).lower() not in SETTLE_ACTIONS:
             continue
@@ -302,24 +372,14 @@ def scan_organize_code(code: str) -> str | None:
         if reason:
             return reason
     for call in GROUP_CALL.finditer(code):
-        action = CODE_ACTION.search(_balanced(code, call.end() - 1))
+        action = CODE_ACTION.search(_balanced_js(code, call.end() - 1))
         if action and action.group(1).lower() in UNGROUP_ACTIONS:
             return UNGROUP_REASON
     if is_child_thread() and WATCH_CALL.search(code):
         return CHILD_WATCH_REASON
     for call in LAUNCH_CALL.finditer(code):
-        window = _balanced(code, call.end() - 1)
-        ws_match = CODE_WORKSPACE_STRATEGY.search(window)
-        if not ws_match:
-            continue
-        ws_obj = _balanced(window, ws_match.end() - 1)
-        if not CODE_WORKTREE_TYPE.search(ws_obj):
-            continue
-        base_ref = CODE_BASE_REF.search(ws_obj)
-        if not base_ref and "baseRef" in ws_obj:
-            continue
-        if not base_ref or not base_ref.group(2).strip():
-            return WORKTREE_BASE_REF_REASON
+        if reason := _js_launch_reason(_balanced_js(code, call.end() - 1)):
+            return reason
     return None
 
 

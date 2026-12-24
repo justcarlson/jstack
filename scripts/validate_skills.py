@@ -99,6 +99,8 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "council",
         (
             "explicit-only: run `council` only when the user explicitly asks",
+            "bring in your configured council delegates",
+            "`<= 6/10` for missing/stale/mocked proof",
             "cap: 2 rounds",
         ),
     ),

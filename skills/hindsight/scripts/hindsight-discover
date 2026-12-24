@@ -88,8 +88,8 @@ EXIT_TAINTED = 3
 EXIT_OUT_OF_WINDOW = 4
 SECRET_VALUE_RE = re.compile(
     r"(?:^|\b)(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
-    r"|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/=-]{12,}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
 
 
@@ -497,6 +497,9 @@ def discover(args: argparse.Namespace, home: Path, cfg: dict | None, cfg_path: P
             custom_all[key] = pat
     custom_out: dict = {}
     for key, pat in sorted(custom_all.items()):
+        if SECRET_VALUE_RE.search(pat):
+            custom_out[key] = {"glob": "<redacted>", "session_files": 0, "earliest_utc": None, "latest_utc": None, "_mtimes": (None, None)}
+            continue
         files = find_files(home, pat, excludes, window=window)
         lo, hi = span(files)
         custom_out[key] = {
