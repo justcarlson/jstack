@@ -49,6 +49,7 @@ import re
 import shlex
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from urllib.parse import unquote
 
 AUTH_TOKEN_REASON = (
@@ -60,7 +61,7 @@ RULESET_REASON = (
     "the GitHub settings."
 )
 PUSH_REASON = (
-    "Pushing to main or master is blocked by the jstack guard. Push a feature branch and open a PR."
+    "This push can update main or master. For an authorized PR, target only its feature branch."
 )
 SCHEDULE_REASON = (
     "The native schedule tool keeps the turn running. Use T3 schedule_task for a long wait or "
@@ -410,11 +411,16 @@ def scan_http(args: list[str]) -> str | None:
     return None
 
 
-def push_destination(refspec: str, branch: str) -> str:
+def targets_default(refspec: str, branch: str) -> bool:
     spec = refspec.lstrip("+")
+    if spec == ":":  # Update all matching branches.
+        return True
     dest = spec.split(":", 1)[1] if ":" in spec else spec
-    dest = dest.removeprefix("refs/heads/")
-    return branch if dest == "HEAD" else dest
+    if dest == "HEAD":
+        return branch in DEFAULT_BRANCHES
+    if not dest.startswith("refs/"):
+        dest = "refs/heads/" + dest
+    return any(fnmatchcase("refs/heads/" + name, dest) for name in DEFAULT_BRANCHES)
 
 
 def scan_git(args: list[str], cwd: str | None) -> str | None:
@@ -434,6 +440,8 @@ def scan_git(args: list[str], cwd: str | None) -> str | None:
         position += 1
         if arg in ("-o", "--push-option", "--receive-pack", "--exec"):
             position += 1
+        elif arg in ("--all", "--branches", "--mirror"):
+            return PUSH_REASON
         elif arg == "--repo" or arg.startswith("--repo="):
             remote_flag = True
             position += arg == "--repo"
@@ -446,10 +454,7 @@ def scan_git(args: list[str], cwd: str | None) -> str | None:
         branch = current_branch(cwd)
     if not refspecs:
         return PUSH_REASON if branch in DEFAULT_BRANCHES and "--tags" not in args else None
-    for refspec in refspecs:
-        if push_destination(refspec, branch) in DEFAULT_BRANCHES:
-            return PUSH_REASON
-    return None
+    return PUSH_REASON if any(targets_default(ref, branch) for ref in refspecs) else None
 
 
 def strip_heredocs(command: str) -> tuple[str, list[str]]:

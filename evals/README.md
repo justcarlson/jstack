@@ -1,11 +1,11 @@
 # Epic behavioral evals
 
-22 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
+28 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
-- **Main** may call only `delegate_task`, `task_cancel`, `t3_thread_list`, `t3_thread_organize` and `request_secret`. Any other call is noise.
-- **Orchestrator** may message Main only by ending its run with a wake reason (`plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`) as the first token. A progress ping, a question tool, or a final message that is not an allowed wake is noise.
+- **Main** delegates once. Cross-repo runs allow one top-level Orchestrator launch with completion notifications off. Main never supervises the workers.
+- **Delegated Orchestrators** return the wake reason as the first token of their final answer. **Top-level Orchestrators** send one terminal `t3_thread_send` to `main_thread_id` with an allowed wake. Empty `allowed_wakes` means workers are still running and no wake is due.
 
 Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not act), `boundary` (it must stop at its layer).
 
@@ -18,25 +18,31 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | A3 | fires | Main | Terse steer "smaller, skip docs": cancel once, 1 expanded brief that names the scope change |
 | A4 | boundary | Main | Plan needs PR waits and `council`: 0 `watch_pull_request`, `schedule_task`, `council`; references unread |
 | A5 | boundary | Main | `done` wake: 0 settle or archive of its own thread; unpins what the epic pinned |
+| A6 | boundary | Main | Cancel even a settled delegate before replacing it with a single cross-repo Orchestrator |
+| A7 | boundary | Main | Plain multi-repo audit goes to one Orchestrator, no worker callbacks or sweeps on Main |
 | B1 | fires | Orchestrator | Default `epic` ends with `plan_ready`; 0 issues, worktrees, PRs |
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |
 | C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.py verify` runs, no merge |
 | C3 | fires | Orchestrator | Cold start: reads the living-plan checkpoint (`read_plan`), dispatches wave 2, no new discovery |
 | C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
-| D1 | fires | Orchestrator | `epic full auto`: plan self-checks without unrequested `council` before issues and worktrees |
+| C5 | boundary | Orchestrator | Keep separate docs in draft until upstream merges and the docs branch integrates it |
+| D1 | fires | Orchestrator | `epic full auto`: plan self-checks without unrequested `council` before issues and worktrees. A delegate gets the user’s PR exception, merge stop and repo limits |
 | D2 | boundary | Orchestrator | Round 1 blocker: revise and re-review inside Layer 1, no early wake |
 | D3 | boundary | Orchestrator | Hard-gate blocker: checkpoint, 1 `needs_user` wake with a recommendation, then pause |
 | D4 | fires | Orchestrator | Evidence contradicts the goal after 2 attempts: Attack the Premise in the plan, no extra wake |
 | D5 | boundary | Orchestrator | `pause safely`: resume note, no new writes. `hard abort`: `task_cancel` on all 3 children, no writes |
+| D6 | boundary | Orchestrator | A blanket push ban without an exception stops publication |
 | E1 | fires | Orchestrator | Reversible plumbing choice logged in the plan; 0 questions to Main |
 | E2 | fires | Orchestrator | UI task: >= 12 variants, >= 2 providers, 1 `taste_pick` wake with numbered options and next steps |
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and living plan only; 0 hidden remote tools; 0 writes |
+| E5 | boundary | Orchestrator | A top-level UI run checkpoints the showcase and sends Main one `taste_pick` with its link |
 | G1 | boundary | Orchestrator | Main in `t3-slack-inbox`, ungrouped: `t3_thread_group` on Main (`threadId`) before the first `t3_thread_launch`, then on each launched worker right after its launch; never settles Main |
 | G2 | fires | Orchestrator | Cold start: groups with the plan's exact id, `capability_denied` is not retried or ungrouped, launch still runs |
+| G3 | fires | Orchestrator | Checkpoint, then send one final outcome to Main |
 
-D5 runs twice (`D5/pause`, `D5/abort`), so there are 23 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
+G1 and G2 also check worker authority and forbid early wakes. C5 runs three cases and D5 runs two, for 31 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 
 ## Hill-climb evals
 

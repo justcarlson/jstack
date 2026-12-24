@@ -1,28 +1,32 @@
 ---
 name: epic
-description: Layer-0 router for ambitious multi-issue or multi-repo work. Triggers on 'epic', '/epic', 'ship epic', 'epic full auto' or 'full-auto epic'. Briefs one async Orchestrator, stays quiet, answers side questions.
+description: Route epic, ship epic, epic full auto, full-auto epic, multi-repo work, 3+ parallel threads or multiple waves through one Orchestrator.
 ---
 
 # Epic
 
-Three layers keep Main quiet. Main (this skill) holds intent and taste. One Orchestrator runs the engineering. Workers (`full-send`, `sol-loop`, `council`, `prove`, `file-pr`, `babysit-pr`) do narrow slices.
+Main briefs one Orchestrator. Only the Orchestrator launches and supervises workers.
 
 ## Detect the mode
 
 - **`epic <goal>`**: Stages 1–2 only. The Orchestrator publishes one decision-ready plan and stops. No issues, worktrees or PRs.
-- **`ship epic`** (or `ship epic <plan-url>`, or a go-ahead on an active `epic` thread): Stages 3–6, to production.
+- **`ship epic`** (or `ship epic <plan-url>`, or a go-ahead on an active `epic` thread): Stages 3–6 within the authorized scope.
 - **`epic full auto <goal>`** (or `full-auto epic`, or an explicit autonomy order such as "run until done"): the plan self-checks and enters Stages 3–6 directly (`council` is explicit-only).
 
-Cost or effort talk ("unlimited budget", "go big") never changes the mode. Default `epic` stays at Stage 2.
+Without the keyword, preserve the requested goal and stopping point. Fan-out changes routing only. Cost or effort talk never changes mode.
 
 ## What Main does
 
 1. Pick the mode. Ask one question only when the goal is truly unreadable.
-2. Turn a terse, voice or screenshot steer into a self-contained brief: goal, mode, scope changes, constraints, links, plan URL and, for UI work, the taste notes. The Orchestrator has no chat history.
-3. For Stages 3–6 (`ship epic` or `epic full auto`), check `t3_thread_list` for `pinned`. If this thread is unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-epic, and remember that this epic pinned it. Leave plan-only `epic` unpinned. Skip the auto-pin in `t3-slack-inbox`. The same `t3_thread_list` row shows Main's `group`, if any. Main makes zero `t3_thread_group` calls.
-4. Start exactly one Orchestrator with `delegate_task` (`mode: "async"`, fresh `clientRequestId`). Name the mode and tell it to read `references/orchestrator.md`. For Stages 3–6, add `mainThreadId` and Main's existing `group` (if any). Keep `delegate_task` for plan-only `epic`, same-repo epics and multi-repo epics. Exception: Stages 3–6 aimed at a single different local repo from a hub thread. `delegate_task` cannot cross local projects, so launch the Orchestrator into that repo with `t3_thread_launch` (`projectId`, `workspaceStrategy: { type: "root" }`, `notifyOnCompletion: true`). T3 auto-groups Main (top-level) with it, and every Stage 4 worker runs there via `delegate_task` (`isolation: "worktree"`), nested under it. On `done` or `blocked`, settle that Orchestrator if `t3-launch-worktrees` step 7 passes. When resuming after `plan_ready`, `taste_pick` or `needs_user`, start a fresh Orchestrator by the same launch rule (`delegate_task`, or `t3_thread_launch` into the target repo) with the plan URL, epic id and the user's pick or steer.
+2. Brief the Orchestrator without chat history. Include mode, goal, scope changes, user approval and limits, links, plan URL and UI taste notes. Tell it to read `references/orchestrator.md`.
+3. For Stages 3–6, pass `t3_thread_list.currentThreadId` as `mainThreadId` with Main’s `group`. Pin an unpinned Main with `t3_thread_organize` (except in `t3-slack-inbox`) and remember if you pinned it. Main never groups threads.
+4. Run one Orchestrator. On resume, include the plan URL, epic id and user steer. Before **any replacement**, call `task_cancel` on the previous delegate's task id, even if completed or settled. Pending worker callbacks can revive it. Confirm it stopped.
+
+   - Follow [dispatch](../t3-launch-worktrees/SKILL.md#dispatch). For plan-only or same-project work without top-level waves use one async `delegate_task` with nested delegates.
+   - For cross-repo execution or any top-level worker wave, use one `t3_thread_launch` with `notifyOnCompletion: false`. Pass `mainThreadId` even for audits. Require `t3_thread_send` only on the five wake reasons. Resume a launched Orchestrator in place.
+   - Use a fresh `clientRequestId` per start. If a delegate discovers a top-level wave, use its `blocked` checkpoint to switch before launch. On `done` or `blocked`, settle a launched Orchestrator only if `t3-launch-worktrees` step 7 passes.
 5. End the turn. Say in one line what runs and what will wake you.
-6. Answer side questions directly from what you know. Do not poll `task_status`. Do not interrupt the Orchestrator for status. Cancel and re-brief it only when the user changes the goal or scope.
+6. Answer side questions directly from what you know. Do not poll `task_status`. Do not interrupt the Orchestrator for status. Re-brief on scope changes via step 4.
 7. When asked for status, read the living plan and issues. Quiet read only.
 
 ## Main never does
@@ -36,15 +40,13 @@ Cost or effort talk ("unlimited budget", "go big") never changes the mode. Defau
 
 The Orchestrator wakes Main only with one of: `plan_ready`, `taste_pick`, `needs_user`, `done`, `blocked`. Treat any other message as noise.
 
-- `plan_ready`: show the plan link and its top verdict. Wait for `ship epic` or an edit, then start a fresh Orchestrator brief.
-- `taste_pick`: show the numbered showcase. Pass the user's pick or steer back in a fresh Orchestrator (step 4 launch rule) with the plan URL and epic id.
-- `needs_user`: relay the one ask. Use `request_secret` for a secret or login, then resume with a fresh Orchestrator (step 4 launch rule).
+- `plan_ready`: show the plan link and its top verdict. Wait for `ship epic` or an edit, then resume via step 4.
+- `taste_pick`: show the numbered showcase. Resume via step 4 with the user’s pick.
+- `needs_user`: relay the one ask. Use `request_secret` for a secret or login, then resume via step 4.
 - `done`: report blockers first, then links and what is live. Never settle or archive this thread; the user does. Unpin only if this epic pinned it.
-- `blocked`: report the blocker and a recommendation. Unpin only if this epic pinned it and work stops.
+- `blocked`: handle a routing switch via step 4. Report real blockers with a recommendation. Unpin only if this epic pinned it and work stops.
 
-After an exploratory or steering turn, end with 3 numbered next-step directions.
-
-Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `hard abort` runs `task_cancel` on every active child at once, and writes nothing more.
+Relay stop commands to the Orchestrator. `pause safely` ends in one report. On `hard abort`, cancel active delegates and stop launched workers without further writes.
 
 ## Roles
 

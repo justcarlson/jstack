@@ -3,9 +3,9 @@
   "caps": {
     "description_bytes": 250,
     "body_bytes": 6144,
-    "total_description_bytes": 4156,
-    "total_body_bytes": 120544,
-    "rules_bytes": 1689
+    "total_description_bytes": 4083,
+    "total_body_bytes": 119670,
+    "rules_bytes": 1636
   },
   "grandfathered": {}
 }

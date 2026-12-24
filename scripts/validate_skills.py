@@ -16,6 +16,7 @@ Checks:
 - description, body and rules sizes stay within size-budget.json, and total
   description, body and rules bytes stay at their ratchets;
 - no skill duplicates canonical boilerplate owned by another skill;
+- delivery workflows link the authority, draft and worker brief contracts they use;
 - no dead references under skills/*/references/ or unwired scripts under skills/*/scripts/;
 - each principles card stays small, keeps its shape and is linked once from the index;
 - every rules/AGENTS.md bullet has a row in ENFORCEMENT.md that names an
@@ -541,9 +542,33 @@ def check_duplicate_boilerplate(root: Path) -> list[str]:
     return errors
 
 
+def check_delivery_links(root: Path) -> list[str]:
+    """Keep the dispatch and publication contracts reachable from each caller."""
+    orchestrators = ("epic/references/orchestrator.md", "swarm/references/orchestrator.md")
+    contracts = {
+        ("t3-launch-worktrees", "Dispatch"): ("epic/SKILL.md", "swarm/SKILL.md", *orchestrators),
+        ("t3-launch-worktrees", "Worker briefs"): orchestrators,
+        ("file-pr", "Authority"): (*orchestrators, "full-send/SKILL.md", "takeover/SKILL.md"),
+        ("file-pr", "Review readiness"): (*orchestrators, "full-send/SKILL.md", "babysit-pr/SKILL.md"),
+    }
+    errors = []
+    for (owner, heading), callers in contracts.items():
+        doc = root / "skills" / owner / "SKILL.md"
+        if not doc.is_file() or f"## {heading}" not in strip_code(doc.read_text()).splitlines():
+            errors.append(f"skills/{owner}/SKILL.md: missing contract heading {heading!r}")
+        anchor = heading.lower().replace(" ", "-")
+        for caller in callers:
+            path = root / "skills" / caller
+            target = "../" * caller.count("/") + f"{owner}/SKILL.md#{anchor}"
+            text = strip_code(path.read_text()) if path.is_file() else ""
+            if target not in LINK.findall(text) + REFDEF.findall(text):
+                errors.append(f"skills/{caller}: missing contract link to {target}")
+    return errors
+
+
 def check_wiring(root: Path, deps: dict[str, tuple[str, ...]], readme: str, ci_text: str) -> list[str]:
     """Fail on dead reference docs, unwired scripts, or unwired protocol skill gates."""
-    errors: list[str] = []
+    errors = check_delivery_links(root)
     for d in skill_dirs(root):
         md_text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(d.rglob("*.md")))
         refs = d / "references"

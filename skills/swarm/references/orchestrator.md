@@ -30,12 +30,12 @@ Use for codebase audits, log/telemetry digs, doc comparisons or broad discovery 
 
 Use when the goal splits into disjoint, non-overlapping code slices (`isolation: "worktree"`).
 
-1. Partition work into disjoint file scopes. Keep cohesive work in one PR. Serialize shared-file dependencies.
+1. Check [PR authority](../../file-pr/SKILL.md#authority). Partition work into disjoint file scopes. Keep cohesive work in one PR. Serialize shared-file dependencies.
 2. Launch parallel `swarm_worker` leaves in isolated worktrees. Set `JSTACK_ALLOWED_GLOBS` (comma-separated) for each scope. Collect targeted check results and artifacts with the diffs.
 3. **Integration.** Have a worker combine the slices and apply [prove](../../prove/SKILL.md) to the integrated PR head. Inspect the packet and a real artifact. Reuse current proof and green CI. Run affected checks and `proof-pack.py verify` only for a new head or missing or stale proof.
-4. **Review.** Open the PR once targeted checks pass so CI, GitHub Codex Review and slow proof can overlap. Require cross-family [sol-loop](../../sol-loop/SKILL.md) for high-risk diffs. Skip local review on low-risk PRs. Run [council](../../council/SKILL.md) only on explicit request.
-5. Pipeline follow-up waves. While the current PR waits on CI (`watch_pull_request` or `pr-wait`), immediately launch the next disjoint wave of `swarm_worker` leaves in isolated worktrees, stacked on the open PR when dependent or from `origin/main` when independent, instead of idling; use stacked squash merge (`pull_request_merge` with `stack: true`) where supported.
-6. Ship through [full-send](../../full-send/SKILL.md)'s merge gate, [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (or hand back the verified diff/PR if the brief asked not to merge). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
+4. **Review.** For local-only work, return the proved diff. Otherwise apply [review readiness](../../file-pr/SKILL.md#review-readiness) after targeted checks. Require cross-family [sol-loop](../../sol-loop/SKILL.md) for high-risk diffs. Skip local review on low-risk PRs. Run [council](../../council/SKILL.md) only on explicit request.
+5. Pipeline follow-up waves. While the current PR waits on CI (`watch_pull_request` or `pr-wait`), immediately launch the next disjoint wave of `swarm_worker` leaves in isolated worktrees, stacked on the open PR when dependent or from `origin/main` when independent, instead of idling; use stacked squash merge (`pull_request_merge` with `stack: true`) only when authorized and supported.
+6. Ship through [full-send](../../full-send/SKILL.md)'s merge gate, [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (hand back the ready PR without merge authority). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
 
 ### 3. Adversarial Refutation Swarm
 
@@ -55,7 +55,7 @@ Use for a hard or ambiguous slice where one attempt may take a weak path (not fo
 
 ## Layer-2 leaf rules (strict)
 
-Put these rules in every worker brief:
+Use [worker briefs](../../t3-launch-worktrees/SKILL.md#worker-briefs) for every write. Include these rules:
 
 - **No subagents:** leaves never invoke `delegate_task`, subagents, `t3_thread_launch` or `create_threads`.
 - **No messages to Main:** leaves return results only to Layer 1.
@@ -64,16 +64,9 @@ Put these rules in every worker brief:
 
 ## Thread groups (lazy)
 
-Groups are cosmetic. Touch none for swarms that use only `delegate_task` (children already nest under Layer 1, and a 1-member group hides Main's badges).
+Use `delegate_task` for same-project and linked remote workers. If a delegate discovers a [top-level dispatch](../../t3-launch-worktrees/SKILL.md#dispatch), return `blocked` with the routing change before launching anything. Only a top-level Orchestrator launches other local workers with `t3_thread_launch` and `notifyOnCompletion: true`.
 
-`delegate_task` runs in your own project (or, with `target.environmentId`, a linked remote). Use it for same-repo workers: it wakes you with no `t3_thread_wait` polling. For another local repo, use `t3_thread_launch` with `notifyOnCompletion: true`; never loop `t3_thread_wait` on `timedOut: true` without `next`.
-
-T3 passes a group on through `t3_thread_launch` only for top-level callers; subagents do not inherit it, and self-grouping does not change that. Only right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (following [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md)):
-
-1. Resolve one `{ id, name }` group (reuse Main's `group` if passed, else mint a UUID and a name <= 80 chars like `Swarm: <short goal>`).
-2. As a subagent Layer 1, call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` right after each `t3_thread_launch`. A top-level Layer 1 inherits Main's group.
-3. If `mainThreadId` is ungrouped, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once. Never archive or settle Main.
-4. On any `t3_thread_group` error, skip it and continue ungrouped. Never `ungroup` or move threads out. Settle only top-level worker `threadId`s this run launched, after merge and a clean `t3_thread_read`.
+Skip groups for delegate-only work. Before the first top-level worker, use Main’s group or mint a UUID and name up to 80 characters. Group an ungrouped Main once. Follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, errors and settlement. Never archive or settle Main.
 
 ## Autonomy boundary and stops
 
@@ -91,9 +84,9 @@ Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protecti
 
 ## The 4 wake reasons
 
-Wake Main only by ending your run with the wake reason as the first token:
+Start the report with the wake reason. A delegate returns it as its final message. A top-level Orchestrator sends it once via `t3_thread_send` to `mainThreadId`. End intermediate turns locally. Never send progress or worker exits.
 
 1. `plan_ready`: (`swarm plan` only) track split, topology, scopes and worker batch plan ready for approval.
 2. `needs_user`: one clear ask for one of the 4 `full-send` gates (recommendation first).
 3. `done`: blockers first, then verified synthesis (with dump paths) or merged PRs, SHAs and live proof.
-4. `blocked`: unrecoverable blocker after retry/alternative, with a clear recommendation.
+4. `blocked`: routing switch or unrecoverable blocker with a recommendation.
