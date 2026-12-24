@@ -19,17 +19,9 @@ Workers get one lane each, so changes stay orthogonal. Fan out parallel rung wor
 3. **Simplification/Pruning.** Delete code. Keep the metric.
 4. **Reflective Crossover.** Combine two frontier parents. Read both diffs and their ledger reasons first.
 
-### Parent score (UCB)
+### Parent selection
 
-```
-score = pareto_rank_bonus + normalized_fitness + exploration_bonus / sqrt(1 + children_spawned)
-```
-
-- `pareto_rank_bonus`: 1.0 on the frontier, else 0.
-- `normalized_fitness`: mean of each objective scaled to 0..1 across the archive (flip `min` objectives).
-- `exploration_bonus`: `--exploration`, default 0.5. A parent with few children scores higher.
-
-`climb.py select-parents` ranks parents and assigns lanes. It forces a `simplification` slot when `keeps_since_simplify` reaches the cadence.
+Run `climb.py select-parents` to rank frontier parents (UCB with `--exploration`, default `0.5`) and assign orthogonal lanes (forces a `simplification` slot on cadence).
 
 ## Mode C: Two-Timescale harness climb
 
@@ -46,7 +38,7 @@ Change one surface per slow rung. Judge it only on the holdout.
 
 ## Frontier Digest
 
-Each worker gets one digest, under 2,500 tokens (estimated as `ceil(chars/4)`). Build it with `climb.py digest`. It holds the charter summary, the Pareto frontier, top wins, the Dead-End Graveyard (never `infra_error` rows), unexplored axes and stall and budget status. Workers get nothing else from past rungs.
+Build each worker's digest with `climb.py digest` (capped under 2,500 tokens). Workers get only this digest and nothing else from past rungs.
 
 ## Plateau Escape Ladder
 

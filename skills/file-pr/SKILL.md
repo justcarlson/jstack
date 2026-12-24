@@ -38,10 +38,7 @@ before marking ready or requesting review. Otherwise open ready for review.
 Follow recent repo titles. Name the benefit, e.g. `perf(server): cut websocket
 frame size by 70% with gzip`. Explain the user's problem and the fix briefly.
 
-End the description with the public model name and harness that made the
-changes, for example `Created with <model> in <harness>.` Include subagent
-models that wrote part of the change. Use the model name the harness reports.
-If model identity is unavailable, name the harness without guessing a model.
+End the description with `Created with <model> in <harness>.` (include subagent models that wrote part of the change; follow `leaving-pr-comments` for verified model/harness identity).
 
 Before submission, check the title, description, quotes, and attachments for
 secrets and private details.

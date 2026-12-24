@@ -18,7 +18,7 @@ their assigned stop even when following the steps below. After a rebase, use `--
 1. **Build the full target directly.** Branch first if on the default branch. Skip invented pilots, phase check-ins and speculative compatibility shims. Add safeguards only for real risks or explicit gates.
 2. **Prove it.** Start with [file-pr](../file-pr/SKILL.md)'s single scrub, then follow [prove](../prove/SKILL.md). Start slow L2/L3 proof once builds and targeted L0/L1 pass.
 3. **Open and review.** Continue `file-pr` from the scrubbed diff. Skip local `sol-loop` for low-risk PRs. For high-risk diffs, run `proof-pack.py baseline --base <default-branch>` and cross-family `sol-loop` with `--allow-pending-proof` on Round 1 so review overlaps CI and slow proof.
-4. **Babysit** with `babysit-pr`. Batch valid P0/P1 and real intended-path P2 fixes into one proved push. Post at most one `@codex review` (including under `watch_pull_request`). Decline narrow or out-of-scope P2s with a one-line reason and resolve.
+4. **Babysit** with `babysit-pr` (batch valid P0/P1 and intended-path P2 fixes into one proved push; follow its `@codex review` cap and decline/resolve rules).
 5. **Merge** only with authority and a passing gate.
 6. **Report** the PR link, merge commit, proof and decisions made.
 
@@ -35,7 +35,7 @@ All of these must hold on the latest commit:
 - `proof-pack.py verify` exits 0 on the live head and covers the diff.
 - `check-pr-body.py` passes (including `## Review ledger` if local review ran).
 - Required checks (`ci-ok`) are green.
-- Active review bots (GitHub Codex Review via `chatgpt-codex-connector`, or Greptile/Macroscope if installed) finished on the current head with zero unresolved review threads (for Codex: all inline threads resolved, or after the single batched `@codex review` re-run zero P0/P1 findings and every thread resolved; do not loop again).
+- Active gating review bots pass `babysit-pr`'s review gate (`pr-wait --until ready`: finished on the current head with zero unresolved review threads).
 - Cross-family `sol-loop` `APPROVE` on high-risk diffs (skipped on low-risk PRs).
 - No human review requests changes. The branch is mergeable and passes `babysit-pr`'s base check.
 

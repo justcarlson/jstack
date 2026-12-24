@@ -70,14 +70,7 @@ Skip groups for delegate-only work. Before the first top-level worker, use Mainâ
 
 ## Autonomy boundary and stops
 
-Decide and log reversible engineering choices yourself; never send Main a technical questionnaire. Hard-pause only on the 4 `full-send` gates (`needs_user`):
-
-- Deleting data that cannot be regenerated.
-- Money, billing, accounts, signing or unapproved external communications.
-- Touching production or a host outside the repository's sanctioned path.
-- A missing secret, login, 2FA, CAPTCHA or pairing code only the user can supply.
-
-Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+Decide and log reversible engineering choices yourself; never send Main a technical questionnaire. Hard-pause only on the 4 `full-send` user gates ([full-send](../../full-send/SKILL.md)) with `needs_user`. Follow [prove](../../prove/SKILL.md)'s refusal/stop rules; never bypass branch protection.
 
 - **`pause safely`:** finish or back out the current atomic step without calling `task_cancel` on active workers. Make no new PR, push or deploy writes. Save uncommitted work in a `wip:` commit and write a concise resume note (completed/pending tracks, active branches/dumps, exact first action on resume). End with one `blocked` or `done` report.
 - **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. End with one `blocked` or `done` report.

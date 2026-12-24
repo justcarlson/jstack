@@ -40,17 +40,11 @@ Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run 
 
 - **Prevent.** Run `preflight` first. An `infra_error` never taints the graveyard and never counts as a stall. Gate `medium` and `expensive` rungs with the pre-execution critic.
 - **Persist.** `.climb/ledger.jsonl`, the Frontier Digest (`climb.py digest`) and the Dead-End Graveyard. Never keep critical state only in chat.
-- **Redirect.** Count non-improving rungs:
-  - **Stall L1 (3).** Rotate lanes. Pick an under-explored stepping stone.
-  - **Stall L2 (6).** Run a read-only Diagnose-Before-Prescribe profiler. Then prescribe.
-  - **Stall L3 (10).** Attack the Premise. Convene a cross-family `council`. Pivot the paradigm, or graduate on clean convergence.
-- **Simplify.** Run a Simplification Rung every 6 kept rungs using [distill](../distill/SKILL.md) to cut abstractions, branches, and LOC without dropping the metric.
-
-Never wake Main for a stall. `select-parents` reports the level.
+- **Redirect.** Follow the Stall L1/L2/L3 escalation ladder and periodic Simplification Rungs (using [distill](../distill/SKILL.md)) in [search topologies](references/search-topologies.md). Never wake Main for a stall; `select-parents` reports the level.
 
 ## Thread groups (lazy)
 
-Groups are cosmetic. Touch none for rungs that use only `delegate_task`. Right before the first cross-repo or top-level `t3_thread_launch` or `create_threads` (and on each cold start), resolve one `Group: { id, name }` (plan first, then Main's `group`, else mint a UUID and a name of 80 characters or fewer) and persist it in the living plan or charter notes. T3 passes a group on through `t3_thread_launch` only for top-level callers, so a subagent Climb Orchestrator must call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` right after every cross-repo `t3_thread_launch`. A single-repo climb from a hub thread should launch the Climb Orchestrator in the target repo, so rungs use `delegate_task`. Group ungrouped Main once with `threadId: mainThreadId`; never archive or settle Main. Skip silently on any `t3_thread_group` error. Never `ungroup` or move a thread out of a group.
+Touch none for `delegate_task`-only rungs. For a single-repo climb from a hub thread, launch the Climb Orchestrator in the target repo. Before any cross-repo `t3_thread_launch` or `create_threads`, resolve and persist one `Group: { id, name }` (≤80 chars) and follow [t3-launch-worktrees](../t3-launch-worktrees/SKILL.md) for subagent grouping, error skip, and no ungroup. Never archive or settle Main.
 
 ## Optional: crash-safe outer runner
 
@@ -71,4 +65,4 @@ Stock defaults, no local swarm roles. Run `jstack-setup` to define model aliases
 - Never loosen the charter to declare victory.
 - Never let a worker read the holdout or edit a pinned file.
 - Never keep a rung for a gain inside the noise. Use the Simplicity Criterion.
-- Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, or an access denial.
+- Follow `full-send`'s four user gates and `prove`'s refusal/stop rules; never bypass branch protection.

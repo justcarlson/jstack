@@ -40,6 +40,7 @@ BUDGET_FILE = "size-budget.json"
 METRICS = ("description_bytes", "body_bytes")
 TOTAL = "total_description_bytes"
 TOTAL_BODY = "total_body_bytes"
+TOTAL_REFS = "total_reference_bytes"
 RULES_BYTES = "rules_bytes"
 CARD_LINES = 20
 CARD_BYTES = 1200
@@ -58,8 +59,84 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "disable auto-merge (`gh pr merge --disable-auto`)",
             "once every non-ci gate passes on the final head",
+            "deleting unregenerable data",
+            "deleting data that cannot be regenerated",
+            "touching production or a host outside",
         ),
     ),
+    (
+        "prove",
+        (
+            "never bypass a `full-send` gate, captcha",
+            "never route around these. record them with `block --class`",
+            "proof and tests are different things",
+            "source-text greps:",
+        ),
+    ),
+    (
+        "t3-launch-worktrees",
+        (
+            "never `ungroup` or move a thread",
+            "passes the group on through `t3_thread_launch`",
+        ),
+    ),
+    (
+        "babysit-pr",
+        (
+            "codex-review-state:v1",
+            "cap `@codex review` at 1 batched re-run",
+            "post at most one `@codex review`",
+        ),
+    ),
+    (
+        "swarm",
+        (
+            "default to real: false",
+            "lossless research / audit swarm",
+            "lossless swarm (4 stages)",
+        ),
+    ),
+    (
+        "council",
+        (
+            "explicit-only: run `council` only when the user explicitly asks",
+            "bring in your configured council delegates",
+            "`<= 6/10` for missing/stale/mocked proof",
+            "cap: 2 rounds",
+        ),
+    ),
+    (
+        "no-prose",
+        (
+            "architecture -> types/lint -> test -> prose",
+        ),
+    ),
+    (
+        "leaving-pr-comments",
+        (
+            "prefix every agent-authored comment",
+            "if the harness does not expose a model name",
+        ),
+    ),
+)
+ENFORCEMENT_COVERAGES = frozenset({"validator", "script", "hook + prose", "judgment"})
+ENFORCER_FILE_EXTS = (".py", ".ts", ".sh", ".json", ".yml", ".yaml", ".md")
+REQUIRED_SKILL_INVARIANTS: tuple[tuple[str, str], ...] = (
+    ("Never merge with `--admin`", "hooks/pre-tool-guard.py"),
+    ("Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.py"),
+    ("Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.py"),
+    ("Worktree `t3_thread_launch` supplies `baseRef`", "hooks/pre-tool-guard.py"),
+    ("Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`)", "hooks/pre-tool-guard.py"),
+    ("Single canonical owner and reference byte ratchet", "scripts/validate_skills.py"),
+    ("Liveness `checked` requires completed nonempty search", "skills/model-protocol/scripts/spec-lock.py"),
+    ("Distill cuts must not grow `slop_signals`", "skills/distill/scripts/distill-metrics.py"),
+    ("Keep `.climb/` and `holdout.pin_files` untracked", "skills/hill-climb/scripts/climb.py"),
+    ("No secrets in `~/.config/hindsight/sources.json`", "skills/hindsight/scripts/hindsight-discover"),
+    ("No secrets or dangling aliases in `rig.json`", "skills/jstack-setup/scripts/jstack-rig.py"),
+    ("Disjoint wave scopes and brief token cap", "skills/epic/scripts/epic-state.py"),
+    ("Proof packet, guard replay, mutation, and test-bar checks", "skills/prove/scripts/proof-pack.py"),
+    ("PR body shape and `## Review ledger` schema", "skills/pr/scripts/check-pr-body.py"),
+    ("Review bot and CI readiness without duplicate watchers", "skills/babysit-pr/scripts/pr-wait"),
 )
 NON_SCRIPT_NAMES = frozenset({"README.md", "package.json", "__init__.py"})
 
@@ -174,12 +251,14 @@ def measure(root: Path) -> dict[str, dict[str, int]]:
 
 
 def build_budget(sizes: dict[str, dict[str, int]], root: Path | None = None) -> dict:
+    base = root if root is not None else ROOT
     caps = {
         "description_bytes": DESCRIPTION_CAP,
         "body_bytes": BODY_CAP,
         TOTAL: total_descriptions(sizes),
         TOTAL_BODY: total_bodies(sizes),
-        RULES_BYTES: rules_bytes(root if root is not None else ROOT),
+        TOTAL_REFS: reference_bytes(base),
+        RULES_BYTES: rules_bytes(base),
     }
     grandfathered = {}
     for name, size in sorted(sizes.items()):
@@ -209,6 +288,13 @@ def rules_bytes(root: Path) -> int:
     return len(rules.read_bytes()) if rules.is_file() else 0
 
 
+def reference_bytes(root: Path) -> int:
+    skills = root / "skills"
+    if not skills.is_dir():
+        return 0
+    return sum(len(p.read_bytes()) for p in sorted(skills.rglob("*.md")) if p.name != "SKILL.md")
+
+
 def _check_ratchet(errors: list[str], key: str, actual: int, ceiling: object, hint: str) -> None:
     if not isinstance(ceiling, int) or actual > ceiling:
         errors.append(f"skills: {key} {actual} > ratchet {ceiling}; {hint}")
@@ -228,6 +314,7 @@ def check_budget(root: Path, sizes: dict[str, dict[str, int]]) -> list[str]:
             errors.append(f"{BUDGET_FILE}: caps.{metric} must be {want}")
     _check_ratchet(errors, TOTAL, total_descriptions(sizes), caps.get(TOTAL), "shorten descriptions")
     _check_ratchet(errors, TOTAL_BODY, total_bodies(sizes), caps.get(TOTAL_BODY), "trim skill prose")
+    _check_ratchet(errors, TOTAL_REFS, reference_bytes(root), caps.get(TOTAL_REFS), "trim reference prose")
     _check_ratchet(errors, RULES_BYTES, rules_bytes(root), caps.get(RULES_BYTES), "trim rules/AGENTS.md")
     grand = budget.get("grandfathered", {})
     errors.extend(f"{BUDGET_FILE}: grandfathered skill {name} does not exist" for name in sorted(set(grand) - set(sizes)))
@@ -352,32 +439,73 @@ ENFORCEMENT = "ENFORCEMENT.md"
 BACKTICK = re.compile(r"`([^`\n]+)`")
 
 
+def _enforcement_tables(text: str) -> tuple[list[list[str]], list[list[str]]]:
+    """Return (rule_rows, skill_rows) parsed from ENFORCEMENT.md."""
+    table_kind: str | None = None
+    rule_rows: list[list[str]] = []
+    skill_rows: list[list[str]] = []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            table_kind = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not cells[0] or set(cells[0]) <= set("-: "):
+            continue
+        if cells[0] == "Rule":
+            table_kind = "rules"
+            continue
+        if cells[0] == "Skill invariant":
+            table_kind = "skills"
+            continue
+        (skill_rows if table_kind == "skills" else rule_rows).append(cells)
+    return rule_rows, skill_rows
+
+
+def _check_enforcer_paths(root: Path, label: str, enforcer: str, *, allow_judgment: bool = True) -> list[str]:
+    paths = [t for t in BACKTICK.findall(enforcer) if "/" in t or t.endswith(ENFORCER_FILE_EXTS)]
+    if not paths and (not allow_judgment or not enforcer.startswith("judgment")):
+        return [f"{ENFORCEMENT}: row {label[:50]!r} names no enforcer path; name one or write judgment"]
+    return [f"{ENFORCEMENT}: row {label[:50]!r} names {path}, which does not exist" for path in paths if not (root / path).exists()]
+
+
+def _check_skill_enforcers(root: Path, skill_rows: list[list[str]]) -> list[str]:
+    errors: list[str] = []
+    seen: dict[str, str] = {}
+    for row in skill_rows:
+        invariant, enforcer = row[0], row[1]
+        coverage = row[2] if len(row) >= 3 else ""
+        if invariant in seen:
+            errors.append(f"{ENFORCEMENT}: duplicate skill invariant {invariant[:50]!r}")
+        seen[invariant] = enforcer
+        if coverage not in ENFORCEMENT_COVERAGES:
+            errors.append(f"{ENFORCEMENT}: skill row {invariant[:50]!r} has invalid coverage {coverage!r}")
+        errors += _check_enforcer_paths(root, invariant, enforcer, allow_judgment=(coverage == "judgment"))
+    for req_inv, req_path in REQUIRED_SKILL_INVARIANTS:
+        if req_inv not in seen:
+            errors.append(f"{ENFORCEMENT}: missing required skill invariant {req_inv!r}")
+        elif req_path not in BACKTICK.findall(seen[req_inv]):
+            errors.append(f"{ENFORCEMENT}: skill invariant {req_inv!r} must name `{req_path}`")
+    return errors
+
+
 def check_enforcement(root: Path) -> list[str]:
-    """Every always-on bullet maps to an enforcer that exists, or to `judgment`. No stale rows."""
+    """Every always-on bullet and required skill invariant maps to an existing enforcer path or `judgment`."""
     rules = root / "rules" / "AGENTS.md"
     if not rules.is_file():
         return []
     bullets = [ln[2:].strip() for ln in rules.read_text(encoding="utf-8").splitlines() if ln.startswith("- ")]
     table = root / ENFORCEMENT
-    rows = []
-    if table.is_file():
-        for line in table.read_text(encoding="utf-8").splitlines():
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if line.startswith("|") and len(cells) >= 2 and cells[0] not in ("Rule", "") and not set(cells[0]) <= set("-: "):
-                rows.append(cells)
-    errors = []
+    rule_rows, skill_rows = _enforcement_tables(table.read_text(encoding="utf-8")) if table.is_file() else ([], [])
+    errors: list[str] = []
     for bullet in bullets:
-        hits = [r for r in rows if bullet.startswith(r[0])]
+        hits = [r for r in rule_rows if bullet.startswith(r[0])]
         if len(hits) != 1:
             errors.append(f"rules/AGENTS.md: bullet {bullet[:50]!r} has {len(hits)} rows in {ENFORCEMENT}; it needs exactly 1")
-    for rule, enforcer, *_ in rows:
+    for rule, enforcer, *_ in rule_rows:
         if not any(b.startswith(rule) for b in bullets):
             errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} matches no rules/AGENTS.md bullet")
-        paths = [t for t in BACKTICK.findall(enforcer) if "/" in t]
-        if not paths and not enforcer.startswith("judgment"):
-            errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} names no enforcer path; name one or write judgment")
-        errors.extend(f"{ENFORCEMENT}: row {rule[:50]!r} names {path}, which does not exist" for path in paths if not (root / path).exists())
-    return errors
+        errors += _check_enforcer_paths(root, rule, enforcer)
+    return errors + _check_skill_enforcers(root, skill_rows)
 
 
 # The version every release manifest must share. plugin.json at the repo root is the reference.
@@ -524,21 +652,22 @@ def check_deps(deps: dict[str, tuple[str, ...]], skill_names: set[str]) -> list[
 
 
 def check_duplicate_boilerplate(root: Path) -> list[str]:
-    """Fail when another skill copies canonical policy prose owned by one skill."""
+    """Fail when another skill or reference copies canonical policy prose owned by one skill."""
     errors: list[str] = []
     for d in skill_dirs(root):
-        skill_md = d / "SKILL.md"
-        if not skill_md.is_file():
-            continue
-        text = skill_md.read_text(encoding="utf-8").lower()
-        for owner, phrases in CANONICAL_PHRASES:
-            if d.name == owner:
+        for md in sorted(d.rglob("*.md")):
+            if md.name == "CREDITS.md":
                 continue
-            errors.extend(
-                f"skills/{d.name}/SKILL.md: duplicates canonical {owner} boilerplate ({phrase!r}); reference `{owner}` instead"
-                for phrase in phrases
-                if phrase in text
-            )
+            rel = md.relative_to(root).as_posix()
+            text = md.read_text(encoding="utf-8").lower()
+            for owner, phrases in CANONICAL_PHRASES:
+                if d.name == owner:
+                    continue
+                errors.extend(
+                    f"{rel}: duplicates canonical {owner} boilerplate ({phrase!r}); reference `{owner}` instead"
+                    for phrase in phrases
+                    if phrase in text
+                )
     return errors
 
 

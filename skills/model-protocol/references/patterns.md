@@ -105,7 +105,9 @@ Emit a JSON report matching `scripts/spec-lock.py check-report`:
   "liveness": [
     {
       "config": "spec/OrderOutboxLiveness.cfg",
-      "status": "checked"
+      "status": "checked",
+      "distinct_states": 120,
+      "queue_empty": true
     }
   ],
   "weaker": [
@@ -137,7 +139,7 @@ Result classification rules in your runner:
 
 ## 4. `spec-lock.json` manifest
 
-Place `spec-lock.json` beside the specs (or at repo root) and track it in Git. `scripts/spec-lock.py` reads the base-branch copy (`git show origin/main:...`) so a PR cannot lower a floor, delete a config, or drop a flip.
+Place `spec-lock.json` beside the specs (or at repo root) and track it in Git (`scripts/spec-lock.py` evaluates against `origin/main`):
 
 ```json
 {
@@ -186,7 +188,7 @@ proof-pack.py mutation \
   -- pnpm test test/intake-race.test.ts
 ```
 
-`proof-pack.py mutation` plants the broken line, requires the twin test to fail for real, restores the exact bytes (advancing mtime so builds refresh), and requires the twin test to pass again. Then stamp the packet with base-branch spec lock verification:
+Then stamp the packet with base-branch spec lock verification:
 
 ```sh
 proof-pack.py verify --markdown --check-spec-lock origin/main --spec-report spec-report.json

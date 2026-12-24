@@ -29,13 +29,11 @@ Ask short questions. Write nothing until the user confirms.
    - Privacy: `paraphrase` everywhere (default), or `local-quotes` for short
      quotes in private reports?
 4. **Write the config.** Run `hindsight-discover --write-config` with the
-   answers: `--extra-glob NAME=GLOB`, `--exclude GLOB`, `--analytics-mcp NAME`,
-   `--analytics-queries PATH`, `--privacy MODE`. It keeps unknown keys and
-   writes atomically. Without the script, write the same JSON with a temp file
-   and rename (keys: `version`, `harnesses`, `custom_globs`, `exclude_globs`,
-   `analytics_mcp`, `queries_ref`, `t3_mcp`, `privacy`). To disable a harness,
-   set `harnesses.<name>.enabled` to `false`.
-   Offer, do not force, this pointer for `AGENTS.md` or `CLAUDE.md`:
+   answers (`--extra-glob NAME=GLOB`, `--exclude GLOB`, `--analytics-mcp NAME`,
+   `--analytics-queries PATH`, `--privacy MODE`; disable a harness with
+   `harnesses.<name>.enabled: false`). See `hindsight`'s `references/sources.md`
+   for the JSON schema. Offer, do not force, this pointer for `AGENTS.md` or
+   `CLAUDE.md`:
 
    ```md
    ## Hindsight
@@ -54,6 +52,6 @@ Ask short questions. Write nothing until the user confirms.
 ## Rules
 
 - Setup reads file names and counts only. Do not open transcripts.
-- Never store secrets in `sources.json`. Keep tokens in your secret manager.
+- Never store secrets in `sources.json` (`hindsight-discover --check` and `--write-config` reject secret-like values). Keep tokens in your secret manager.
 - Do not edit `AGENTS.md` or `CLAUDE.md` unless the user says yes.
 - Do not overwrite a config that is invalid JSON. Show the error and ask.

@@ -53,24 +53,11 @@ max_cost_usd = 40.0
 max_wall_hours = 24
 ```
 
-## Fields
-
-- **`mutable_globs`** (required). Glob list. A changed file outside it is a scope escape.
-- **`evaluator.command`** (required). Prints metric JSON. Keys must cover every objective.
-- **`evaluator.pin_files`**. Files hashed at init. The evaluator, its cases and its data belong here.
-- **`objectives`** (required, at least one). Each value is `[direction, noise, min_delta]`.
-- **`guardrails.max_net_loc_per_rung`**. Hard cap on net lines per rung. Default 200.
-- **`holdout`**. Optional but strongly advised. Without it, Gate 3 only runs the critic.
-- **`cost_regime`**. Sets how much to spend before a rung runs.
-- **`budget`**. Hard caps. `select-parents` reports `budget_exceeded` when one trips.
-
 ## Lock workflow
 
-1. Draft `climb.toml`. Main asks at most one question, and only when the metric is unreadable.
-2. `climb.py init --charter climb.toml` validates, hashes the charter and every pin file, and writes `.climb/charter.lock`, `.climb/ledger.jsonl` and `.climb/state.json`.
-3. Commit `climb.toml` and `evaluator.pin_files` only. Do not commit `.climb/`. Do not commit `holdout.pin_files` either: keep them uncommitted, for example in `.climb/holdout/holdout.py` or a folder outside git, so no worker worktree holds them. List holdout pins relative to the repo root where you ran `init`.
-4. Every `preflight` and `gate0` re-checks the hashes. A mismatch exits 3 and stops the rung. `init` records the repo root in the untracked `charter.lock`. Holdout pins resolve against it, so `climb.py holdout --dir /repo/.climb` works from a worker worktree. Evaluator pins and the charter resolve against the current folder.
-5. To change the goal, end the run and start a new one with a new run id. Never edit in place.
+1. Draft `climb.toml` (Main asks at most one question, only if the metric is unreadable). `evaluator.pin_files` should cover the evaluator, its cases, and its data; `holdout` is optional but strongly advised (`max_net_loc_per_rung` defaults to 200).
+2. Run `climb.py init --charter climb.toml`. Commit `climb.toml` and `evaluator.pin_files` only — keep `.climb/` and `holdout.pin_files` uncommitted (`climb.py preflight` rejects tracked `.climb/` or holdout pins). List holdout pins relative to the repo root where `init` ran.
+3. To change the goal, end the run and start a new one with a new run id. Never edit in place.
 
 ## Holdout command contract
 

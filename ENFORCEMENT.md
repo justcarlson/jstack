@@ -27,6 +27,30 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | Keep cohesive work in one PR | judgment | Group related work and overlap independent steps. |
 | For new repos or packages | judgment | Scope review rules to the repo or package. |
 
+## Skill enforcers
+
+Maps mechanical skill invariants enforced outside `rules/AGENTS.md` to their
+enforcer scripts, hooks, or validators. `scripts/validate_skills.py` checks
+that every row names a valid coverage class and an existing enforcer path.
+
+| Skill invariant | Enforcer | Coverage | Note |
+| --- | --- | --- | --- |
+| Never merge with `--admin` | `hooks/pre-tool-guard.py` | hook + prose | Blocks `gh pr merge --admin`; prose stays brief in `full-send` for Codex/OpenCode. |
+| Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.py` | hook + prose | Blocks `t3_thread_group` `ungroup`/`remove`/`move`; prose stays in `t3-launch-worktrees`. |
+| Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.py` | hook + prose | Blocks `watch_pull_request` under child `T3CODE_THREAD_ID` prefixes; prose stays in `babysit-pr`. |
+| Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.py` | hook + prose | Blocks worktree launches with missing/blank `baseRef`; prose stays in `t3-launch-worktrees`. |
+| Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.py` | hook + prose | Blocks file-writing tools outside assigned globs when set. |
+| Single canonical owner and reference byte ratchet | `scripts/validate_skills.py`, `size-budget.json` | validator | Scans all `skills/**/*.md` for duplicated canonical policy blocks and ratchets `total_reference_bytes`. |
+| Liveness `checked` requires completed nonempty search | `skills/model-protocol/scripts/spec-lock.py` | script | Rejects liveness `checked` claims missing `queue_empty: true` or `distinct_states >= 1`. |
+| Distill cuts must not grow `slop_signals` | `skills/distill/scripts/distill-metrics.py` | script | `--fail-on-shell-game` fails on branch growth, shell-game splits, or `slop_signals` growth. |
+| Keep `.climb/` and `holdout.pin_files` untracked | `skills/hill-climb/scripts/climb.py` | script | `preflight` fails if `.climb/` or any holdout pin file is tracked in Git. |
+| No secrets in `~/.config/hindsight/sources.json` | `skills/hindsight/scripts/hindsight-discover` | script | `--check` and `--write-config` reject secret-like values without echoing them. |
+| No secrets or dangling aliases in `rig.json` | `skills/jstack-setup/scripts/jstack-rig.py` | script | Rejects tokens/passwords/credential URLs and dangling alias refs on write/check. |
+| Disjoint wave scopes and brief token cap | `skills/epic/scripts/epic-state.py` | script | `add-task` rejects overlapping globs and briefs >= 2500 tokens; `check-ready` gates head/proof/verdict. |
+| Proof packet, guard replay, mutation, and test-bar checks | `skills/prove/scripts/proof-pack.py`, `scripts/test-budget.py` | script | Enforces verified head/tree, guard replay red->green, mutation proofs, and banned test patterns. |
+| PR body shape and `## Review ledger` schema | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | script | Validates required sections, concrete review evidence, `Reason` on every row, and `minor`/`nit` declines. |
+| Review bot and CI readiness without duplicate watchers | `skills/babysit-pr/scripts/pr-wait` | script | Enforces per-PR lock, required checks, and active gating bot completion on the current head. |
+
 ## Base-branch policy evaluation
 
 A CI or policy check that grades a PR against rules, budgets, or protocol specs reads those definitions from the base branch (`git show origin/main:<path>`), not the PR head. A PR then cannot weaken its own gate. `skills/model-protocol/scripts/spec-lock.py` and `skills/model-protocol/templates/spec-gate.yml` apply this pattern to `.tla`/`.cfg`/`.qnt` specs and `spec-lock.json` manifests.

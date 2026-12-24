@@ -300,8 +300,10 @@ def _check_liveness_entries(entries: list, strict: bool) -> tuple[list[str], lis
         seen.add(cfg)
         status = _norm_status(item.get("status"))
         if status == "checked":
-            incomplete = item.get("queue_empty") is False or (
-                "distinct_states" in item and (not _is_int(item["distinct_states"]) or item["distinct_states"] < 1)
+            incomplete = (
+                item.get("queue_empty") is not True
+                or not _is_int(item.get("distinct_states"))
+                or item["distinct_states"] < 1
             )
             if not incomplete:
                 continue
@@ -572,7 +574,7 @@ class SelfTest:
     def test_report(self) -> None:
         good = {
             "safety": [{"config": "models/Proto.cfg", "status": "checked", "distinct_states": 550, "min_states": 500, "queue_empty": True}],
-            "liveness": [{"config": "models/ProtoLive.cfg", "status": "checked"}],
+            "liveness": [{"config": "models/ProtoLive.cfg", "status": "checked", "queue_empty": True, "distinct_states": 120}],
             "weaker": [
                 {
                     "config": "models/ProtoSplit.cfg",
@@ -618,6 +620,13 @@ class SelfTest:
         code, out, _ = run_rpt(warn_doc)
         self.expect("not-checked liveness warns", code == 0 and "::warning::not-checked:" in out)
         self.expect("strict liveness fails not-checked", run_rpt(warn_doc, "--strict-liveness")[0] == 1)
+
+        # Liveness checked without queue_empty/distinct_states is incomplete (not-checked).
+        hollow = json.loads(json.dumps(good))
+        hollow["liveness"][0] = {"config": "models/ProtoLive.cfg", "status": "checked"}
+        code, out, _ = run_rpt(hollow)
+        self.expect("hollow checked liveness warns", code == 0 and "::warning::not-checked:" in out)
+        self.expect("strict liveness fails hollow checked", run_rpt(hollow, "--strict-liveness")[0] == 1)
 
         # Liveness claiming checked with incomplete queue or 0 states warns / fails strict.
         incomplete = json.loads(json.dumps(good))

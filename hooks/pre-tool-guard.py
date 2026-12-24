@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """jstack PreToolUse guard for Antigravity and Claude Code. Stdlib only.
 
-Reads one hook payload on stdin and denies five things:
+Reads one hook payload on stdin and denies:
 
-- ruleset and branch-protection edits (REST and GraphQL);
+- ruleset and branch-protection edits (REST and GraphQL), plus `gh pr merge --admin`;
 - `gh auth token` and `--show-token`, which print a credential;
 - `git push` to `main` or `master`;
 - Antigravity's native `schedule` tool (use T3 `schedule_task` or
@@ -14,7 +14,12 @@ Reads one hook payload on stdin and denies five things:
   `unsettle`, `snooze`, `unsnooze` and `mark_unread` stay allowed, and so does
   a settle of an `mcp:` worker thread the workflow launched. It is checked on
   direct MCP calls, `tool_call` and `call_mcp_tool` wrappers, Executor `call`
-  and `execute`, and `acp-mcp-call` in Bash.
+  and `execute`, and `acp-mcp-call` in Bash;
+- `t3_thread_group` with `action` `ungroup`, `remove`, or `move`;
+- `watch_pull_request` called from a delegated child thread (`T3CODE_THREAD_ID`
+  starting with `thread:delegated-task:` or `thread:subagent:`);
+- `t3_thread_launch` with `workspaceStrategy.type == "worktree"` and a missing
+  or blank `baseRef`.
 
 PR merges are not blocked: an agent merges a ready PR in a repo it owns with
 `gh pr merge --squash`.
@@ -73,6 +78,10 @@ SELF_SETTLE_REASON = (
 CHILD_SETTLE_REASON = (
     "A delegated child may settle only mcp: worker threads it launched, never a parent or user thread."
 )
+ADMIN_MERGE_REASON = "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
+UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
+CHILD_WATCH_REASON = "Delegated children may not call watch_pull_request; use skills/babysit-pr/scripts/pr-wait instead."
+WORKTREE_BASE_REF_REASON = "Worktree t3_thread_launch requires a non-empty workspaceStrategy.baseRef."
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
 
 SCOPE_REASON = "{path} is outside this worker's file scope (JSTACK_ALLOWED_GLOBS). Edit only the files in your brief."
@@ -122,13 +131,20 @@ CONTENT_KEYS = frozenset(
 )
 
 ORGANIZE_TOOL = "t3threadorganize"
+GROUP_TOOL = "t3threadgroup"
+WATCH_TOOL = "watchpullrequest"
+LAUNCH_TOOL = "t3threadlaunch"
 SETTLE_ACTIONS = frozenset({"settle", "archive"})
+UNGROUP_ACTIONS = frozenset({"ungroup", "remove", "move"})
 CHILD_THREAD_PREFIXES = ("thread:delegated-task:", "thread:subagent:")
 # Normalized keys of a wrapper call dict: the tool it names and the arguments it passes.
 CALL_NAME_KEYS = frozenset({"name", "tool", "toolname", "function", "toolpath", "path"})
 CALL_ARG_KEYS = frozenset({"arguments", "args", "input", "params", "parameters", "toolinput", "toolargs", "toolarguments"})
 STDIN_WRAPPER = re.compile(r"\bacp-mcp-call\b|\bexecutor\b")
-ORGANIZE_CALL = re.compile(r"t3_thread_organize[\"'`\]\s]*\(")
+ORGANIZE_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_organize[\"'`\]\s]*\(")
+GROUP_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_group[\"'`\]\s]*\(")
+WATCH_CALL = re.compile(r"(?<![A-Za-z0-9_])watch_pull_request[\"'`\]\s]*\(")
+LAUNCH_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_launch[\"'`\]\s]*\(")
 CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
 CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
 CODE_ENVIRONMENT_ID = re.compile(r"""["'`]?environmentId["'`]?\s*:\s*(?!null\b|undefined\b|["'`]{2})\S""")
@@ -167,8 +183,60 @@ def _key(name) -> str:
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
 
+def _tool_tail(name) -> str:
+    if not isinstance(name, str):
+        return ""
+    tail = re.split(r"[.:/]|__", name.lower())[-1]
+    tail = re.sub(r"^mcp_[a-z0-9-]+_", "", tail)
+    return _norm(tail)
+
+
 def organize_tool(name) -> bool:
-    return isinstance(name, str) and _norm(name).endswith(ORGANIZE_TOOL)
+    return _tool_tail(name) == ORGANIZE_TOOL
+
+
+def group_tool(name) -> bool:
+    return _tool_tail(name) == GROUP_TOOL
+
+
+def watch_tool(name) -> bool:
+    return _tool_tail(name) == WATCH_TOOL
+
+
+def launch_tool(name) -> bool:
+    return _tool_tail(name) == LAUNCH_TOOL
+
+
+def is_child_thread() -> bool:
+    return unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip().startswith(CHILD_THREAD_PREFIXES)
+
+
+def group_reason(args) -> str | None:
+    flat = {_key(k): v for k, v in _as_dict(args).items()}
+    if str(flat.get("action") or "").strip().lower() in UNGROUP_ACTIONS:
+        return UNGROUP_REASON
+    return None
+
+
+def launch_reason(args) -> str | None:
+    flat = {_key(k): v for k, v in _as_dict(args).items()}
+    ws = _as_dict(flat.get("workspacestrategy"))
+    ws_flat = {_key(k): v for k, v in ws.items()}
+    if str(ws_flat.get("type") or "").strip().lower() == "worktree" and not str(ws_flat.get("baseref") or "").strip():
+        return WORKTREE_BASE_REF_REASON
+    return None
+
+
+def tool_call_reason(name, args) -> str | None:
+    if organize_tool(name):
+        return organize_reason(args)
+    if group_tool(name):
+        return group_reason(args)
+    if watch_tool(name) and is_child_thread():
+        return CHILD_WATCH_REASON
+    if launch_tool(name):
+        return launch_reason(args)
+    return None
 
 
 def _as_dict(value) -> dict:
@@ -205,23 +273,294 @@ def organize_reason(args) -> str | None:
     return organize_verdict(unquote(str(flat.get("threadid") or "")).strip(), bool(flat.get("environmentid")))
 
 
-def _balanced(code: str, start: int) -> str:
-    depth = 0
-    end = min(len(code), start + 4000)
-    for index in range(start, end):
-        if code[index] in "([{":
+_JS_SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "v": "\v", "f": "\f", "b": "\b", "0": "\0"}
+_JS_ESCAPE_RE = re.compile(r"\\(?:\r\n|[\r\n]|u\{([0-9A-Fa-f]+)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(.))")
+_JS_NULLISH_END = re.compile(r"^(?:null|undefined)\b\s*(?:[,}]|$)")
+_JS_REGEX_KEYWORDS = frozenset(
+    {"return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"}
+)
+_JS_REGEX_PREV = frozenset("([{,;:=!&|?+-*%^~<>")
+
+
+def _js_unescape(m: re.Match[str]) -> str:
+    if hex_val := (m.group(1) or m.group(2) or m.group(3)):
+        code = int(hex_val, 16)
+        return chr(code) if code <= 0x10FFFF else ""
+    ch = m.group(4)
+    return "" if ch is None else _JS_SIMPLE_ESCAPES.get(ch, ch)
+
+
+def _js_decode_string(lit: str) -> str | None:
+    """Decode a JS string/template literal, returning None for templates with `${...}`."""
+    if len(lit) < 2 or lit[0] not in "\"'`":
+        return None
+    inner = lit[1:-1]
+    if lit[0] == "`" and re.search(r"(?<!\\)(?:\\\\)*\$\{", inner):
+        return None
+    return _JS_ESCAPE_RE.sub(_js_unescape, inner)
+
+
+def _js_skip_comment(code: str, i: int) -> int:
+    if code[i : i + 2] == "//":
+        nl = code.find("\n", i + 2)
+        return len(code) if nl < 0 else nl
+    if code[i : i + 2] == "/*":
+        end = code.find("*/", i + 2)
+        return len(code) if end < 0 else end + 2
+    return i
+
+
+def _js_regex_allowed(code: str, i: int) -> bool:
+    """True when `/` at `i` can begin a JS regex literal rather than division."""
+    j = i - 1
+    while j >= 0 and code[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    if code[j] in "+-" and j > 0 and code[j - 1] == code[j]:
+        return False
+    if code[j] in _JS_REGEX_PREV:
+        return True
+    if code[j].isalnum() or code[j] in "_$":
+        k = j
+        while k > 0 and (code[k - 1].isalnum() or code[k - 1] in "_$"):
+            k -= 1
+        return code[k : j + 1] in _JS_REGEX_KEYWORDS
+    return False
+
+
+def _js_regex_end(code: str, start: int, prev: str | None = None) -> int:
+    """Index after a JS `/pattern/flags` literal starting at `start`, or `start` if not a regex."""
+    src, pos = (code, start) if prev is None else (prev, len(prev))
+    if code[start : start + 2] in ("//", "/*") or not _js_regex_allowed(src, pos):
+        return start
+    i, n, in_class = start + 1, len(code), False
+    while i < n:
+        ch = code[i]
+        if ch in "\r\n":
+            return start
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and code[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    return start
+
+
+def _js_string_end(code: str, start: int) -> int:
+    """Index after the closing quote of a JS string or template literal starting at `start`."""
+    quote, i, n = code[start], start + 1, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "\\":
+            i += 2
+        elif ch == quote:
+            return i + 1
+        elif quote == "`" and code[i : i + 2] == "${":
+            i = _balanced_js_end(code, i + 1)
+        else:
+            i += 1
+    return n
+
+
+def _balanced_js_end(code: str, start: int) -> int:
+    """Index after the matching ), ] or } from `start`, skipping JS comments, strings, and regexes."""
+    depth, i, end, seen = 0, start, min(len(code), start + 4000), []
+    while i < end:
+        nxt = _js_skip_comment(code, i)
+        if nxt != i:
+            seen.append(" ")
+            i = nxt
+            continue
+        ch = code[i]
+        if ch in "\"'`":
+            s_end = _js_string_end(code, i)
+            seen.append(code[i:s_end])
+            i = s_end
+            continue
+        if ch == "/" and (re_end := _js_regex_end(code, i, "".join(seen))) > i:
+            seen.append(code[i:re_end])
+            i = re_end
+            continue
+        if ch in "([{":
             depth += 1
-        elif code[index] in ")]}":
+        elif ch in ")]}":
             depth -= 1
             if depth <= 0:
-                return code[start : index + 1]
-    return code[start:end]
+                return i + 1
+        seen.append(ch)
+        i += 1
+    return end
+
+
+def _balanced_js(code: str, start: int) -> str:
+    return code[start : _balanced_js_end(code, start)]
+
+
+def _js_template_transform(code: str, start: int, fn, *, blank_text: bool) -> tuple[str, int]:
+    """Transform a backtick template literal at `start`, applying `fn` to `${...}` expressions."""
+    out = ["`"]
+    i, n = start + 1, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "\\":
+            chunk = code[i : i + 2]
+            out.append(" " * len(chunk) if blank_text else chunk)
+            i += len(chunk)
+        elif ch == "`":
+            out.append("`")
+            return "".join(out), i + 1
+        elif code[i : i + 2] == "${":
+            end = _balanced_js_end(code, i + 1)
+            closed = end > i + 2 and code[end - 1] == "}"
+            inner = code[i + 2 : end - 1 if closed else end]
+            out.append("${" + fn(inner) + ("}" if closed else ""))
+            i = end
+        else:
+            out.append(" " if blank_text else ch)
+            i += 1
+    return "".join(out), n
+
+
+def _js_strip_comments(code: str) -> str:
+    """Replace JS // and /* */ comments with spaces while keeping strings and regexes intact."""
+    out: list[str] = []
+    i, n = 0, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "`":
+            chunk, i = _js_template_transform(code, i, _js_strip_comments, blank_text=False)
+            out.append(chunk)
+        elif ch in "\"'":
+            end = _js_string_end(code, i)
+            out.append(code[i:end])
+            i = end
+        elif (nxt := _js_skip_comment(code, i)) != i:
+            out.append(" ")
+            i = nxt
+        elif ch == "/" and (re_end := _js_regex_end(code, i, "".join(out))) > i:
+            out.append(code[i:re_end])
+            i = re_end
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _js_outside_strings(code: str) -> str:
+    """Blank string/regex/template-text bodies (preserving offsets), keeping `${...}` expressions and bracket keys."""
+    out: list[str] = []
+    i, n = 0, len(code)
+    while i < n:
+        ch = code[i]
+        if ch in "\"'`":
+            end = _js_string_end(code, i)
+            if code[i + 1 : end - 1].isidentifier() and code[end:].lstrip().startswith("]"):
+                out.append(code[i:end])
+                i = end
+            elif ch == "`":
+                chunk, i = _js_template_transform(code, i, _js_outside_strings, blank_text=True)
+                out.append(chunk)
+            else:
+                tail = code[end - 1] if end - i > 1 else ""
+                out.append(ch + " " * max(0, end - i - 2) + tail)
+                i = end
+        elif ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+            out.append("/" + " " * (re_end - i - 1))
+            i = re_end
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _js_prop_match(obj: str, i: int, want_low: str) -> tuple[int, bool, str]:
+    """Read a JS object key (quoted, identifier, or shorthand) at `i`."""
+    if obj[i] in "\"'`":
+        end = _js_string_end(obj, i)
+        key = _js_decode_string(obj[i:end])
+        rest = obj[end:].lstrip()
+        if key is not None and key.lower() == want_low and rest.startswith(":"):
+            return end, True, rest[1:].lstrip()
+        return end, False, ""
+    j = i + 1
+    while j < len(obj) and (obj[j].isalnum() or obj[j] in "_$"):
+        j += 1
+    rest = obj[j:].lstrip()
+    if obj[i:j].lower() == want_low:
+        if rest.startswith(":"):
+            return j, True, rest[1:].lstrip()
+        if rest[:1] in (",", "}", ""):
+            return j, True, obj[i:j]
+    return j, False, ""
+
+
+def _js_top_prop(obj: str, want: str) -> tuple[bool, str]:
+    """(found, value_slice) for a top-level property of a comment-stripped JS `{...}` literal."""
+    depth, i, want_low, expect_key = 0, 0, want.lower(), False
+    while i < len(obj):
+        ch = obj[i]
+        if depth == 1 and expect_key and (ch in "\"'`" or ch.isalpha() or ch in "_$"):
+            i, matched, value = _js_prop_match(obj, i, want_low)
+            if matched:
+                return True, value
+            expect_key = False
+            continue
+        if ch in "\"'`":
+            i = _js_string_end(obj, i)
+            continue
+        if ch == "/" and (re_end := _js_regex_end(obj, i)) > i:
+            i = re_end
+            continue
+        if ch in "([{":
+            depth += 1
+            expect_key = expect_key or (depth == 1 and ch == "{")
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 1 and ch in ",:":
+            expect_key = ch == ","
+        i += 1
+    return False, ""
+
+
+def _js_launch_reason(call_window: str) -> str | None:
+    brace = call_window.find("{")
+    if brace < 0:
+        return None
+    found_ws, ws_rest = _js_top_prop(_balanced_js(call_window, brace), "workspaceStrategy")
+    if not found_ws or not ws_rest.startswith("{"):
+        return None
+    ws_obj = _balanced_js(ws_rest, 0)
+    found_type, type_rest = _js_top_prop(ws_obj, "type")
+    if not found_type or not type_rest or type_rest[0] not in "\"'`":
+        return None
+    ws_type = _js_decode_string(type_rest[: _js_string_end(type_rest, 0)])
+    if ws_type is None or ws_type.strip().lower() != "worktree":
+        return None
+    found_ref, ref_rest = _js_top_prop(ws_obj, "baseRef")
+    if not found_ref:
+        return WORKTREE_BASE_REF_REASON
+    if ref_rest and ref_rest[0] in "\"'`":
+        end = _js_string_end(ref_rest, 0)
+        val = _js_decode_string(ref_rest[:end]) if ref_rest[end:].lstrip()[:1] in (",", "}", "") else None
+        return WORKTREE_BASE_REF_REASON if val is not None and not val.strip() else None
+    return WORKTREE_BASE_REF_REASON if _JS_NULLISH_END.match(ref_rest) else None
 
 
 def scan_organize_code(code: str) -> str | None:
-    """Literal `t3_thread_organize({action: "settle", ...})` calls in a program. Dynamic arguments pass."""
-    for call in ORGANIZE_CALL.finditer(code):
-        window = _balanced(code, call.end() - 1)
+    """Literal guarded T3 calls in a program. Dynamic arguments pass."""
+    clean = _js_strip_comments(code)
+    masked = _js_outside_strings(clean)
+    for call in ORGANIZE_CALL.finditer(masked):
+        window = _balanced_js(clean, call.end() - 1)
         action = CODE_ACTION.search(window)
         if not action or action.group(1).lower() not in SETTLE_ACTIONS:
             continue
@@ -231,17 +570,27 @@ def scan_organize_code(code: str) -> str | None:
         reason = organize_verdict(unquote(thread.group(2) if thread else "").strip(), bool(CODE_ENVIRONMENT_ID.search(window)))
         if reason:
             return reason
+    for call in GROUP_CALL.finditer(masked):
+        action = CODE_ACTION.search(_balanced_js(clean, call.end() - 1))
+        if action and action.group(1).lower() in UNGROUP_ACTIONS:
+            return UNGROUP_REASON
+    if is_child_thread() and WATCH_CALL.search(masked):
+        return CHILD_WATCH_REASON
+    for call in LAUNCH_CALL.finditer(masked):
+        if reason := _js_launch_reason(_balanced_js(clean, call.end() - 1)):
+            return reason
     return None
 
 
 def wrapper_organize_reason(call: dict) -> str | None:
-    """A wrapper call dict that names `t3_thread_organize` and passes settle or archive arguments."""
+    """A wrapper call dict that names a guarded T3 tool and passes blocked arguments."""
     for key, child in call.items():
-        if _key(key) not in CALL_NAME_KEYS or not organize_tool(child):
+        if _key(key) not in CALL_NAME_KEYS or not isinstance(child, str):
             continue
         if _key(key) == "path" and "input" not in call:
             continue
-        return organize_reason(call_args(call))
+        if reason := tool_call_reason(child, call_args(call)):
+            return reason
     return None
 
 
@@ -383,10 +732,21 @@ def gh_auth_shows_token(args: list[str]) -> bool:
     return False
 
 
+def gh_has_admin(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--admin" or (arg.startswith("--admin=") and arg.lower() != "--admin=false"):
+            return True
+    return False
+
+
 def scan_gh(args: list[str]) -> str | None:
     group, verb, rest = gh_subcommand(args)
     if group == "auth" and (verb == "token" or (verb == "status" and gh_auth_shows_token(args))):
         return AUTH_TOKEN_REASON
+    if group == "pr" and verb == "merge" and gh_has_admin(args):
+        return ADMIN_MERGE_REASON
     if group == "api":
         blob = " ".join([verb, *rest])
         if RULESET_MUTATION.search(blob):
@@ -549,7 +909,7 @@ def scan_code(code: str, cwd: str | None) -> str | None:
     return None
 
 
-def flag_payload(flag: str, value: str, cwd: str | None, organize: bool = False) -> tuple[str | None, bool]:
+def flag_payload(flag: str, value: str, cwd: str | None, tool_name: str = "") -> tuple[str | None, bool]:
     """(reason, handled) for an input flag's value: inline JSON, or a file of JSON or code."""
     text = value
     if flag in FILE_FLAGS:
@@ -562,13 +922,22 @@ def flag_payload(flag: str, value: str, cwd: str | None, organize: bool = False)
         data = json.loads(text)
     except ValueError:
         return (scan_code(text, cwd), True) if flag in FILE_FLAGS else (None, False)
-    return (organize_reason(data) if organize else None) or walk(data, cwd), True
+    return (tool_call_reason(tool_name, data) if tool_name else None) or walk(data, cwd), True
+
+
+def _wrapper_tool_name(args: list[str]) -> str:
+    for a in args:
+        if not a.startswith("-") and not a.lstrip().startswith(("{", "[")) and (
+            organize_tool(a) or group_tool(a) or watch_tool(a) or launch_tool(a)
+        ):
+            return a
+    return ""
 
 
 def scan_wrapper_args(args: list[str], cwd: str | None, stdin_docs: list[str] = ()) -> str | None:
     """Arguments of `executor call|execute` and `acp-mcp-call`: JSON, tool paths, programs or an input file."""
     # `acp-mcp-call t3_thread_organize '{"action":"settle"}'` pairs a tool word with a JSON argument.
-    organize = any(organize_tool(a) for a in args if not a.startswith("-") and not a.lstrip().startswith(("{", "[")))
+    tool_name = _wrapper_tool_name(args)
     if "-" in args or any(a.startswith("-") and a.endswith("=-") for a in args):
         for doc in stdin_docs:
             try:
@@ -577,7 +946,7 @@ def scan_wrapper_args(args: list[str], cwd: str | None, stdin_docs: list[str] = 
                 if reason := scan_code(doc, cwd):
                     return reason
                 continue
-            if reason := (organize_reason(data) if organize else None) or walk(data, cwd):
+            if reason := (tool_call_reason(tool_name, data) if tool_name else None) or walk(data, cwd):
                 return reason
     for index, arg in enumerate(args):
         flag, equals, value = arg.partition("=")
@@ -585,14 +954,14 @@ def scan_wrapper_args(args: list[str], cwd: str | None, stdin_docs: list[str] = 
         if flag in FILE_FLAGS or (flag == "--input" and equals):
             if not equals:
                 value = args[index + 1] if index + 1 < len(args) else ""
-            reason, handled = flag_payload(flag, value, cwd, organize)
+            reason, handled = flag_payload(flag, value, cwd, tool_name)
         elif arg.lstrip().startswith(("{", "[")):
             try:
                 data = json.loads(arg)
             except ValueError:
                 pass
             else:
-                reason, handled = (organize_reason(data) if organize else None) or walk(data, cwd), True
+                reason, handled = (tool_call_reason(tool_name, data) if tool_name else None) or walk(data, cwd), True
         if not handled:
             reason = (None if arg.startswith("-") else check_tool_name(arg)) or scan_code(arg, cwd)
         if reason:
@@ -654,6 +1023,8 @@ def scan_string(key: str, text: str, cwd: str | None) -> str | None:
 def check_tool_name(name: str) -> str | None:
     if name == "schedule":
         return SCHEDULE_REASON
+    if watch_tool(name) and is_child_thread():
+        return CHILD_WATCH_REASON
     if ruleset_tool(name):
         return RULESET_REASON
     return None
@@ -715,10 +1086,8 @@ def scope_reason(tool: str, args, cwd: str | None) -> str | None:
 
 def evaluate(tool: str, args, cwd: str | None) -> str | None:
     """Reason to deny this call, or None to allow it."""
-    reason = check_tool_name(tool) or scope_reason(tool, args, cwd)
+    reason = check_tool_name(tool) or scope_reason(tool, args, cwd) or tool_call_reason(tool, args)
     if reason:
-        return reason
-    if organize_tool(tool) and (reason := organize_reason(args)):
         return reason
     if tool.lower() in ("bash", "run_command", "shell", "exec_command") and isinstance(args, str):
         return scan_command(args, cwd)

@@ -33,27 +33,18 @@ proof-pack.py attach shot.png --surface web --level L3
 proof-pack.py verify --markdown
 ```
 
-- `run` records exact argv with secrets redacted, exit code, timing, head sha and a hashed log. A later `run` with the same `--label` replaces an earlier one.
-- `run` locks while recording, not while running, so concurrent steps are safe (`proof-pack.py run --label a -- cmd-a & proof-pack.py run --label b -- cmd-b & wait`).
-- `attach` records size, sha256 and surface. Auth, desktop and VNC captures on a public or unknown repo need `--redacted`, after you redact them.
-- `block` records a surface you could not reach. It refuses until every lane the rig lists for that surface is logged with `--tried LANE=EVIDENCE`. Use `--human-only` only for physical blockers: a hardware touch, biometrics, presence.
-- `verify` fails on a stale head, a missing or empty artifact, a hash mismatch, a non-zero exit, empty output, an unexhausted block, or a level below the one required.
-- `run --expect-fail` passes only if the command exits non-zero: a red-first repro. `replay --commit SHA --overlay PATH -- CMD` runs a new check on a past commit's tree; with `init --guard`, `verify` needs it to fail there and the same `run` to pass on HEAD. `verify --check-test-bar BASE` checks the added test lines in `BASE...HEAD`; `init` or `note --test-justification "<invariant>"` records why net-new tests earn a place.
-- `baseline --base <ref>` records the non-test diff against `merge-base(HEAD, <ref>)`. Run it once, before `sol-loop` or `council` starts, never inside `init`. Tests, binaries and `.proof/` are excluded. `.git/index` is never touched.
-- With a baseline, `verify` prints `Review churn`: non-test code added or rewritten since. Rebase adds none; in-place rewrites count. Warns over 15 LOC without justification; `--max-review-churn N` fails until `note --review-growth-justification "<why>"` cites finding ids (e.g. `S1`).
-- `verify --markdown` prints the PR Evidence block. Paste it; do not retype it.
-- `--check-spec-lock BASE` (and optional `--spec-report FILE`) runs `model-protocol`'s `spec-lock.py` during `verify` to guard `.tla`/`.cfg`/`.qnt` specs, `spec-lock.json` floors, and checker reports against `BASE`. For crash-between-writes, retries, sweeps, alarms, or Effect + XState concurrency, run `model-protocol` before coding.
-- The Stop hook checks the packet's verified head and tracked tree. Use `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` to test a planted bug.
-- After a narrow post-review fix, refresh every stale step label (narrow heavy suites to impacted checks when CI covers unchanged packages, keeping `review_baseline` and `--guard` replays, not `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
+- `run` records redacted argv, exit, timing, head SHA and log (same `--label` replaces prior; concurrent `run` steps are safe).
+- `attach` checks size/hash; public or unknown repos require `--redacted` on auth, desktop and VNC captures.
+- `block` requires `--tried LANE=EVIDENCE` for every rig lane (`--human-only` only for physical blockers).
+- `run --expect-fail` is a red-first repro; `replay --commit SHA --overlay PATH -- CMD` with `init --guard` proves a new check fails at `SHA` and passes on `HEAD`.
+- `baseline --base <ref>` records the non-test diff before `sol-loop` or `council` starts (run once, never inside `init`). `verify` prints `Review churn` and enforces `--max-review-churn N` until `note --review-growth-justification "<why>"` cites finding ids (e.g. `S1`).
+- `verify --markdown` prints the PR Evidence block (paste it; do not retype it). Pass `--check-test-bar BASE` (with `note --test-justification "<invariant>"` if needed) or `--check-spec-lock BASE` / `--spec-report FILE` for `model-protocol` specs.
+- Use `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` for planted-bug proofs. The Stop hook checks `verified_head_sha` and the tracked tree when a packet exists.
+- After a narrow post-review fix, refresh stale step labels (keeping `review_baseline` and `--guard` replays, not `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
 
 ## Test bar
 
-Proof is ephemeral; a permanent test must earn its place. Add one only if it
-passes all three gates: it catches what static tools cannot, it guards a
-high-consequence silent failure, and it survives a black-box refactor. Keep
-red-first repros in the packet (`run --expect-fail`). Reject source-text greps,
-constant echoes, mock-count-only checks and `--minimum` ratchets. See
-`references/test-bar.md`.
+Default to ephemeral proof; add a permanent test only if it passes all three gates and avoids the reject list in [references/test-bar.md](references/test-bar.md).
 
 ## Gate
 

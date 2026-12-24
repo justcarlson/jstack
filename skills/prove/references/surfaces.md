@@ -69,7 +69,7 @@ Attach the audio and the transcript, both `--surface audio`.
 
 ## Stateful cores and protocols (`tear`)
 
-Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks. When steps can crash between writes, retry after unknown outcomes, or interleave across sweeps, alarms, or concurrent writers (including Effect + XState lifecycles), model the protocol first with `model-protocol` (`tla-ts` or Quint + `quint-connect-ts`), then pair each guard flip with a real-code twin test proven by `proof-pack.py mutation`.
+Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks. For crash-between-writes, retry, sweep, alarm, or concurrent-writer protocols, follow `model-protocol` first and pair guard flips with twin `proof-pack.py mutation` proofs.
 
 1. Fake only the network boundary. Keep the clock, scheduler and RNG seeded and under test control. Mock nothing inside the core.
 2. Write the model: a small, obviously correct reference. Generate command sequences and compare the core to the model after each step (property-based and model-based).
@@ -111,6 +111,4 @@ Before you record `block --human-only --class physical`:
 2. Try each one. Log what happened with `--tried LANE=EVIDENCE`.
 3. If the rig has no lane for the surface, log at least two different methods.
 
-`proof-pack.py block` refuses until the log covers every lane, and `verify` checks it again.
-
-CAPTCHA, anti-bot checks, human 2FA prompts, access denials and approval denials are not physical. Do not try to get past them. Record `block --class captcha|anti-bot|2fa|access-denied|approval`, stop and ask the user. They are never handed to a fallback model.
+`proof-pack.py block` and `verify` enforce lane exhaustion. Non-physical blocks (`captcha`, `anti-bot`, `2fa`, `access-denied`, `approval`) follow `prove`'s stop rules and are never handed to a fallback model.

@@ -13,7 +13,7 @@ adds net test lines also needs a `### New tests` section. A body that cites a
 sol-loop or council review needs a `## Review ledger` table (Id, Severity,
 Decision, Reason — non-empty Reason on every row), or `No findings.` after a
 single round; low-risk PRs that skip local model review may omit the section.
-Text only: no git.
+Text only unless --require-new-tests runs git diff.
 
 Exit codes: 0 ok, 1 body failed, 2 usage error. Errors print as GitHub
 `::error` annotations, which also read fine in a terminal.

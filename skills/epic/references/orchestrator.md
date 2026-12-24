@@ -14,7 +14,7 @@ Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `model-protocol`
 
 ## State and merges
 
-Keep tasks, decisions and progress in the living plan. For a simple single wave, the plan suffices. For multi-wave parallel work, use `skills/epic/scripts/epic-state.py` with `.epic/state.json` to prevent collisions. `add-task` rejects overlapping scopes within a wave and briefs of 2500 tokens or more. For each task, `checkpoint` records its integrated PR head, proof head and review verdict (`APPROVE` or `SKIP_LOW_RISK` for verified low-risk skips). Run `check-ready` before merging those PRs.
+Keep tasks, decisions and progress in the living plan. For a simple single wave, the plan suffices. For multi-wave parallel work, use `skills/epic/scripts/epic-state.py` (`add-task`, `checkpoint`, `check-ready`) with `.epic/state.json` to prevent scope collisions and gate merge readiness.
 
 Export `JSTACK_ALLOWED_GLOBS` (comma-separated) to enforce each worker's scope. Workers return targeted results and artifacts. A worker delivering the integrated PR can supply its verified packet.
 
@@ -27,7 +27,7 @@ Record the active Orchestrator in the plan. On replacement, transfer ownership b
 
 1. `plan_ready`: default `epic` stops after Stage 2. Zero issues, worktrees or PRs exist. End with the plan link, top verdict and the defaults you chose.
 2. `taste_pick`: a UI or feel showcase is ready. Checkpoint the showcase link and options, then end with numbered options.
-3. `needs_user` covers only unresolved `full-send` gates. Send one ask with a recommendation.
+3. `needs_user` covers only unresolved [full-send](../../full-send/SKILL.md) gates. Send one ask with a recommendation.
 4. `done` carries the requested diff, ready PR or merge and proof.
 5. `blocked` reports a routing handoff or unrecoverable blocker with a recommendation.
 
@@ -38,8 +38,8 @@ Never wake Main on progress, a worker exit or a pending check.
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Default parallel read-only discovery to a Lossless Swarm on `worker_cheap` / `swarm_worker` ([swarm-pattern.md](swarm-pattern.md)): run scouts when the split is unclear, then parallel tracks (`delegate_task` with `isolation: "shared"` — never worktrees in Stage 1) writing raw, unfiltered dumps on disk and returning only paths and 3-line statuses. Layer-1 reads every complete dump and spot-checks high-impact claims against the raw source. Run `council` only on explicit request. Delegates stay read-only and start no subagents.
-3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions. Flag any stateful or concurrent protocol (crash-between-writes, retries after unknown outcomes, sweeps, alarms, `waitUntil`, Effect + XState lifecycles with shared writers) for `model-protocol` before coding waves begin.
+2. Default parallel read-only discovery to a Lossless Swarm on `worker_cheap` / `swarm_worker` ([swarm-pattern.md](swarm-pattern.md), `isolation: "shared"` — never worktrees in Stage 1). Run `council` only on explicit request. Delegates stay read-only and start no subagents.
+3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions. Flag stateful or concurrent protocols for `model-protocol` before coding waves begin.
 
 ## Stage 2: Living plan
 
@@ -57,14 +57,7 @@ Stay read-only. Audit live state first.
 
 ### Thread groups (lazy)
 
-Groups are cosmetic. Stay lazy: never create or touch a group for plan-only `epic` (Stages 1–2) or for waves that use only `delegate_task`. Those children already nest under their parent, and a 1-member group hides Main's row badges in T3.
-
-Right before the first `t3_thread_launch` or `create_threads`, and again on every cold start, resume or wave before you launch:
-
-1. Resolve one epic group `{ id, name }`: reuse `Group` from the living plan first, then any `group` Main passed. Only when neither exists, mint a new UUID and a name of 80 characters or fewer, such as `Epic: <short goal>`, and persist `Group: { id, name }` in the living plan.
-2. Verify the group after each launch. Top-level workers inherit an existing group. For an ungrouped worker, call `t3_thread_group({ threadId: launchedThreadId, action: "group", group })` immediately. Never move a worker between groups.
-3. If `mainThreadId` is ungrouped, call `t3_thread_group({ threadId: mainThreadId, action: "group", group })` once, before the first top-level worker, in any project (`t3-slack-inbox` too). Never archive or settle Main.
-4. On any `t3_thread_group` error (tool absent, `capability_denied`, `invalid_request`, runtime-mode denial), skip it and continue ungrouped. Do not retry. Never `ungroup` or move a thread out of a group.
+Groups are cosmetic. Stay lazy: touch none for plan-only `epic` (Stages 1–2) or `delegate_task`-only waves. Right before the first `t3_thread_launch` or `create_threads` (and on every cold start/resume), resolve one `Group: { id, name }` (living plan first, then Main's `group`, else mint a UUID + name ≤80 chars like `Epic: <short goal>`), persist it in the living plan, group an ungrouped `mainThreadId` once, and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, grouping, error skip, and no ungroup. Never archive or settle Main.
 
 ## Stage 4: Worktree waves
 
@@ -75,15 +68,15 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
    - Use a fresh worker per wave. Inside one wave, a worker that is warm on a domain (it already read the files and has the proof harness running) may take the next related fix: send it the new brief through its prior session or thread when that is safe (same file scope, no pending verdict, no drift on `main`), not a cold start. Fresh worker for unrelated scope, after a failed attempt on one premise, or for review.
    - Default to `worker_cheap` / `swarm_worker` for disjoint slices, bulk refactors, tests, repros and read-only audits. Escalate a slice to `worker_strong` only for high-ambiguity cross-cutting design, security or concurrency work, judging, or after `worker_cheap` fails twice on the same slice.
    - Fan-out of cheap workers, refutation and several attempts then a judge follow [swarm-pattern.md](swarm-pattern.md). Never skip its synthesis stage.
-3. Apply `full-send`'s merge gate to each PR. Use `pr`, `file-pr` and `babysit-pr`. Upload any images with `pr-image`. Require cross-family `sol-loop` on high-risk diffs and skip it on low-risk PRs. Run `council` only on request. Apply `sol-loop`'s decline-by-default triage and include `## Review ledger` after local review.
-4. Apply the proof gate once per integrated PR head. If `verified_head_sha` is missing or stale, refresh affected checks and run `proof-pack.py verify` before merge. For modeled protocols, require `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.py mutation` proofs for each twin test.
+3. Apply [full-send](../../full-send/SKILL.md)'s merge gate (`pr`, `file-pr`, `babysit-pr`, `pr-image` for images, cross-family `sol-loop` on high-risk diffs, `council` only on request).
+4. Apply [prove](../../prove/SKILL.md)'s Gate once per integrated PR head. For modeled protocols, add `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.py mutation` proofs.
 5. Open authorized PRs after targeted checks, keeping dependent PRs in draft until integrated. Overlap CI, proof and independent work from the verified base. Use `watch_pull_request` for PRs you own or `pr-wait` as a delegated child.
 6. Repeatable unattended pipelines can run as T3 Durable Workflows: `~/.t3/workflows/*.ts`, start with `t3 workflow start <name> --key <key>`, inspect with `t3 workflow show <run>`, ask the user with `T3.ask(...)`. Keep `T3.ask(...)` for the 4 `full-send` gates only.
 7. Stay unattended under `full-send`'s four-gate rule.
 
 ## Stage 5: Sequential merge and live proof
 
-1. With merge authority, merge **one PR or non-overlapping wave at a time**, after CI, previews, reviews and proof pass, with `gh pr merge --squash` in repos you own. For a stacked chain, `pull_request_merge` with `method: "squash"`, `expectedHeadSha` and `stack: true` merges the layers at once, only after `proof-pack.py verify` passes on every layer's head. `auto: true` does not replace that gate.
+1. With merge authority, merge **one PR or non-overlapping wave at a time** under [full-send](../../full-send/SKILL.md)'s merge gate (including stacked squash merge and per-layer proof).
 2. Batch authorized deploys at the end unless the next wave needs a live migration, endpoint or container digest.
 3. When authorized, cut over personal, private and single-user tools directly. Reserve additive-first migrations, backwards-compatible cutovers, rollback and dead-man guards for live multi-user production services. Prune stale snapshots and temp worktrees. Fast-forward local `main`.
 4. Only when a deploy or live surface changed, verify the affected behavior live (L4) and record the result. Keep the PR head's verified packet after squash merge.
@@ -100,4 +93,4 @@ Right before the first `t3_thread_launch` or `create_threads`, and again on ever
 - Never merge overlapping PRs. Serialize shared files.
 - Never stop at "PR opened" while CI, deploys or waves run.
 - Behind a chat bridge, chat posts only the final text of a user-answering turn. Fold progress into a wake message. Never add heartbeat wakes.
-- Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+- Follow `full-send`'s four user gates and `prove`'s refusal/stop rules; never bypass branch protection.

@@ -66,4 +66,4 @@ Stock defaults, no local roles. Use the models named in your harness rules.
 - `full send` is not the epic trigger. It belongs to each deliverable.
 - Never run Stages 3–6 from an unpinned Main thread outside `t3-slack-inbox`.
 - Never run two Orchestrators at once for the same epic. Resume after a wake only once the prior Orchestrator run ended.
-- Never bypass a `full-send` gate, CAPTCHA, anti-bot or 2FA check, branch protection or access denial.
+- Follow `full-send` user gates and `prove` stop rules; never bypass branch protection.

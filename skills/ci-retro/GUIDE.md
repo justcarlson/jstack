@@ -80,12 +80,7 @@ tests. The time was in setup.
 - **Match parallelism to cores.** A 4-vCPU job ran 8 tasks at once. Half the
   concurrency was as fast and removed a flaky test.
 
-Split tests into contract and bloat. A contract test guards a silent,
-high-consequence failure through the public surface (auth, data loss, a wire
-format) and stays. Bloat (source-text greps, constant echoes, mock-count-only
-checks, one-off trophies, count ratchets) gets deleted. One audit of 20,000
-test cases found little bloat, so deleting tests alone saved no time there. The
-time was in setup and queues; run `prove`'s test bar before you add or keep one.
+Before adding or deleting tests for CI speed, apply [prove](../prove/SKILL.md)'s test bar ([test-bar.md](../prove/references/test-bar.md)). One audit of 20,000 test cases found little bloat; the time was in setup and queues.
 
 ## 7. Run everything in parallel
 

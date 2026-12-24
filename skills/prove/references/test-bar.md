@@ -47,10 +47,10 @@ A permanent test must pass every gate.
 - `--minimum` count ratchets: a JUnit or test-count floor. It rewards adding
   tests and blocks deleting dead ones.
 
-`proof-pack.py verify --check-test-bar <base-ref>` flags the first three
-mechanically from the diff: `--minimum` floors above 1, repo-file greps in
-added lines, and net test growth over 40 lines with no
-`--test-justification`.
+`proof-pack.py verify --check-test-bar <base-ref>` flags `--minimum` floors > 1,
+repo-file greps in added test lines, and > 40 net test lines without
+`--test-justification`; `scripts/test-budget.py` also bans `source_read`,
+`minimum_floor`, and `mock_count_only` in `tests/`.
 
 ## Surface bifurcation
 
