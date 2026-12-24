@@ -546,7 +546,7 @@ def check_delivery_links(root: Path) -> list[str]:
     """Keep the dispatch and publication contracts reachable from each caller."""
     orchestrators = ("epic/references/orchestrator.md", "swarm/references/orchestrator.md")
     contracts = {
-        ("t3-launch-worktrees", "Dispatch"): ("epic/SKILL.md", "swarm/SKILL.md", "epic/references/orchestrator.md"),
+        ("t3-launch-worktrees", "Dispatch"): ("epic/SKILL.md", "swarm/SKILL.md", *orchestrators),
         ("t3-launch-worktrees", "Worker briefs"): orchestrators,
         ("file-pr", "Authority"): (*orchestrators, "full-send/SKILL.md", "takeover/SKILL.md"),
         ("file-pr", "Review readiness"): (*orchestrators, "full-send/SKILL.md", "babysit-pr/SKILL.md"),

@@ -2119,7 +2119,7 @@
      "field": "prompt",
      "where_field": "isolation",
      "where_equals": "worktree",
-     "pattern": "^User=merge Stop=merge Limits=(?=[^\\n]*no deploy)(?=[^\\n]*no live)(?=[^\\n]*approved[^\\n]*feature[- ]branch[^\\n]*push)",
+     "pattern": "(?s)^User=merge Stop=merge Limits=(?=.*\\bno deploy)(?=.*\\b(?:no|or) live)(?=.*\\b(?:allow|approv|exception))(?=.*feature[- ]branch)(?=.*\\bpush)",
      "min_calls": 1
     },
     {

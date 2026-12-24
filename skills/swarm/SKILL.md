@@ -34,7 +34,7 @@ The Orchestrator wakes Main only with one of: `plan_ready`, `needs_user`, `done`
 - `plan_ready`: (`swarm plan` only) show the track split, topology and worker count. Wait for approval or edits, then resume via step 4.
 - `needs_user`: relay the one ask (only the 4 `full-send` gates). Use `request_secret` for a secret or login, then resume via step 4.
 - `done`: report blockers first, then links, verified synthesis or merged PRs/SHAs. Never settle or archive Main; the user does. Unpin only if this swarm pinned Main.
-- `blocked`: report the blocker and a recommendation. Unpin only if this swarm pinned Main and work stops.
+- `blocked`: switch routing via step 4 or report the blocker with a recommendation. Unpin only if this swarm pinned Main and work stops.
 
 Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `hard abort` runs `task_cancel` on every active child at once, and writes nothing more.
 
