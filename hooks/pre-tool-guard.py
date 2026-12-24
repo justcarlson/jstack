@@ -275,6 +275,10 @@ def organize_reason(args) -> str | None:
 _JS_SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "v": "\v", "f": "\f", "b": "\b", "0": "\0"}
 _JS_ESCAPE_RE = re.compile(r"\\(?:\r\n|[\r\n]|u\{([0-9A-Fa-f]+)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(.))")
 _JS_NULLISH_END = re.compile(r"^(?:null|undefined)\b\s*(?:[,}]|$)")
+_JS_REGEX_KEYWORDS = frozenset(
+    {"return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"}
+)
+_JS_REGEX_PREV = frozenset("([{,;:=!&|?+-*%^~<>")
 
 
 def _js_unescape(m: re.Match[str]) -> str:
@@ -305,6 +309,50 @@ def _js_skip_comment(code: str, i: int) -> int:
     return i
 
 
+def _js_regex_allowed(code: str, i: int) -> bool:
+    """True when `/` at `i` can begin a JS regex literal rather than division."""
+    j = i - 1
+    while j >= 0 and code[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    if code[j] in "+-" and j > 0 and code[j - 1] == code[j]:
+        return False
+    if code[j] in _JS_REGEX_PREV:
+        return True
+    if code[j].isalnum() or code[j] in "_$":
+        k = j
+        while k > 0 and (code[k - 1].isalnum() or code[k - 1] in "_$"):
+            k -= 1
+        return code[k : j + 1] in _JS_REGEX_KEYWORDS
+    return False
+
+
+def _js_regex_end(code: str, start: int) -> int:
+    """Index after a JS `/pattern/flags` literal starting at `start`, or `start` if not a regex."""
+    if code[start : start + 2] in ("//", "/*") or not _js_regex_allowed(code, start):
+        return start
+    i, n, in_class = start + 1, len(code), False
+    while i < n:
+        ch = code[i]
+        if ch in "\r\n":
+            return start
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and code[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    return start
+
+
 def _js_string_end(code: str, start: int) -> int:
     """Index after the closing quote of a JS string or template literal starting at `start`."""
     quote, i, n = code[start], start + 1, len(code)
@@ -322,7 +370,7 @@ def _js_string_end(code: str, start: int) -> int:
 
 
 def _balanced_js_end(code: str, start: int) -> int:
-    """Index after the matching ), ] or } from `start`, skipping JS comments and string literals."""
+    """Index after the matching ), ] or } from `start`, skipping JS comments, strings, and regexes."""
     depth, i, end = 0, start, min(len(code), start + 4000)
     while i < end:
         nxt = _js_skip_comment(code, i)
@@ -332,6 +380,9 @@ def _balanced_js_end(code: str, start: int) -> int:
         ch = code[i]
         if ch in "\"'`":
             i = _js_string_end(code, i)
+            continue
+        if ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+            i = re_end
             continue
         if ch in "([{":
             depth += 1
@@ -347,40 +398,79 @@ def _balanced_js(code: str, start: int) -> str:
     return code[start : _balanced_js_end(code, start)]
 
 
+def _js_template_transform(code: str, start: int, fn, *, blank_text: bool) -> tuple[str, int]:
+    """Transform a backtick template literal at `start`, applying `fn` to `${...}` expressions."""
+    out = ["`"]
+    i, n = start + 1, len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "\\":
+            chunk = code[i : i + 2]
+            out.append(" " * len(chunk) if blank_text else chunk)
+            i += len(chunk)
+        elif ch == "`":
+            out.append("`")
+            return "".join(out), i + 1
+        elif code[i : i + 2] == "${":
+            end = _balanced_js_end(code, i + 1)
+            closed = end > i + 2 and code[end - 1] == "}"
+            inner = code[i + 2 : end - 1 if closed else end]
+            out.append("${" + fn(inner) + ("}" if closed else ""))
+            i = end
+        else:
+            out.append(" " if blank_text else ch)
+            i += 1
+    return "".join(out), n
+
+
 def _js_strip_comments(code: str) -> str:
-    """Replace JS // and /* */ comments with spaces while keeping string literals intact."""
+    """Replace JS // and /* */ comments with spaces while keeping strings and regexes intact."""
     out: list[str] = []
     i, n = 0, len(code)
     while i < n:
-        if code[i] in "\"'`":
+        ch = code[i]
+        if ch == "`":
+            chunk, i = _js_template_transform(code, i, _js_strip_comments, blank_text=False)
+            out.append(chunk)
+        elif ch in "\"'":
             end = _js_string_end(code, i)
             out.append(code[i:end])
             i = end
         elif (nxt := _js_skip_comment(code, i)) != i:
             out.append(" ")
             i = nxt
+        elif ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+            out.append(code[i:re_end])
+            i = re_end
         else:
-            out.append(code[i])
+            out.append(ch)
             i += 1
     return "".join(out)
 
 
 def _js_outside_strings(code: str) -> str:
-    """Blank string literal bodies (preserving offsets), keeping bracket keys like `["t3_thread_launch"]`."""
+    """Blank string/regex/template-text bodies (preserving offsets), keeping `${...}` expressions and bracket keys."""
     out: list[str] = []
     i, n = 0, len(code)
     while i < n:
-        if code[i] in "\"'`":
+        ch = code[i]
+        if ch in "\"'`":
             end = _js_string_end(code, i)
-            inner = code[i + 1 : end - 1]
-            if inner.isidentifier() and code[end:].lstrip().startswith("]"):
+            if code[i + 1 : end - 1].isidentifier() and code[end:].lstrip().startswith("]"):
                 out.append(code[i:end])
+                i = end
+            elif ch == "`":
+                chunk, i = _js_template_transform(code, i, _js_outside_strings, blank_text=True)
+                out.append(chunk)
             else:
                 tail = code[end - 1] if end - i > 1 else ""
-                out.append(code[i] + " " * max(0, end - i - 2) + tail)
-            i = end
+                out.append(ch + " " * max(0, end - i - 2) + tail)
+                i = end
+        elif ch == "/" and (re_end := _js_regex_end(code, i)) > i:
+            out.append("/" + " " * (re_end - i - 1))
+            i = re_end
         else:
-            out.append(code[i])
+            out.append(ch)
             i += 1
     return "".join(out)
 
@@ -419,6 +509,9 @@ def _js_top_prop(obj: str, want: str) -> tuple[bool, str]:
             continue
         if ch in "\"'`":
             i = _js_string_end(obj, i)
+            continue
+        if ch == "/" and (re_end := _js_regex_end(obj, i)) > i:
+            i = re_end
             continue
         if ch in "([{":
             depth += 1
