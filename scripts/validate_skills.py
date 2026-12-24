@@ -58,6 +58,7 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "disable auto-merge (`gh pr merge --disable-auto`)",
             "once every non-ci gate passes on the final head",
+            "deleting unregenerable data",
             "deleting data that cannot be regenerated",
             "touching production or a host outside",
         ),
@@ -66,21 +67,23 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "prove",
         (
             "never bypass a `full-send` gate, captcha",
-            "proof is ephemeral; a permanent test must earn its place",
-            "reject source-text greps",
+            "never route around these. record them with `block --class`",
+            "proof and tests are different things",
+            "source-text greps:",
         ),
     ),
     (
         "t3-launch-worktrees",
         (
-            "never `ungroup` or move a thread out of a group",
-            "cansharegroup",
+            "never `ungroup` or move a thread",
+            "passes the group on through `t3_thread_launch`",
         ),
     ),
     (
         "babysit-pr",
         (
             "codex-review-state:v1",
+            "cap `@codex review` at 1 batched re-run",
             "post at most one `@codex review`",
         ),
     ),
@@ -88,6 +91,7 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "swarm",
         (
             "default to real: false",
+            "lossless research / audit swarm",
             "lossless swarm (4 stages)",
         ),
     ),
@@ -111,6 +115,7 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 ENFORCEMENT_COVERAGES = frozenset({"validator", "script", "hook + prose", "judgment"})
+ENFORCER_FILE_EXTS = (".py", ".ts", ".sh", ".json", ".yml", ".yaml", ".md")
 NON_SCRIPT_NAMES = frozenset({"README.md", "package.json", "__init__.py"})
 
 
@@ -435,7 +440,7 @@ def _enforcement_tables(text: str) -> tuple[list[list[str]], list[list[str]]]:
 
 
 def _check_enforcer_paths(root: Path, label: str, enforcer: str, *, allow_judgment: bool = True) -> list[str]:
-    paths = [t for t in BACKTICK.findall(enforcer) if "/" in t]
+    paths = [t for t in BACKTICK.findall(enforcer) if "/" in t or t.endswith(ENFORCER_FILE_EXTS)]
     if not paths and (not allow_judgment or not enforcer.startswith("judgment")):
         return [f"{ENFORCEMENT}: row {label[:50]!r} names no enforcer path; name one or write judgment"]
     return [f"{ENFORCEMENT}: row {label[:50]!r} names {path}, which does not exist" for path in paths if not (root / path).exists()]
@@ -458,6 +463,8 @@ def check_enforcement(root: Path) -> list[str]:
         if not any(b.startswith(rule) for b in bullets):
             errors.append(f"{ENFORCEMENT}: row {rule[:50]!r} matches no rules/AGENTS.md bullet")
         errors += _check_enforcer_paths(root, rule, enforcer)
+    if not skill_rows:
+        errors.append(f"{ENFORCEMENT}: missing ## Skill enforcers table rows")
     seen_invariants: set[str] = set()
     for row in skill_rows:
         invariant, enforcer = row[0], row[1]

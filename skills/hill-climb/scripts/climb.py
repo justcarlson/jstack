@@ -400,13 +400,28 @@ def holdout_rels(d: Path, lock: dict, charter: dict) -> set[str]:
     return out
 
 
+def _tracked_in_owner(owner_root: Path, paths: list[str]) -> list[str]:
+    inside = [p for p in paths if p and not p.startswith("../") and p != ".."]
+    if not inside:
+        return []
+    out = git("-C", str(owner_root), "ls-files", "--", *inside, check=False)
+    return [p for p in out.splitlines() if p.strip()]
+
+
 def cmd_preflight(args) -> tuple[int, dict]:
     d = Path(args.dir)
     checks, codes = [], []
     hold_rels: set[str] = set()
+    owner_root: Path | None = None
+    owner_hold_rels: list[str] = []
     try:
         lock, charter = load_locked(d)
+        owner_root = Path(lock.get("root") or d.resolve().parent).resolve()
         hold_rels = holdout_rels(d, lock, charter)
+        owner_hold_rels = [
+            norm(os.path.relpath(Path(p) if Path(p).is_absolute() else owner_root / p, owner_root))
+            for p in charter["holdout"]["pin_files"]
+        ]
         checks.append({"check": "charter_lock", "ok": True})
     except Tamper as exc:
         checks.append({"check": "charter_lock", "ok": False, "detail": str(exc)})
@@ -426,8 +441,12 @@ def cmd_preflight(args) -> tuple[int, dict]:
     checks.append({"check": "clean_tree", "ok": clean, "dirty_files": dirty[:10]})
     if not clean:
         codes.append(REJECTED)
-    tracked_climb = [p for p in git("ls-files", "--", rel).splitlines() if p.strip()]
-    tracked_holdout = [p for p in git("ls-files", "--", *sorted(hold_rels)).splitlines() if p.strip()] if hold_rels else []
+    if owner_root is not None:
+        owner_dir_rel = norm(os.path.relpath(d.resolve(), owner_root))
+        tracked_climb = _tracked_in_owner(owner_root, [owner_dir_rel])
+        tracked_holdout = _tracked_in_owner(owner_root, sorted(owner_hold_rels))
+    else:
+        tracked_climb, tracked_holdout = [], []
     untracked_ok = not tracked_climb and not tracked_holdout
     checks.append({"check": "untracked_state", "ok": untracked_ok, "tracked_climb": tracked_climb[:5], "tracked_holdout": tracked_holdout[:5]})
     if not untracked_ok:
@@ -1115,6 +1134,7 @@ def _st_worktree(t: SelfTest) -> None:
     wt = t.repo.parent / (t.repo.name + "-wt")
     t.sh("git", "worktree", "add", "-q", "--detach", str(wt))
     t.expect("worker worktree lacks uncommitted holdout pin", (wt / "bench" / "holdout.py").exists(), False)
+    t.expect("preflight from worker worktree against shared run dir passes", t.climb("preflight", "--dir", str(t.repo / ".climb"), cwd=wt)[0], OK)
     code = t.climb("holdout", "--dir", str(t.repo / ".climb"), "--dev-delta", "0.1", "--holdout-delta", "0.1", cwd=wt)[0]
     t.expect("holdout pins resolve from the recorded root", code, OK)
     t.write(".climb-inner/holdout/h.py", "print('{\"holdout_delta\": 0.04}')\n")

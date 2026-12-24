@@ -49,7 +49,7 @@ trace. A candidate with no measured win stays a proposal.
    | Flake | the same commit fails, then passes | fix or quarantine it with an owner; lower parallelism if it races |
    | Dead weight | a job that never failed in 90 days and duplicates another | delete it |
 
-   Follow `no-prose` when adding rules: mechanical rules become checks that can fail; only judgment calls belong in narrow `AGENTS.md` / coding standards.
+   Follow [no-prose](../no-prose/SKILL.md) when adding rules: mechanical rules become checks that can fail; only judgment calls belong in narrow `AGENTS.md` / coding standards.
 
 4. **Rank.** Order by seconds removed from the critical path times runs per
    month, most first. A quiet cold cache on every PR can outrank a loud flake

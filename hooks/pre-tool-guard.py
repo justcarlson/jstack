@@ -140,12 +140,15 @@ CHILD_THREAD_PREFIXES = ("thread:delegated-task:", "thread:subagent:")
 CALL_NAME_KEYS = frozenset({"name", "tool", "toolname", "function", "toolpath", "path"})
 CALL_ARG_KEYS = frozenset({"arguments", "args", "input", "params", "parameters", "toolinput", "toolargs", "toolarguments"})
 STDIN_WRAPPER = re.compile(r"\bacp-mcp-call\b|\bexecutor\b")
-ORGANIZE_CALL = re.compile(r"t3_thread_organize[\"'`\]\s]*\(")
-GROUP_CALL = re.compile(r"t3_thread_group[\"'`\]\s]*\(")
-WATCH_CALL = re.compile(r"watch_pull_request[\"'`\]\s]*\(")
+ORGANIZE_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_organize[\"'`\]\s]*\(")
+GROUP_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_group[\"'`\]\s]*\(")
+WATCH_CALL = re.compile(r"(?<![A-Za-z0-9_])watch_pull_request[\"'`\]\s]*\(")
+LAUNCH_CALL = re.compile(r"(?<![A-Za-z0-9_])t3_thread_launch[\"'`\]\s]*\(")
 CODE_ACTION = re.compile(r"""["'`]?action["'`]?\s*:\s*["'`](\w+)["'`]""")
 CODE_THREAD_ID = re.compile(r"""["'`]?threadId["'`]?\s*:\s*(["'`])(.*?)\1""")
 CODE_ENVIRONMENT_ID = re.compile(r"""["'`]?environmentId["'`]?\s*:\s*(?!null\b|undefined\b|["'`]{2})\S""")
+CODE_WORKTREE_TYPE = re.compile(r"""["'`]?type["'`]?\s*:\s*["'`]worktree["'`]""", re.IGNORECASE)
+CODE_BASE_REF = re.compile(r"""["'`]?baseRef["'`]?\s*:\s*(["'`])(.*?)\1""")
 
 RULESET_MUTATION = re.compile(r"(?:create|update|delete)(?:RepositoryRuleset|BranchProtectionRule)", re.IGNORECASE)
 RULESET_URL = re.compile(r"/(?:rulesets?|branches/[^/\s'\"]+/protection)(?:[/?\s'\"]|$)", re.IGNORECASE)
@@ -181,20 +184,28 @@ def _key(name) -> str:
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
 
+def _tool_tail(name) -> str:
+    if not isinstance(name, str):
+        return ""
+    tail = re.split(r"[.:/]|__", name.lower())[-1]
+    tail = re.sub(r"^mcp_[a-z0-9-]+_", "", tail)
+    return _norm(tail)
+
+
 def organize_tool(name) -> bool:
-    return isinstance(name, str) and _norm(name).endswith(ORGANIZE_TOOL)
+    return _tool_tail(name) == ORGANIZE_TOOL
 
 
 def group_tool(name) -> bool:
-    return isinstance(name, str) and _norm(name).endswith(GROUP_TOOL)
+    return _tool_tail(name) == GROUP_TOOL
 
 
 def watch_tool(name) -> bool:
-    return isinstance(name, str) and _norm(name).endswith(WATCH_TOOL)
+    return _tool_tail(name) == WATCH_TOOL
 
 
 def launch_tool(name) -> bool:
-    return isinstance(name, str) and _norm(name).endswith(LAUNCH_TOOL)
+    return _tool_tail(name) == LAUNCH_TOOL
 
 
 def is_child_thread() -> bool:
@@ -295,6 +306,15 @@ def scan_organize_code(code: str) -> str | None:
             return UNGROUP_REASON
     if is_child_thread() and WATCH_CALL.search(code):
         return CHILD_WATCH_REASON
+    for call in LAUNCH_CALL.finditer(code):
+        window = _balanced(code, call.end() - 1)
+        if not CODE_WORKTREE_TYPE.search(window):
+            continue
+        base_ref = CODE_BASE_REF.search(window)
+        if not base_ref and "baseRef" in window:
+            continue
+        if not base_ref or not base_ref.group(2).strip():
+            return WORKTREE_BASE_REF_REASON
     return None
 
 

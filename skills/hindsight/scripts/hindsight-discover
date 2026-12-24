@@ -93,10 +93,15 @@ SECRET_VALUE_RE = re.compile(
 )
 
 
-def safe_overlay(value: object, transform=lambda s: s) -> object:
-    if not isinstance(value, str):
-        return value
-    return "<redacted>" if SECRET_VALUE_RE.search(value) else transform(value)
+def redact_secrets(value: object) -> object:
+    """Scrub secret-like substrings from every string in output structures."""
+    if isinstance(value, str):
+        return SECRET_VALUE_RE.sub("<redacted>", value)
+    if isinstance(value, dict):
+        return {redact_secrets(k): redact_secrets(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_secrets(v) for v in value]
+    return value
 
 
 def secret_paths(value: object, prefix: str = "") -> list[str]:
@@ -507,11 +512,11 @@ def discover(args: argparse.Namespace, home: Path, cfg: dict | None, cfg_path: P
     overlays: dict = {}
     for key in ("analytics_mcp", "t3_mcp"):
         if cfg_view.get(key):
-            overlays[key] = {"name": safe_overlay(cfg_view[key]) if isinstance(cfg_view[key], str) else True, "status": "declared"}
+            overlays[key] = {"name": cfg_view[key] if isinstance(cfg_view[key], str) else True, "status": "declared"}
     if cfg_view.get("queries_ref"):
         ref = cfg_view["queries_ref"]
         exists = isinstance(ref, str) and os.path.isfile(expand(home, ref))
-        overlays["queries_ref"] = {"path": safe_overlay(ref, lambda s: tilde(home, s)) if isinstance(ref, str) else None, "exists": exists}
+        overlays["queries_ref"] = {"path": tilde(home, ref) if isinstance(ref, str) else None, "exists": exists}
 
     found = [n for n, v in harnesses.items() if v["found"] and v.get("readable", True)]
     missing = [n for n in harnesses if n not in found]
@@ -793,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         check = run_check(result, cfg, cfg_error, home)
         result["check"] = check
+    result = redact_secrets(result)
+    check = result.get("check")
 
     if args.human:
         print(human(result, check, wrote))

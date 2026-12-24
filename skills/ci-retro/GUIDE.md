@@ -80,7 +80,7 @@ tests. The time was in setup.
 - **Match parallelism to cores.** A 4-vCPU job ran 8 tasks at once. Half the
   concurrency was as fast and removed a flaky test.
 
-Before adding or deleting tests for CI speed, apply `prove`'s test bar (`references/test-bar.md`). One audit of 20,000 test cases found little bloat; the time was in setup and queues.
+Before adding or deleting tests for CI speed, apply [prove](../prove/SKILL.md)'s test bar ([test-bar.md](../prove/references/test-bar.md)). One audit of 20,000 test cases found little bloat; the time was in setup and queues.
 
 ## 7. Run everything in parallel
 

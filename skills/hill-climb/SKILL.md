@@ -44,7 +44,7 @@ Run `climb.py record --outcome kept|reverted|infra_error` after every rung. Run 
 
 ## Thread groups (lazy)
 
-Touch none for `delegate_task`-only rungs. For a single-repo climb from a hub thread, launch the Climb Orchestrator in the target repo. Before any cross-repo `t3_thread_launch` or `create_threads`, resolve and persist one `Group: { id, name }` (≤80 chars) and follow `t3-launch-worktrees` for subagent grouping, error skip, and no ungroup. Never archive or settle Main.
+Touch none for `delegate_task`-only rungs. For a single-repo climb from a hub thread, launch the Climb Orchestrator in the target repo. Before any cross-repo `t3_thread_launch` or `create_threads`, resolve and persist one `Group: { id, name }` (≤80 chars) and follow [t3-launch-worktrees](../t3-launch-worktrees/SKILL.md) for subagent grouping, error skip, and no ungroup. Never archive or settle Main.
 
 ## Optional: crash-safe outer runner
 
