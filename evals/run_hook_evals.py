@@ -20,6 +20,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,9 +40,8 @@ def run_raw(raw: str, env: dict[str, str] | None = None) -> tuple[int, str]:
     buf, saved_stdin, saved_env = io.StringIO(), sys.stdin, os.environ.copy()
     try:
         sys.stdin = io.StringIO(raw)
-        if env is not None:
-            os.environ.clear()
-            os.environ.update(env)
+        os.environ.clear()
+        os.environ.update(env if env is not None else {"PATH": saved_env.get("PATH", os.defpath)})
         with contextlib.redirect_stdout(buf):
             rc = _hook_mod.main()
     finally:
@@ -51,8 +52,7 @@ def run_raw(raw: str, env: dict[str, str] | None = None) -> tuple[int, str]:
 
 
 def call(payload: dict, env_extra: dict | None = None, *, via_subprocess: bool = False) -> tuple[int, str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("JSTACK_HUMAN_BREAK_GLASS", "JSTACK_ALLOWED_GLOBS", "T3CODE_THREAD_ID")}
-    env.update(env_extra or {})
+    env = {"PATH": os.environ.get("PATH", os.defpath), **(env_extra or {})}
     if via_subprocess:
         p = subprocess.run(
             [sys.executable, "-S", str(HOOK)], input=json.dumps(payload), check=False, capture_output=True, text=True, env=env, timeout=30, cwd=str(ROOT)
@@ -90,6 +90,51 @@ def run_case(case: dict, env_extra: dict | None = None) -> list[str]:
     return errors
 
 
+def worker_limits() -> list[str]:
+    """A worker cannot spend a sibling's budget or resume a loop in a fresh hook process."""
+    errors = []
+    with tempfile.TemporaryDirectory() as cache:
+        def check(contract, payload, worker, want, *, fresh=False):
+            env = {"XDG_CACHE_HOME": cache, "T3CODE_THREAD_ID": worker}
+            rc, out = call(payload, env, via_subprocess=fresh)
+            if rc or verdict(contract, out) != want:
+                errors.append(f"worker/{contract}: want {want}, got {out or 'allow'} (exit {rc})")
+
+        for contract, payload in payloads({"tool": "Read", "args": {"path": "notes.md"}}).items():
+            worker = f"thread:delegated-task:{contract}"
+            for _ in range(299):
+                check(contract, payload, worker, "allow")
+            env = {"XDG_CACHE_HOME": cache, "T3CODE_THREAD_ID": worker}
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                calls = [pool.submit(call, payload, env, via_subprocess=True) for _ in range(4)]
+                results = sorted((rc, verdict(contract, out)) for rc, out in (c.result() for c in calls))
+            if results != [(0, "allow")] + [(0, "deny")] * 3:
+                errors.append(f"worker/{contract}: expected one remaining call, got {results}")
+            check(contract, payload, worker, "deny")
+            check(contract, payload, worker + "-other", "allow")
+            check(contract, payload, "mcp:launch:parent", "allow")
+
+        worker = "thread:subagent:scout"
+        read = {"session_id": "s", "tool_name": "Read", "hook_event_name": "PreToolUse"}
+        for target in (worker, "mcp:launch:parent"):
+            for n in range(3):
+                check("claude", {"session_id": "s", "hook_event_name": "PostCompact"}, target, "allow")
+                want = "deny" if n == 2 and target == worker else "allow"
+                check("claude", read, target, want, fresh=True)
+    return errors
+
+
+def worker_cli() -> list[str]:
+    errors = []
+    script = ROOT / "skills/swarm/scripts/worker_guard.py"
+    for calls, compactions, want in ((299, 2, 0), (300, 0, 1), (5, 3, 1), (-1, 0, 2)):
+        cmd = [sys.executable, str(script), "--tool-calls", str(calls), "--compactions", str(compactions)]
+        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=5)
+        if proc.returncode != want:
+            errors.append(f"worker CLI/{calls}/{compactions}: want exit {want}, got {proc.returncode}")
+    return errors
+
+
 def self_test(data: dict) -> list[str]:
     errors: list[str] = []
     ids = [c["id"] for c in data["cases"]]
@@ -109,7 +154,7 @@ def self_test(data: dict) -> list[str]:
     for flag, want in (("1", "allow"), ("0", "deny"), ("true", "deny")):
         flipped = dict(deny, expect=want, id=f"{deny['id']}@break-glass={flag}")
         errors += run_case(flipped, {"JSTACK_HUMAN_BREAK_GLASS": flag})
-    return errors
+    return errors + worker_limits() + worker_cli()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         for e in errors:
             print(f"FAIL {e}")
         return 1
-    print(f"ok: {len(data['cases'])} cases x 2 contracts, break-glass honoured only for exactly 1")
+    print(f"ok: {len(data['cases'])} cases x 2 contracts, break-glass honoured only for exactly 1, worker limits")
     return 0
 
 

@@ -37,8 +37,8 @@ def call(script: Path, payload: object, env: dict[str, str] | None = None) -> tu
 
 def test_pre_tool_guard_subprocess_smoke():
     for payload, want in ((cc_shell("gh auth token"), "deny"), (ag_shell("echo ok"), "allow")):
-        proc = subprocess.run([sys.executable, "-S", str(PRE)], input=json.dumps(payload), capture_output=True, text=True, check=False, timeout=15)
-        assert proc.returncode == 0 and want in proc.stdout
+        code, out = hook_evals.call(payload, via_subprocess=True)
+        assert code == 0 and want in out
 
 
 def ag(name: str, args: dict) -> dict:

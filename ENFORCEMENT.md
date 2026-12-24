@@ -40,6 +40,7 @@ that every row names a valid coverage class and an existing enforcer path.
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.py` | hook + prose | Blocks `watch_pull_request` under child `T3CODE_THREAD_ID` prefixes; prose stays in `babysit-pr`. |
 | Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.py` | hook + prose | Blocks worktree launches with missing/blank `baseRef`; prose stays in `t3-launch-worktrees`. |
 | Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.py` | hook + prose | Blocks file-writing tools outside assigned globs when set. |
+| Worker tool and compaction limits | `hooks/pre-tool-guard.py`, `skills/swarm/scripts/worker_guard.py` | hook + prose | T3 child hooks count calls and Claude compactions. Other clients check reported totals before resuming. |
 | Single canonical owner and reference byte ratchet | `scripts/validate_skills.py`, `size-budget.json` | validator | Scans all `skills/**/*.md` for duplicated canonical policy blocks and ratchets `total_reference_bytes`. |
 | Liveness `checked` requires completed nonempty search | `skills/model-protocol/scripts/spec-lock.py` | script | Rejects liveness `checked` claims missing `queue_empty: true` or `distinct_states >= 1`. |
 | Distill cuts must not grow `slop_signals` | `skills/distill/scripts/distill-metrics.py` | script | `--fail-on-shell-game` fails on branch growth, shell-game splits, or `slop_signals` growth. |

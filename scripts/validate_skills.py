@@ -127,6 +127,7 @@ REQUIRED_SKILL_INVARIANTS: tuple[tuple[str, str], ...] = (
     ("Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.py"),
     ("Worktree `t3_thread_launch` supplies `baseRef`", "hooks/pre-tool-guard.py"),
     ("Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`)", "hooks/pre-tool-guard.py"),
+    ("Worker tool and compaction limits", "skills/swarm/scripts/worker_guard.py"),
     ("Single canonical owner and reference byte ratchet", "scripts/validate_skills.py"),
     ("Liveness `checked` requires completed nonempty search", "skills/model-protocol/scripts/spec-lock.py"),
     ("Distill cuts must not grow `slop_signals`", "skills/distill/scripts/distill-metrics.py"),
