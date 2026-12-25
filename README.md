@@ -117,7 +117,6 @@ The core tstack workflow, patched. [UPSTREAM.md](UPSTREAM.md) pins the upstream 
 | `shift-left` | Turn a correction or late bug into the earliest check that prevents the same mistake |
 | `no-prose` | Turn agent-facing rules into hooks, lints or tests proven on a past commit, and prune the prose left over |
 | `takeover` | Finish another agent's PR, branch or thread, keeping its credit |
-| `oc-sandbox` | Lease a throwaway OpenCode sandbox for risky or custom work delegated through T3 Code |
 | `omarchy-dev` | Test Omarchy changes in throwaway Omarchy VMs, the way upstream does |
 
 ### Ops, setup and utilities

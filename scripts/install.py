@@ -71,7 +71,7 @@ DEPS: dict[str, tuple[str, ...]] = {
         "t3-launch-worktrees",
     ),
     "model-protocol": ("prove",),
-    "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send", "distill", "t3-launch-worktrees"),
+    "hill-climb": ("prove", "sol-loop", "council", "full-send", "distill", "t3-launch-worktrees"),
     "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
     "ci-retro": ("no-prose", "prove"),
     "hindsight": ("principles", "prove"),
