@@ -52,7 +52,7 @@ For a multi-day climb, wrap the loop in a T3 Durable Workflow (`T3.workflow` in 
 
 ## Graduate
 
-Hold the winner to the `full-send` gates. Run [prove](../prove/SKILL.md) on the head. Review with [sol-loop](../sol-loop/SKILL.md) or [council](../council/SKILL.md). For risky or untrusted work, lease a sandbox with [oc-sandbox](../oc-sandbox/SKILL.md). Hand the final PR to [full-send](../full-send/SKILL.md).
+Hold the winner to the `full-send` gates. Run [prove](../prove/SKILL.md) on the head. Review with [sol-loop](../sol-loop/SKILL.md) or [council](../council/SKILL.md). For risky or untrusted work, delegate to a linked low-trust VM environment (`t3_environment_links`). Hand the final PR to [full-send](../full-send/SKILL.md).
 
 ## Roles
 

@@ -42,6 +42,8 @@ HOOKS = ("post-merge", "post-checkout")
 CLIENTS = ("claude", "codex", "antigravity", "opencode")
 # Never touch these names, even if a stray marker or link claims them.
 PROTECTED = frozenset({"synced"})
+# Skills removed from this repo; unmodified installer-owned entries are pruned on install/reconcile.
+RETIRED_SKILLS = ("oc-sandbox",)
 COPY_IGNORE = ("__pycache__", "*.py[cod]", ".DS_Store")
 
 # Sibling skills each skill calls. Resolved transitively.
@@ -71,7 +73,7 @@ DEPS: dict[str, tuple[str, ...]] = {
         "t3-launch-worktrees",
     ),
     "model-protocol": ("prove",),
-    "hill-climb": ("prove", "sol-loop", "council", "oc-sandbox", "full-send", "distill", "t3-launch-worktrees"),
+    "hill-climb": ("prove", "sol-loop", "council", "full-send", "distill", "t3-launch-worktrees"),
     "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
     "ci-retro": ("no-prose", "prove"),
     "hindsight": ("principles", "prove"),
@@ -1082,8 +1084,29 @@ def render_slots(ctx: Ctx, rig: dict, render_root: Path) -> int:
     return rc
 
 
-def reconcile_skills(ctx: Ctx, target: Target) -> int:
+def prune_retired(ctx: Ctx, target: Target) -> int:
+    """Remove unmodified, installer-owned copies or links of retired skills."""
     rc = 0
+    label = f"{target.client}: {target.path}"
+    for name in RETIRED_SKILLS:
+        entry = target.path / name
+        if not (entry.exists() or entry.is_symlink()) or not owns_link(entry):
+            continue
+        if is_modified_copy(entry):
+            print(f"{label}/{name}: skipped, modified locally; remove it manually", file=sys.stderr)
+            rc = 1
+            continue
+        if ctx.args.check:
+            print(f"{label}/{name}: retired")
+            rc = 1
+            continue
+        remove(entry)
+        print(f"{label}/{name}: removed (retired)")
+    return rc
+
+
+def reconcile_skills(ctx: Ctx, target: Target) -> int:
+    rc = prune_retired(ctx, target)
     label = f"{target.client}: {target.path}"
     for name in ctx.names:
         entry = target.path / name
@@ -1122,7 +1145,7 @@ def uninstall_skills(ctx: Ctx, target: Target) -> int:
 
 def install_skills(ctx: Ctx, target: Target) -> int:
     """Install, or with --check report, every selected skill in one client folder."""
-    rc = 0
+    rc = prune_retired(ctx, target)
     label = f"{target.client}: {target.path}"
     mode = ctx.args.mode
     for name in ctx.names:

@@ -99,9 +99,7 @@ def test_copy_mode_writes_marker(home: Path):
     assert entry.is_dir() and not entry.is_symlink()
     assert (entry / "SKILL.md").read_bytes() == (SKILLS / "council" / "SKILL.md").read_bytes()
     marker = json.loads((entry / install.MARKER).read_text())
-    assert marker["source"] == str(ROOT.resolve())
-    assert marker["skill"] == "council"
-    assert marker["version"] == install.version()
+    assert (marker["source"], marker["skill"], marker["version"]) == (str(ROOT.resolve()), "council", install.version())
     assert run(home, "--client", "codex", "--mode", "copy", "--only", "council", "--check") == 0
     # Switching modes replaces the owned copy with a link.
     assert run(home, "--client", "codex", "--only", "council", "--check") == 1
@@ -118,8 +116,7 @@ def test_only_adds_deps(home: Path, capsys):
 def test_check_reports_stale_copy(home: Path, capsys):
     run(home, "--client", "codex", "--mode", "copy", "--only", "pr")
     marker = home / ".codex" / "skills" / "pr" / install.MARKER
-    data = json.loads(marker.read_text())
-    data["version"] = "0.0.0"
+    data = json.loads(marker.read_text()) | {"version": "0.0.0"}
     marker.write_text(json.dumps(data))
     assert run(home, "--client", "codex", "--mode", "copy", "--only", "pr", "--check") == 1
     assert "pr: stale" in capsys.readouterr().out
@@ -145,28 +142,15 @@ def test_uninstall_keeps_user_folders_and_synced(home: Path, tmp_path: Path):
     target = home / ".codex" / "skills"
     run(home, "--client", "codex")
     run(home, "--client", "codex", "--mode", "copy", "--only", "council", "--no-deps")
-    # The user's own entries.
-    synced = target / "synced"
-    synced.mkdir()
-    (synced / "keep.md").write_text("keep\n")
-    own = target / "my-skill"
-    own.mkdir()
-    (own / "SKILL.md").write_text("mine\n")
-    other = tmp_path / "elsewhere" / "skill"
-    other.mkdir(parents=True)
+    for rel, content in (("synced/keep.md", "keep\n"), ("my-skill/SKILL.md", "mine\n"), ("bad-marker/" + install.MARKER, "{not json")):
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel).write_text(content)
+    (other := tmp_path / "elsewhere" / "skill").mkdir(parents=True)
     (target / "linked-elsewhere").symlink_to(other)
-    # A copied folder whose marker names another checkout.
-    foreign = target / "foreign-copy"
-    foreign.mkdir()
-    (foreign / install.MARKER).write_text(json.dumps({"source": str(tmp_path / "fork")}))
-    # A bad marker is not ownership.
-    broken = target / "bad-marker"
-    broken.mkdir()
-    (broken / install.MARKER).write_text("{not json")
-
+    _seed_copy(target / "foreign-copy", "foreign-copy", source=tmp_path / "fork")
     assert run(home, "--client", "codex", "--uninstall") == 0
     assert entries(target) == sorted(["synced", "my-skill", "linked-elsewhere", "foreign-copy", "bad-marker"])
-    assert (synced / "keep.md").read_text() == "keep\n"
+    assert (target / "synced" / "keep.md").read_text() == "keep\n"
 
 
 def test_uninstall_never_touches_synced_even_if_it_looks_owned(home: Path):
@@ -183,10 +167,8 @@ def test_all_detects_clients(tmp_path: Path):
     (h / ".codex").mkdir(parents=True)
     (h / ".config" / "opencode").mkdir(parents=True)
     assert run(h, "--only", "pr") == 0
-    assert (h / ".codex" / "skills" / "pr").is_symlink()
-    assert (h / ".config" / "opencode" / "skills" / "pr").is_symlink()
-    assert not (h / ".claude").exists()
-    assert not (h / ".gemini").exists()
+    assert (h / ".codex" / "skills" / "pr").is_symlink() and (h / ".config" / "opencode" / "skills" / "pr").is_symlink()
+    assert not (h / ".claude").exists() and not (h / ".gemini").exists()
 
 
 @pytest.mark.parametrize("flags", [(), ("--reconcile",)])
@@ -213,13 +195,7 @@ def test_install_sh_wraps_python(tmp_path: Path):
     (h / ".codex").mkdir(parents=True)
     assert os.access(ROOT / "install.sh", os.X_OK)
     assert os.access(SCRIPT, os.X_OK)
-    proc = subprocess.run(
-        [str(ROOT / "install.sh"), "--home", str(h), "--client", "codex", "--only", "pr"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=sh_env(),
-    )
+    proc = subprocess.run([str(ROOT / "install.sh"), "--home", str(h), "--client", "codex", "--only", "pr"], capture_output=True, text=True, check=False, env=sh_env())
     assert proc.returncode == 0, proc.stderr
     assert (h / ".codex" / "skills" / "pr").is_symlink()
 
@@ -236,21 +212,49 @@ def test_owns_link_guards_root_symlink_copied_rename_relative_source_and_symlink
     renamed = target / "my-council"
     (target / "council").rename(renamed)
     assert not install.owns_link(renamed)
-    # Relative source marker must not be owned.
-    rel_dir = target / "rel-skill"
-    rel_dir.mkdir()
-    (rel_dir / install.MARKER).write_text(json.dumps({"source": ".", "skill": "rel-skill"}))
-    assert not install.owns_link(rel_dir)
-    # Symlinked marker must not be owned.
-    sym_dir = target / "sym-skill"
-    sym_dir.mkdir()
-    real_marker = tmp_path / "real.json"
-    real_marker.write_text(json.dumps({"source": str(ROOT.resolve()), "skill": "sym-skill"}))
+    (target / "rel-skill").mkdir()
+    (target / "rel-skill" / install.MARKER).write_text(json.dumps({"source": ".", "skill": "rel-skill"}))
+    assert not install.owns_link(target / "rel-skill")
+    (sym_dir := target / "sym-skill").mkdir()
+    (real_marker := tmp_path / "real.json").write_text(json.dumps({"source": str(ROOT.resolve()), "skill": "sym-skill"}))
     (sym_dir / install.MARKER).symlink_to(real_marker)
     assert not install.owns_link(sym_dir)
     # Uninstall leaves all four untouched.
     assert run(home, "--client", "codex", "--uninstall") == 0
     assert entries(target) == sorted(["my-jstack-root", "my-council", "rel-skill", "sym-skill"])
+
+
+def _seed_copy(entry: Path, name: str, text: str = "old\n", *, source: Path = ROOT, digest: str | None = None) -> None:
+    entry.mkdir(parents=True, exist_ok=True)
+    (entry / "SKILL.md").write_text(text)
+    mark = {"source": str(source.resolve()), "skill": name, "version": "0.0.0", "digest": install.tree_digest(entry) if digest is None else digest}
+    (entry / install.MARKER).write_text(json.dumps(mark))
+
+
+def test_retired_skill_cleanup(home: Path, tmp_path: Path, capsys):
+    target = home / ".codex" / "skills"
+    retired = target / "oc-sandbox"
+    assert run(home, "--client", "codex", "--mode", "copy", "--only", "pr", "--no-deps") == 0
+    _seed_copy(retired, "oc-sandbox")
+    assert run(home, "--client", "codex", "--mode", "copy", "--only", "pr", "--no-deps", "--check") == 1
+    assert "oc-sandbox: retired" in capsys.readouterr().out and retired.is_dir()
+    assert run(home, "--client", "codex", "--reconcile") == 0 and not retired.exists()
+    _seed_copy(retired, "oc-sandbox")
+    assert run(home, "--client", "codex", "--mode", "copy", "--only", "pr", "--no-deps") == 0 and not retired.exists()
+    retired.symlink_to((SKILLS / "oc-sandbox").resolve())
+    assert run(home, "--client", "codex", "--reconcile") == 0 and not retired.is_symlink()
+    _seed_copy(retired, "oc-sandbox", "edited\n", digest="0" * 64)
+    assert run(home, "--client", "codex", "--reconcile") == 1 and (retired / "SKILL.md").read_text() == "edited\n"
+    assert "modified locally" in capsys.readouterr().err
+    install.remove(retired)
+    (foreign := tmp_path / "other" / "oc-sandbox").mkdir(parents=True)
+    retired.symlink_to(foreign)
+    assert run(home, "--client", "codex", "--reconcile") == 0 and retired.resolve() == foreign.resolve()
+    retired.unlink()
+    retired.mkdir()
+    (retired / "SKILL.md").write_text("mine\n")
+    assert run(home, "--client", "codex", "--reconcile") == 0 and (retired / "SKILL.md").read_text() == "mine\n"
+    assert run(home, "--client", "codex", "--mode", "copy", "--only", "pr", "--no-deps", "--check") == 0
 
 
 def test_copy_mode_tracks_digest_and_skips_pycache(home: Path, capsys):
@@ -318,8 +322,7 @@ def test_bundle_has_skills_manifests_hooks_and_rules(plugin_home: Path, tmp_path
     assert run(plugin_home, "--claude-bin", fake_claude(tmp_path)) == 0
     bundle = bundle_of(plugin_home)
     assert sorted(p.name for p in (bundle / "skills").iterdir()) == ALL
-    for rel in ("plugin.json", "hooks.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
-                "hooks/hooks.json", "hooks/pre-tool-guard.py", "hooks/stop-proof-guard.py", "rules/AGENTS.md"):
+    for rel in ("plugin.json", "hooks.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "hooks/pre-tool-guard.py", "hooks/stop-proof-guard.py", "rules/AGENTS.md"):
         assert (bundle / rel).is_file(), rel
     assert not (bundle / "skills" / "epic").is_symlink()
     assert json.loads((bundle / install.MARKER).read_text())["bundle"] is True

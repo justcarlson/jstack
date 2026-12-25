@@ -18,8 +18,8 @@ mutable_globs = ["src/parser/**/*.py", "src/parser/*.py"]
 command = "python3 bench/run.py --json"
 # Hashed at init. Workers may not edit them (Gate 0, exit 3).
 pin_files = ["bench/run.py", "bench/cases.json"]
-# Optional: run the evaluator in a leased sandbox. See the oc-sandbox skill.
-isolation = "none"            # "none" | "oc-sandbox"
+# Optional: run in a linked low-trust VM (t3_environment_links).
+isolation = "none"            # "none" | "remote-vm"
 
 # Pareto vector. [direction, noise, min_delta]
 #   direction: "max" or "min"
