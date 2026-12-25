@@ -4,8 +4,8 @@
     "description_bytes": 250,
     "body_bytes": 6144,
     "total_description_bytes": 4083,
-    "total_body_bytes": 108271,
-    "total_reference_bytes": 95293,
+    "total_body_bytes": 107864,
+    "total_reference_bytes": 94872,
     "rules_bytes": 1636
   },
   "grandfathered": {}

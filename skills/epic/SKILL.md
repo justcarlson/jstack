@@ -18,9 +18,9 @@ Without the keyword, preserve the requested goal and stopping point. Fan-out cha
 ## What Main does
 
 1. Pick the mode. Ask one question only when the goal is truly unreadable.
-2. Brief the Orchestrator without chat history. Include mode, goal, scope changes, user approval and limits, links, plan URL and UI taste notes. Tell it to read `references/orchestrator.md`.
+2. Brief without chat history. Include mode, goal, scope changes, user grant and limits, links, plan URL, UI taste notes and `## Roles`. Point to `references/orchestrator.md`.
 3. For Stages 3–6, pass `t3_thread_list.currentThreadId` as `mainThreadId` with Main’s `group`. Pin an unpinned Main with `t3_thread_organize` (except in `t3-slack-inbox`) and remember if you pinned it. Main never groups threads.
-4. Run one Orchestrator. On resume, include the plan URL, epic id and user steer. Before **any replacement**, call `task_cancel` on the previous delegate's task id, even if completed or settled. Pending worker callbacks can revive it. Confirm it stopped.
+4. Target `swarm_orchestrator` for the Layer-1 Epic Orchestrator. Fall back to `lead` or inherit Main if stock. Resume with the plan URL, epic id and user steer. Before replacement, `task_cancel` the prior delegate by task id even if settled or complete. Callbacks can revive it. Confirm it stopped.
 
    - Follow [dispatch](../t3-launch-worktrees/SKILL.md#dispatch). For plan-only or same-project work without top-level waves use one async `delegate_task` with nested delegates.
    - For cross-repo execution or any top-level worker wave, use one `t3_thread_launch` with `notifyOnCompletion: false`. Pass `mainThreadId` even for audits. Require `t3_thread_send` only on the five wake reasons. Resume a launched Orchestrator in place.
@@ -58,7 +58,7 @@ Stock defaults, no local roles. Use the models named in your harness rules.
 
 - `references/orchestrator.md`: read when running as the Layer-1 Orchestrator (Stages 1–6)
 - `references/taste-loop.md`: read when the task touches UI, UX, layout, copy, or interactive feel
-- `references/swarm-pattern.md`: read when fanning cheap workers out, or before a hard task needs several attempts
+- `references/swarm-pattern.md`: read before parallel discovery, coding or competing attempts
 - `references/full-auto.md`: read when the user explicitly triggers `epic full auto` or `full-auto epic`
 
 ## Traps

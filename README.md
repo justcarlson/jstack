@@ -68,14 +68,14 @@ For T3 delegates and subagents, the plugin denies the next tool after 300 allowe
 
 ## Skills
 
-Skills sit in three layers so the thread you talk to stays quiet. Main holds intent and taste. One Orchestrator runs the engineering. Workers do narrow slices and return proof. Utilities sit beside the layers.
+Main holds intent and taste. In `epic`, `swarm` and `hill-climb`, one `swarm_orchestrator` (fallback `lead`) runs `swarm_worker` (fallback `worker_cheap`) up to `max_concurrent`. Workers research, code, test and integrate slices. The Orchestrator checks their evidence.
 
 ### Layer 0: Main (intent and taste)
 
 | Skill | Use it to |
 | --- | --- |
 | `epic` | Route epics, multi-repo work, 3+ parallel threads or multiple waves through one Orchestrator without polling |
-| `swarm` | Route `swarm` and `swarm plan`: brief one async Swarm Orchestrator that fans out parallel `swarm_worker` leaves on your configured model alias and stays quiet |
+| `swarm` | Run parallel tracks with `swarm` or approve the split first with `swarm plan` |
 
 `epic` wakes only on `plan_ready`, `taste_pick`, `needs_user`, `done` and `blocked`; `swarm` wakes only on `plan_ready`, `needs_user`, `done` and `blocked`.
 
@@ -88,12 +88,12 @@ The Orchestrators are not separate skills. They read `epic`'s and `swarm`'s refe
 | `skills/epic/references/orchestrator.md` | Stages 1–6: discovery, living plan, issues, worktree waves, sequential merge, live proof and handoff |
 | `skills/epic/references/taste-loop.md` | Multi-model Taste Showcase for UI, UX and feel work |
 | `skills/epic/references/full-auto.md` | `epic full auto`: council self-approval, hill-climb loop, strict autonomy gates |
-| `skills/swarm/references/orchestrator.md` | Layer-1 Swarm Orchestrator: `swarm_worker` alias routing, lossless research, parallel implementation, adversarial refutation and best-of-N judge |
+| `skills/swarm/references/orchestrator.md` | Worker effort and concurrency for lossless audits, parallel implementation, adversarial refutation and best-of-N attempts |
 
 | Skill | Use it to |
 | --- | --- |
 | `t3-launch-worktrees` | Launch T3 Code threads in the right checkout |
-| `hill-climb` | Run a chartered, multi-rung optimization against a locked metric, with a sealed holdout and anti-Goodhart gates |
+| `hill-climb` | Optimize a locked metric across four Pareto-Island lanes with a sealed holdout and anti-Goodhart gates |
 
 ### Layer 2: Workers and quality gates
 

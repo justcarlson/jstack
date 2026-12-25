@@ -11,9 +11,9 @@ Use it for chartered, multi-rung work. For a short, one-metric loop, use the inl
 
 ## Three layers
 
-- **Layer 0, Main.** Pick the mode and charter. Pin the thread when the run is unattended. Start one async Climb Orchestrator and stay quiet. Wake only on `charter_ready` (skip it in full-auto), `goodhart_alert`, `budget_cap`, `done` or `blocked`. Never run rungs, evals or code search.
-- **Layer 1, Climb Orchestrator.** A pure coordinator. Lock the charter. Run [climb.py](scripts/climb.py) for preflight, Gate 0, SPRT, archive, digest and holdout. Dispatch fresh worktree workers across orthogonal lanes. Update one living plan in place. Escalate plateaus. Graduate the verified winner through `full-send` (`prove`, `sol-loop` or `council`, `file-pr`, `babysit-pr`).
-- **Layer 2, stateless workers and critics.** One fresh isolated worktree per rung. Default parallel rung workers to `swarm_worker` / `worker_cheap` (up to `max_concurrent` from `## Roles`); each gets a Frontier Digest under 2,500 tokens and no access to the sealed holdout. Reserve `worker_strong` / `review` for Stall L2/L3 diagnostics, Simplification rungs, and Gate 3 cross-family critics (plus the pre-execution semantic gate in `medium` and `expensive` regimes). Take reviewer models from `## Roles` or your instructions.
+- **Layer 0, Main.** Pick the mode and charter. Pin unattended runs. Target `swarm_orchestrator` (fallback `lead`) for one async Climb Orchestrator. Wake only on `charter_ready` (skip in full-auto), `goodhart_alert`, `budget_cap`, `done` or `blocked`. Never run rungs, evals or code search.
+- **Layer 1, Climb Orchestrator.** Lock the charter. Run [climb.py](scripts/climb.py) for preflight, Gate 0, SPRT, archive, digest and holdout. Fan out `swarm_worker` (fallback `worker_cheap`) across all four Pareto-Island lanes up to `max_concurrent` from `## Roles`. Update one plan in place. Escalate plateaus and graduate the verified winner through `full-send`.
+- **Layer 2, workers and critics.** Give each rung a fresh isolated worktree, a Frontier Digest under 2,500 tokens and no holdout access. Reserve `worker_strong` / `review` for Gate 3 cross-family critics, Stall L2/L3 diagnostics, periodic Simplification rungs and hard escalations. Keep the pre-execution critic for `medium` and `expensive` rungs.
 
 ## Charter
 
