@@ -397,16 +397,16 @@ def test_check_flags_conflicting_plugin_entry_and_stale_bundle(plugin_home: Path
 
 
 def test_bundle_renders_rig_slots(plugin_home: Path, tmp_path: Path):
-    stock, hc_stock = (SKILLS / "prove" / "SKILL.md").read_text(), (SKILLS / "hill-climb" / "SKILL.md").read_text()
-    assert "jstack:slot:rig" in stock and "jstack:slot:swarm-roles" in hc_stock
     rig = tmp_path / "rig.json"
-    worker = {"provider": "prov-a", "model": "vendor/fast", "max_concurrent": 8}
-    rig.write_text(json.dumps({"schema": install.RIG_SCHEMA, "media_uploader": "lab-uploader", "roles": {"worker_cheap": worker}}))
+    roles = {"swarm_orchestrator": {"provider": "p", "model": "a"}, "worker_cheap": {"provider": "p", "model": "b", "max_concurrent": 8}}
+    rig.write_text(json.dumps({"schema": install.RIG_SCHEMA, "media_uploader": "lab-uploader", "roles": roles}))
+    stock = install.tree_digest(SKILLS)
     assert run(plugin_home, "--client", "antigravity", "--rig", str(rig)) == 0
-    rendered = (bundle_of(plugin_home) / "skills" / "prove" / "SKILL.md").read_text()
-    hc_rendered = (bundle_of(plugin_home) / "skills" / "hill-climb" / "SKILL.md").read_text()
-    assert "Media uploader: `lab-uploader`" in rendered and "lab-uploader" not in stock
-    assert "- Role swarm_worker: `prov-a/vendor/fast` (max 8)" in hc_rendered and "prov-a/vendor/fast" not in hc_stock
+    assert install.tree_digest(SKILLS) == stock
+    for name, slot in (("prove", "rig"), ("hill-climb", "swarm-roles"), ("swarm", "swarm-roles"), ("epic", "roles")):
+        rendered = (bundle_of(plugin_home) / "skills" / name / "SKILL.md").read_text()
+        expected = ("Media uploader: `lab-uploader`",) if slot == "rig" else ("Role swarm_orchestrator: `p/a`", "Role swarm_worker: `p/b` (max 8)")
+        assert f"jstack:slot:{slot}" in rendered and all(line in rendered for line in expected), name
 
 
 def test_uninstall_removes_plugin_links_claude_and_bundle(plugin_home: Path, tmp_path: Path):

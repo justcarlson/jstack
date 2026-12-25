@@ -1008,8 +1008,11 @@ def slot_checks(mod: object) -> list[str]:
     for slot, body in (("rig", rig_body), ("roles", roles_body), ("swarm-roles", swarm_body), ("review-roles", review_body)):
         expect(f"{slot} slot renders under cap", bool(body) and len(body.encode()) <= mod.OVERLAY_CAP)
     expect("rig slot has no roles", "Role " not in rig_body)
-    expect("roles slot has no lanes or swarm roles", "Lane " not in roles_body and "swarm_orchestrator" not in roles_body and "swarm_worker" not in roles_body)
-    expect("review-roles slot has no lanes or swarm roles", "Lane " not in review_body and "swarm_worker" not in review_body)
+    expect("roles slot has all roles and no lanes", "Lane " not in roles_body and all(f"- Role {role}:" in roles_body for role in ROLE_NAMES))
+    expect("review-roles slot has no lanes or swarm roles", "Lane " not in review_body and "swarm_" not in review_body)
+    override = {**long_role, "variant": "xhigh", "max_concurrent": 12}
+    distinct = mod.render_slot_body("roles", {**rig, "roles": {**rig["roles"], "swarm_worker": override}}) or ""
+    expect("compact roles preserve worker overrides", "variant xhigh; max 12" in distinct and len(distinct.encode()) <= mod.OVERLAY_CAP)
     expect("roles slot stock without roles or references", mod.render_slot_body("roles", {"schema": SCHEMA}) is None and mod.render_slot_body("roles", {"schema": SCHEMA, "references": {"a": "/x"}}) is not None)
     expect("swarm-roles slot stock when empty", mod.render_slot_body("swarm-roles", {"schema": SCHEMA}) is None)
     expect("review-roles slot stock when empty", mod.render_slot_body("review-roles", {"schema": SCHEMA}) is None)
@@ -1017,19 +1020,19 @@ def slot_checks(mod: object) -> list[str]:
     aliased = {
         "schema": SCHEMA,
         "aliases": {
-            "flash": {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 8},
+            "worker_cheap": {"provider": "prov-a", "model": "vendor/fast", "providers": ["prov-a", "prov-b"], "variant": "high", "max_concurrent": 8},
             "lead": {"provider": "prov-b", "model": "vendor/smart", "variant": "high"},
-            "rev": {"provider": "prov-c", "model": "vendor/rev", "variant": "xhigh"},
-            "local": {"provider": "opencode", "model": "local/mod", "variant": "high", "max_concurrent": 1},
+            "review": {"provider": "prov-c", "model": "vendor/rev", "variant": "xhigh"},
+            "fallback": {"provider": "prov-d", "model": "vendor/m-d", "variant": "high", "max_concurrent": 1},
         },
-        "fallback": "@local",
+        "fallback": "@fallback",
         "roles": {
             "lead": "@lead",
-            "worker_cheap": "@flash",
+            "worker_cheap": "@worker_cheap",
             "worker_strong": "@lead",
-            "swarm_worker": {"alias": "flash", "variant": "low", "max_concurrent": 4},
-            "review": "@rev",
-            "council": ["@lead", "@rev", "@flash"],
+            "swarm_worker": {"alias": "worker_cheap", "variant": "low", "max_concurrent": 4},
+            "review": "@review",
+            "council": ["@lead", "@review", "@worker_cheap"],
         },
     }
     expect("aliased rig valid", validate(aliased) == [])
@@ -1037,16 +1040,18 @@ def slot_checks(mod: object) -> list[str]:
     a_roles = mod.render_slot_body("roles", aliased) or ""
     a_swarm = mod.render_slot_body("swarm-roles", aliased) or ""
     a_review = mod.render_slot_body("review-roles", aliased) or ""
-    expect("rig slot resolves alias fallback", "- Fallback model (@local): `opencode/local/mod` (variant high; max 1)" in a_rig)
-    expect("roles slot tags alias", "- Role lead (@lead): `prov-b/vendor/smart` (variant high)" in a_roles and "swarm_worker" not in a_roles)
-    council_line = "- Role council: @lead `prov-b/vendor/smart` (high), @rev `prov-c/vendor/rev` (xhigh), @flash `prov-a/vendor/fast` (high)"
+    expect("rig slot resolves alias fallback", "- Fallback model (@fallback): `prov-d/vendor/m-d` (variant high; max 1)" in a_rig)
+    expect("roles slot tags alias", "- Role lead (@lead): `prov-b/vendor/smart` (variant high)" in a_roles)
+    council_line = "- Role council: @lead `prov-b/vendor/smart` (high), @review `prov-c/vendor/rev` (xhigh), @worker_cheap `prov-a/vendor/fast` (high)"
     expect("roles slot renders council list on one line", council_line in a_roles)
-    expect("review-roles renders review xhigh and council list", "- Role review (@rev): `prov-c/vendor/rev` (variant xhigh)" in a_review and council_line in a_review)
-    expect("swarm-roles falls back orchestrator->lead", "- Role swarm_orchestrator (@lead): `prov-b/vendor/smart` (variant high)" in a_swarm)
-    expect("swarm-roles applies worker override", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant low; max 4)" in a_swarm)
-    expect("swarm-roles includes fallback alias", "- Role fallback (@local): `opencode/local/mod` (variant high; max 1)" in a_swarm)
-    fallback_worker = {**aliased, "roles": {"lead": "@lead", "worker_cheap": "@flash"}}
-    expect("swarm-roles falls back worker->worker_cheap", "- Role swarm_worker (@flash): `prov-a/vendor/fast` (spread prov-a,prov-b; variant high; max 8)" in (mod.render_slot_body("swarm-roles", fallback_worker) or ""))
+    expect("review-roles renders review xhigh and council list", "- Role review (@review): `prov-c/vendor/rev` (variant xhigh)" in a_review and council_line in a_review)
+    expect("swarm-roles includes fallback alias", "- Role fallback (@fallback): `prov-d/vendor/m-d` (variant high; max 1)" in a_swarm)
+    fallback_worker = {**aliased, "roles": {"lead": "@lead", "worker_cheap": "@worker_cheap"}}
+    for slot, body in (("roles", a_roles), ("swarm-roles", a_swarm)):
+        expect(f"{slot} falls back orchestrator->lead", "- Role swarm_orchestrator (@lead): `prov-b/vendor/smart` (variant high)" in body)
+        expect(f"{slot} applies worker override", "- Role swarm_worker (@worker_cheap): `prov-a/vendor/fast` (spread prov-a,prov-b; variant low; max 4)" in body)
+        default = mod.render_slot_body(slot, fallback_worker) or ""
+        expect(f"{slot} falls back worker->worker_cheap", "- Role swarm_worker (@worker_cheap): `prov-a/vendor/fast` (spread prov-a,prov-b; variant high; max 8)" in default)
     expect("aliased slots under cap", all(len(b.encode()) <= mod.OVERLAY_CAP for b in (a_rig, a_roles, a_swarm, a_review)))
     return failed
 

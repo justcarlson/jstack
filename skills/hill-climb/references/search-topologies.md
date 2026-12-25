@@ -12,7 +12,7 @@ Each candidate lives on a git ref: `refs/climb/<run>/<cand-id>`. Kept candidates
 
 ### Four lanes
 
-Workers get one lane each, so changes stay orthogonal. Fan out parallel rung workers on `swarm_worker` / `worker_cheap` (up to `max_concurrent` from `## Roles`) by default; reserve `worker_strong` / `review` for Simplification rungs, Stall L2/L3 diagnostics, and Gate 3 cross-family critics.
+As `swarm_orchestrator` (fallback `lead`), run `swarm_worker` / `worker_cheap` across all four lanes. Assign one lane per worker and share `max_concurrent` across lanes. Reserve `worker_strong` / `review` for Gate 3 cross-family critics, Stall L2/L3 diagnostics, periodic Simplification rungs and hard escalations.
 
 1. **Structural/Algorithmic.** Change the algorithm or data layout.
 2. **Systems/Execution.** Change caching, I/O, concurrency or batching.

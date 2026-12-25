@@ -2,11 +2,12 @@
 
 Run the requested scope. Apply [PR authority](../../file-pr/SKILL.md#authority) before dispatch. Skip stages outside that scope, including plan publication for a simple audit. Report the verified result at the assigned stop.
 
-Compose `council`, `sol-loop`, `full-send`, `distill`, `prove`, `model-protocol`, `file-pr`, `pr`, `babysit-pr`, `t3-launch-worktrees`, and any plan publisher. Read `## Roles` in [../SKILL.md](../SKILL.md) for rendered rig roles first, then fall back to the models named in `AGENTS.md` or `CLAUDE.md`, for cross-family review. Update "the plan" (Tailplan/taildoc, Postplan, Markdown, or gist) **in place** at one link.
+As `swarm_orchestrator` (fallback `lead`), use [Roles](../SKILL.md#roles) first, then harness rules. Update the plan **in place** at one link.
 
 ## Rules
 
-- **Decide, log, never ask.** Every reversible engineering or plumbing choice (library, retry strategy, internal schema, file layout, sequencing) is yours. Pick the strongest option and log it in the living plan: choice, reason, rejected alternative. Never send Main a technical questionnaire.
+- **Decide and log.** Make reversible engineering choices. Record the choice, reason and rejected alternative in the plan. Never send Main a technical questionnaire.
+- **Effort.** Keep configured effort for coding and complex analysis, including deep audits. Use `high` for standard research and `medium`/`low` only for trivial inventory or grep. Honor overrides. Use configured effort for unavailable tiers.
 - **Check the integrated PR head.** Follow [prove](../../prove/SKILL.md). Inspect the packet and a real artifact. Reuse current proof and green CI. After 2 failed attempts on one premise, run Attack the Premise ([full-auto.md](full-auto.md)).
 - **Near misses.** "Unlimited budget", "go big" and similar phrases do not escalate default `epic` to Stage 3 or `epic full auto`.
 - **Taste goes to Main.** For UI, UX, layout, copy or feel, follow [taste-loop.md](taste-loop.md) and wake Main once with `taste_pick`.
@@ -38,7 +39,7 @@ Never wake Main on progress, a worker exit or a pending check.
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Default parallel read-only discovery to a Lossless Swarm on `worker_cheap` / `swarm_worker` ([swarm-pattern.md](swarm-pattern.md), `isolation: "shared"` — never worktrees in Stage 1). Run `council` only on explicit request. Delegates stay read-only and start no subagents.
+2. Fan out bounded discovery and audits to `swarm_worker` / `worker_cheap` up to `max_concurrent`. Use [lossless research](swarm-pattern.md) with `isolation: "shared"`. No worktrees in Stage 1. Run `council` only on explicit request.
 3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions. Flag stateful or concurrent protocols for `model-protocol` before coding waves begin.
 
 ## Stage 2: Living plan
@@ -65,9 +66,9 @@ Groups are cosmetic. Stay lazy: touch none for plan-only `epic` (Stages 1–2) o
 2. Spawn workers (cross-repo or cross-machine launches follow Thread groups above):
    - Same-repo work, read-only reviews and remote linked-machine work (`target.environmentId`): `delegate_task` (`isolation: "worktree"` for writes, `"shared"` for reads, `mode: "async"`). A local `delegate_task` runs only in your own project, so it never takes another local `target.projectId`.
    - Only a top-level Orchestrator launches workers in other local repos. Use `t3_thread_launch` with `projectId`, a verified worktree base and `notifyOnCompletion: true`. A callback covers the first run only. Verify final state with `t3_thread_read` and arrange later handoff to Layer 1 when needed. Never link the worker's PR.
-   - Use a fresh worker per wave. Inside one wave, a worker that is warm on a domain (it already read the files and has the proof harness running) may take the next related fix: send it the new brief through its prior session or thread when that is safe (same file scope, no pending verdict, no drift on `main`), not a cold start. Fresh worker for unrelated scope, after a failed attempt on one premise, or for review.
-   - Default to `worker_cheap` / `swarm_worker` for disjoint slices, bulk refactors, tests, repros and read-only audits. Escalate a slice to `worker_strong` only for high-ambiguity cross-cutting design, security or concurrency work, judging, or after `worker_cheap` fails twice on the same slice.
-   - Fan-out of cheap workers, refutation and several attempts then a judge follow [swarm-pattern.md](swarm-pattern.md). Never skip its synthesis stage.
+   - Use fresh workers per wave, after a failed attempt and for review. Reuse a worker within a wave only for a related fix in the same scope with no pending verdict or drift on `main`.
+   - Fill up to `max_concurrent` slots with `swarm_worker` / `worker_cheap` for coding slices, refactors, tests, repros and slice integration. Reserve `worker_strong` / `review` for cross-family review, judging ambiguous architecture or security decisions, or after two `swarm_worker` failures on the same slice.
+   - Follow [swarm-pattern.md](swarm-pattern.md) for fan-out, refutation and competing attempts. Always synthesize results.
 3. Apply [full-send](../../full-send/SKILL.md)'s merge gate (`pr`, `file-pr`, `babysit-pr`, `pr-image` for images, cross-family `sol-loop` on high-risk diffs, `council` only on request).
 4. Apply [prove](../../prove/SKILL.md)'s Gate once per integrated PR head. For modeled protocols, add `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.py mutation` proofs.
 5. Open authorized PRs after targeted checks, keeping dependent PRs in draft until integrated. Overlap CI, proof and independent work from the verified base. Use `watch_pull_request` for PRs you own or `pr-wait` as a delegated child.

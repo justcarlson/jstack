@@ -1,5 +1,7 @@
 # Swarm patterns
 
-Default disjoint 2+ read-only tracks or bounded code slices to `worker_cheap` / `swarm_worker`, reading role bindings from `## Roles` in [../SKILL.md](../SKILL.md) or harness rules. Reserve `worker_strong` / `review` for synthesis, verification, judging, review, and escalation after 2 failures on the same slice.
+Use [Roles](../SKILL.md#roles) or harness rules. As `swarm_orchestrator` (fallback `lead`), send bounded discovery, audits, coding slices, refactors, tests, repros and slice integration to `swarm_worker` / `worker_cheap`. Run disjoint tracks up to `max_concurrent` and refill free slots.
 
-Follow the [swarm orchestrator](../../swarm/references/orchestrator.md) for reasoning effort, worker limits, topology and leaf rules. Apply [prove](../../prove/SKILL.md)'s Gate to any chosen diff.
+Keep configured effort for coding and complex analysis, `high` for standard research and `medium`/`low` only for trivial inventory or grep. Honor overrides. Use configured effort if a tier is unavailable.
+
+Reserve `worker_strong` / `review` for cross-family review, judging ambiguous architecture or security decisions, or after two `swarm_worker` failures on the same slice. Follow [swarm](../../swarm/references/orchestrator.md) for limits, topologies, leaf rules and synthesis. Apply [prove](../../prove/SKILL.md)'s Gate to the chosen diff.

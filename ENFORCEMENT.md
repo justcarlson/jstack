@@ -23,7 +23,7 @@ the skill links, so a hook rule stays in prose too: `hook + prose`.
 | Verify each PR head | `hooks/stop-proof-guard.py` | hook + prose. The hook checks the verified head and tracked tree when a packet exists. |
 | Log local review | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | Requires explicit decisions, concrete evidence, and a Reason on every row. |
 | Route multi-repo | judgment | Epic trajectory evals check one Orchestrator and outcome-only wakes. |
-| Use `worker_cheap`/`swarm_worker` | judgment | Route disjoint work to workers. |
+| `swarm_orchestrator`/`lead` | judgment | Run `swarm_worker` up to `max_concurrent` for bounded research, code, tests and disjoint tracks. Reserve `review`/`worker_strong` for cross-family review and hard escalations. |
 | Keep cohesive work in one PR | judgment | Group related work and overlap independent steps. |
 | For new repos or packages | judgment | Scope review rules to the repo or package. |
 

@@ -5,7 +5,7 @@ description: Layer-0 quiet-Main router for parallel model-alias swarms. Triggers
 
 # Swarm
 
-Three layers keep Main quiet. Main (this skill) holds intent and taste. One Swarm Orchestrator runs aggressive parallel fan-out (up to `max_concurrent`), verification and synthesis. Layer-2 Swarm Workers default every research and implementation slice — across discovery, parallel implementation, adversarial refutation and best-of-N attempts — to `swarm_worker`, returning raw dumps or proved slices; escalate to `worker_strong` only for judging, cross-family review, or after 2 `swarm_worker` failures on the same slice.
+Main holds intent and taste. One `swarm_orchestrator` (or `lead`) fills up to `max_concurrent` slots with `swarm_worker` and verifies the results. Workers gather raw evidence, implement and integrate slices, run tests and repros, find claims to refute or try competing solutions. Reserve `worker_strong` / `review` for cross-family review, independent refutation or judging, or after two `swarm_worker` failures on the same slice.
 
 ## Detect the mode
 
@@ -16,7 +16,7 @@ Three layers keep Main quiet. Main (this skill) holds intent and taste. One Swar
 
 1. Pick the mode. Ask one question only when the goal is truly unreadable.
 2. Brief without chat history. Include goal, mode, topology hints, user grant, limits, links and the full rendered `## Swarm models` block.
-3. For write or PR swarms (not read-only audits or `swarm plan`), check `t3_thread_list` for `pinned`. If Main is unpinned, pin it (`t3_thread_organize`, `action: "pin"`, no `threadId`) so sweeps do not settle it mid-swarm, and remember that this swarm pinned it. Skip auto-pin in `t3-slack-inbox`. Note Main's `group` from the same row if any. Main makes zero `t3_thread_group` calls.
+3. For write or PR swarms, read Main's `pinned` and `group` from `t3_thread_list`. Pin an unpinned Main (`t3_thread_organize`, `action: "pin"`, no `threadId`) unless in `t3-slack-inbox`. Remember if this swarm pinned it. Main never calls `t3_thread_group`.
 4. Start one Layer-1 Swarm Orchestrator by the [dispatch rule](../t3-launch-worktrees/SKILL.md#dispatch) with a fresh `clientRequestId`. Target `swarm_orchestrator`, then `lead` if unset, or inherit Main if stock. Pass `mainThreadId`, existing group, and `references/orchestrator.md`. Resume a launched Orchestrator in place. Before replacing a delegate, `task_cancel` its task id even if settled. Include the plan, track summary and user steer.
 5. End the turn in one line: what runs and what will wake Main.
 6. Answer side questions directly from what you know. Never poll `task_status` or interrupt the Orchestrator for status. Re-brief via step 4 on scope changes.
