@@ -401,14 +401,14 @@ def test_check_flags_conflicting_plugin_entry_and_stale_bundle(plugin_home: Path
 
 def test_bundle_renders_rig_slots(plugin_home: Path, tmp_path: Path):
     rig = tmp_path / "rig.json"
-    roles = {"swarm_orchestrator": {"provider": "p", "model": "a"}, "worker_cheap": {"provider": "p", "model": "b", "max_concurrent": 8}}
+    roles = {"swarm_orchestrator": {"provider": "p", "model": "a"}, "worker_cheap": {"provider": "p", "model": "b", "max_concurrent": 8}, "design": {"provider": "p", "model": "d"}}
     rig.write_text(json.dumps({"schema": install.RIG_SCHEMA, "media_uploader": "lab-uploader", "roles": roles}))
     stock = install.tree_digest(SKILLS)
     assert run(plugin_home, "--client", "antigravity", "--rig", str(rig)) == 0
     assert install.tree_digest(SKILLS) == stock
     for name, slot in (("prove", "rig"), ("hill-climb", "swarm-roles"), ("swarm", "swarm-roles"), ("epic", "roles")):
         rendered = (bundle_of(plugin_home) / "skills" / name / "SKILL.md").read_text()
-        expected = ("Media uploader: `lab-uploader`",) if slot == "rig" else ("Role swarm_orchestrator: `p/a`", "Role swarm_worker: `p/b` (max 8)")
+        expected = ("Media uploader: `lab-uploader`",) if slot == "rig" else ("Role swarm_orchestrator: `p/a`", "Role swarm_worker: `p/b` (max 8)", "Role design: `p/d`")
         assert f"jstack:slot:{slot}" in rendered and all(line in rendered for line in expected), name
 
 

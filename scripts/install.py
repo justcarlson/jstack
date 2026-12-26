@@ -342,7 +342,7 @@ def rig_digest(rig: dict) -> str:
 SWARM_DEFAULTS = {"swarm_orchestrator": "lead", "swarm_worker": "worker_cheap"}
 EPIC_ROLES = ("council", "design", "fallback", "lead", "review", "worker_cheap", "worker_strong", *SWARM_DEFAULTS)
 REVIEW_ROLES = ("review", "council", "lead", "worker_strong")
-SWARM_ROLES = (*SWARM_DEFAULTS, "worker_strong", "review", "fallback")
+SWARM_ROLES = (*SWARM_DEFAULTS, "worker_strong", "review", "design", "fallback")
 
 
 def _model_suffix(entry: dict) -> str:
