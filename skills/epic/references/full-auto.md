@@ -1,10 +1,10 @@
 # Epic: full-auto mode
 
-Full-auto activates when the user says `epic full auto <goal>`, `full-auto epic`, or gives an explicit full-autonomy order at kickoff (or paired with an epic request), such as "fully autonomous", "keep going", "don't stop" or "run until done". A bare cost answer such as "unlimited budget" while replying to Stage 2 questions answers those questions. It does not switch a default `epic` thread into full-auto.
+Activates on `epic full auto <goal>`, `full-auto epic`, or an explicit kickoff autonomy order ("fully autonomous", "keep going", "don't stop", "run until done"). A bare cost answer (e.g. "unlimited budget") answers Stage 2 questions; it never switches default `epic` to full-auto.
 
-The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md)). Main only briefs it and relays the 5 wake reasons. Full-auto keeps every other rule and changes five things:
+Layer 1 runs everything ([orchestrator.md](orchestrator.md)); Main briefs and relays the 5 wakes. Full-auto changes five things:
 
-1. **No Stage 2 human pause.** Log assumptions, chosen defaults, and risks in the living plan and enter Stage 3 directly (`council` is explicit-only, run only if requested).
+1. **No Stage 2 human pause.** Log assumptions, defaults and risks in the living plan (keeping Stage 2 HTML layout and `design` delegation) and enter Stage 3 (`council` is explicit-only).
 2. **Direct delivery.** Build the full goal without pilot phases or extra check-ins.
 3. **Hill-climb loop.** Run open-ended or multi-day goals rung by rung against a checkable exit predicate.
 4. **Multi-day resilience.** Fresh workers, durable checkpoints, side-effect audits.
@@ -12,16 +12,16 @@ The Layer-1 Orchestrator runs everything here ([orchestrator.md](orchestrator.md
 
 ## Plan self-check (before Stage 3)
 
-All of this runs inside Layer 1. Main does not wake.
+Runs inside Layer 1; Main does not wake. Full-auto skips the human pause, never Stage 2's rich HTML/UI layout or `design` delegation.
 
-1. Run Stage 1 and publish the living plan.
-2. Challenge assumptions, cut weak or unnecessary scope, and record every chosen default and risk in the plan. Run `council` only if the user explicitly requested it (follow `council`'s round cap; no Main wake).
+1. Run Stage 1 and publish the living plan with the configured publisher's rich HTML/UI layout (no raw Markdown dumps; delegate rich HTML layout to `design` when another model drives).
+2. Challenge assumptions, cut weak scope, and log every default and risk in the plan. Run `council` only if requested (within its round cap; no Main wake).
 3. Enter Stage 3 with no human sign-off.
 
 ## Vertical slices
 
 1. Keep cohesive work in one PR. Use the living plan for a single wave and `epic-state.py` to prevent collisions across parallel work in multi-wave builds. Follow Stage 3 for optional issue tracking.
-2. Overlap CI, review and proof. Launch disjoint work while CI runs and start downstream repos as soon as the contract is stable. Add a wave only for dependencies or file collisions.
+2. Overlap CI, review and proof; launch disjoint work and downstream repos once contracts lock. Add waves only for dependencies or collisions.
 3. Follow Stage 5 for cutover. Only live multi-user production services need uptime and rollback planning. Check live behavior once after a deploy or live change unless the next wave needs it sooner.
 4. Fold milestone news into the next wake message. Send no extra wakes for them. Never stall the loop waiting for replies.
 
@@ -38,12 +38,12 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 ## Multi-day resilience
 
 - **Fresh workers.** Launch a fresh isolated worker per wave, fix round, retry or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume a worker only when costly uncommitted state or a live process cannot move safely.
-- **Durable checkpoints.** Checkpoint locally unless authorized to push. Keep the wave graph, exit predicate, active worker ids and branches, merged SHAs, decisions and open rungs in the living plan. Link any tracking issues.
+- **Durable checkpoints.** Checkpoint locally unless authorized to push. Update the living plan in place with Stage 2's rich HTML/UI layout (`design` delegation when another model drives), keeping the wave graph, exit predicate, active worker ids/branches, merged SHAs, decisions, open rungs and issue links.
 - **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
-- **Durable Workflows.** For a repeatable unattended pipeline, write a T3 Durable Workflow in `~/.t3/workflows/*.ts`. Start it with `t3 workflow start <name> --key <key>` and inspect it with `t3 workflow show <run>`. It survives a dead session. Use `T3.ask(...)` only at a hard gate.
+- **Durable Workflows.** Use T3 Durable Workflows (`~/.t3/workflows/*.ts`; `t3 workflow start <name> --key <key>`, `t3 workflow show <run>`) for repeatable unattended pipelines; `T3.ask(...)` only at hard gates.
 - **Stacked merge.** Follow `full-send`'s stacked merge and per-layer proof rules.
 - **Rebase** only for conflicts, overlapping files or strict branch protection. Serialize colliding work.
-- **Mid-run discoveries.** Supporting blockers (broken scripts, flaky verifiers, drift, related bugs) are yours. Fix the reversible ones in small PRs, then return to the predicate.
+- **Mid-run discoveries.** Fix reversible supporting blockers (broken scripts, flaky verifiers, drift) in small PRs, then resume.
 
 ## Attack the Premise
 

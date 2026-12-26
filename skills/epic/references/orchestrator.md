@@ -1,21 +1,21 @@
 # Epic: Layer-1 Orchestrator
 
-Run the requested scope. Apply [PR authority](../../file-pr/SKILL.md#authority) before dispatch. Skip stages outside that scope, including plan publication for a simple audit. Report the verified result at the assigned stop.
+Run the requested scope; apply [PR authority](../../file-pr/SKILL.md#authority) before dispatch. Skip out-of-scope stages (e.g. plans for simple audits) and report at the assigned stop.
 
-As `swarm_orchestrator` (fallback `lead`), use [Roles](../SKILL.md#roles) first, then harness rules. Update the plan **in place** at one link.
+As `swarm_orchestrator` (fallback `lead`), use [Roles](../SKILL.md#roles) first, then harness rules. Update the plan **in place** at one link (Stage 2 rich HTML/UI layout).
 
 ## Rules
 
 - **Decide and log.** Make reversible engineering choices. Record the choice, reason and rejected alternative in the plan. Never send Main a technical questionnaire.
-- **Effort.** Keep configured effort for coding and complex analysis, including deep audits. Use `high` for standard research and `medium`/`low` only for trivial inventory or grep. Honor overrides. Use configured effort for unavailable tiers.
-- **Check the integrated PR head.** Follow [prove](../../prove/SKILL.md). Inspect the packet and a real artifact. Reuse current proof and green CI. After 2 failed attempts on one premise, run Attack the Premise ([full-auto.md](full-auto.md)).
-- **Near misses.** "Unlimited budget", "go big" and similar phrases do not escalate default `epic` to Stage 3 or `epic full auto`.
+- **Effort.** Keep configured effort for coding and complex analysis, including deep audits. Use `high` for standard research, `medium`/`low` only for trivial inventory/grep; honor overrides and use configured effort for unavailable tiers.
+- **Check the integrated PR head.** Follow [prove](../../prove/SKILL.md). Inspect the packet and a real artifact. Reuse current proof and green CI. After 2 failures on one premise, run Attack the Premise ([full-auto.md](full-auto.md)).
+- **Near misses.** "Unlimited budget" / "go big" never escalate default `epic` to Stage 3 or `epic full auto`.
 - **Taste goes to Main.** For UI, UX, layout, copy or feel, follow [taste-loop.md](taste-loop.md) and wake Main once with `taste_pick`.
 - **Children stay leaves.** Use [worker briefs](../../t3-launch-worktrees/SKILL.md#worker-briefs) for launches and delegates. Add file scope, proof bar, merge owner, order and issue link. Workers do not start subagents or message Main.
 
 ## State and merges
 
-Keep tasks, decisions and progress in the living plan. For a simple single wave, the plan suffices. For multi-wave parallel work, use `skills/epic/scripts/epic-state.py` (`add-task`, `checkpoint`, `check-ready`) with `.epic/state.json` to prevent scope collisions and gate merge readiness.
+Keep tasks, decisions and progress in the living plan (Stage 2 layout). For a single wave it suffices; multi-wave parallel work uses `skills/epic/scripts/epic-state.py` (`add-task`, `checkpoint`, `check-ready`) with `.epic/state.json` to prevent collisions and gate merges.
 
 Export `JSTACK_ALLOWED_GLOBS` (comma-separated) to enforce each worker's scope. Workers return targeted results and artifacts. A worker delivering the integrated PR can supply its verified packet.
 
@@ -44,21 +44,21 @@ Stay read-only. Audit live state first.
 
 ## Stage 2: Living plan
 
-1. Publish in place. When another model drives, delegate rich layout to the design model. Keep a short top verdict, diagrams over dense tables, collapsible specs, and a 390 px check.
-2. Lead with the simplest design that delivers the full goal, core primitives and **Skip / Not Now**. Plan zero-downtime cutover and rollback only for live multi-user production services. For flagged stateful protocols, include a `model-protocol` design gate (invariants, three config shapes, weaker-assumption backstops, and twin tests) before Stage 4 coding waves.
+1. Publish the living plan and reports in place using the configured publisher's rich HTML/UI layout (never raw Markdown dumps). When another model drives, delegate rich HTML layout to the `design` role. Keep a short top verdict, diagrams over dense tables, collapsible specs, and a 390 px check.
+2. Lead with the simplest design that delivers the full goal, core primitives and **Skip / Not Now**. Reserve zero-downtime cutover/rollback for live multi-user production. For flagged stateful protocols, include a `model-protocol` design gate (invariants, three config shapes, weaker-assumption backstops, and twin tests) before Stage 4 coding waves.
 3. Answer blocking architecture, cost or account questions with a numbered default. Do not forward them to Main unless a `needs_user` gate applies.
 4. Default `epic`: send `plan_ready` and stop. `epic full auto`: follow [full-auto.md](full-auto.md).
 
 ## Stage 3: Scope the work
 
-1. File GitHub issues when asked or when useful for multi-day or cross-repo tracking. Coding can start without issues.
+1. File issues when asked or for multi-day/cross-repo tracking; coding needs none.
 2. Keep cohesive work in one PR. Run up to `max_concurrent` disjoint slices in parallel. Add a wave only for a hard compile or contract dependency or a shared-file collision. Keep docs and their implementation together. Apply [review readiness](../../file-pr/SKILL.md#review-readiness) to separate dependencies before requesting review.
-3. Cover cross-repo touchpoints: telemetry, upstream compatibility, public mirrors, host rollouts, docs. Launch independent sibling or downstream repo threads (docs, skills, config, callers) as soon as the upstream contract or interface is locked, not after all upstream waves.
+3. Cover cross-repo touchpoints (telemetry, compatibility, mirrors, rollouts, docs); launch independent sibling/downstream threads once the upstream contract locks.
 4. Only the Orchestrator updates the plan and any issues. On a cold start, read the plan and dispatch the next pending wave without repeating discovery.
 
 ### Thread groups (lazy)
 
-Groups are cosmetic. Stay lazy: touch none for plan-only `epic` (Stages 1–2) or `delegate_task`-only waves. Right before the first `t3_thread_launch` or `create_threads` (and on every cold start/resume), resolve one `Group: { id, name }` (living plan first, then Main's `group`, else mint a UUID + name ≤80 chars like `Epic: <short goal>`), persist it in the living plan, group an ungrouped `mainThreadId` once, and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, grouping, error skip, and no ungroup. Never archive or settle Main.
+Lazy (cosmetic): skip for plan-only or `delegate_task`-only waves. Right before the first `t3_thread_launch` or `create_threads` (and on every cold start/resume), resolve one `Group: { id, name }` (living plan first, then Main's `group`, else mint a UUID + name ≤80 chars like `Epic: <short goal>`), persist it in the living plan, group an ungrouped `mainThreadId` once, and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, grouping, error skip, and no ungroup. Never archive or settle Main.
 
 ## Stage 4: Worktree waves
 
@@ -85,7 +85,7 @@ Groups are cosmetic. Stay lazy: touch none for plan-only `epic` (Stages 1–2) o
 ## Stage 6: Hill-climb and final handoff
 
 1. For open-ended goals, run the hill-climb loop and Attack the Premise ([full-auto.md](full-auto.md)). Stop when the exit predicate holds. After multi-wave builds that accrued abstractions or branch bloat, run a `distill` pass to cut branches and LOC and wire AI linting rules.
-2. Update the plan in place with shipped status, PR links, proof, decisions, manual steps and any deploy URLs.
+2. Update the plan in place (Stage 2 layout) with shipped status, PR links, proof, decisions, manual steps and any deploy URLs.
 3. Settle only the `threadId`s this workflow's own `t3_thread_launch` calls returned, once their PRs merged and `t3-launch-worktrees` step 7 passes. Never settle or archive Main or any thread you did not launch.
 4. Report `done` at the requested stop.
 
