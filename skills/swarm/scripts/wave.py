@@ -340,8 +340,10 @@ def _read_metered_snapshot(snap_path: Path | None, cfg: dict, now: datetime) -> 
     if not isinstance(snap, dict) or snap.get("access_permitted") is False:
         return None, Decimal(0), 0, "metered access denied or malformed snapshot"
     observed = parse_ts(snap.get("observed_at"), "observed_at")
+    if observed > now:
+        return None, Decimal(0), 0, f"snapshot_in_future ({(observed - now).total_seconds():.1f}s ahead)"
     age = (now - observed).total_seconds()
-    if age < -5 or age > float(cfg["snapshot_max_age_seconds"]):
+    if age > float(cfg["snapshot_max_age_seconds"]):
         return None, Decimal(0), 0, f"metered snapshot stale ({age:.1f}s)"
     remaining = to_dec(snap["remaining_usd"], "remaining_usd") - to_dec(snap.get("pending_debits_usd", "0"), "pending_debits_usd")
     rem_delta = parse_ts(snap["cycle_reset"], "cycle_reset") - now
@@ -371,8 +373,9 @@ def _snapshot_deduction_mc(state: dict, pool: str, observed: datetime) -> tuple[
     """Return (unreconciled_mc, snapshot_deduction_mc) against a snapshot observed at `observed`.
 
     Deducts all unreconciled reservations plus any settled charge whose issued_at or
-    reconciled_at/closed_at is >= observed (or missing), so spend not guaranteed to be
-    reflected in the snapshot is never double-spent.
+    reconciled_at/closed_at is >= observed (or missing), or whose admitted
+    snapshot_observed_at is >= observed, so spend not guaranteed to be reflected in
+    the snapshot is never double-spent.
     """
     leases = state.get("leases", {})
     unreconciled_mc = 0
@@ -386,14 +389,19 @@ def _snapshot_deduction_mc(state: dict, pool: str, observed: datetime) -> tuple[
             continue
         issued_raw = entry.get("issued_at") or entry.get("committed_at")
         reconciled_raw = entry.get("reconciled_at") or entry.get("closed_at")
-        if reconciled_raw is None:
-            lease = leases.get(entry.get("lease_id"))
-            reconciled_raw = lease.get("closed_at") if isinstance(lease, dict) else None
+        snap_obs_raw = entry.get("snapshot_observed_at")
+        lease = leases.get(entry.get("lease_id"))
+        if isinstance(lease, dict):
+            if reconciled_raw is None:
+                reconciled_raw = lease.get("closed_at")
+            if snap_obs_raw is None:
+                snap_obs_raw = lease.get("snapshot_observed_at")
         if (
             issued_raw is None
             or reconciled_raw is None
             or parse_ts(reconciled_raw, "reconciled_at") >= observed
             or parse_ts(issued_raw, "issued_at") >= observed
+            or (snap_obs_raw is not None and observed <= parse_ts(snap_obs_raw, "snapshot_observed_at"))
         ):
             post_snapshot_settled_mc += amount
     return unreconciled_mc, unreconciled_mc + post_snapshot_settled_mc
@@ -440,6 +448,7 @@ def evaluate_metered(
         "b24_usd": f"{b24:.2f}", "run_committed_usd": mc_to_usd_str(run_committed_mc),
         "day_committed_usd": mc_to_usd_str(day_committed_mc), "unreconciled_usd": mc_to_usd_str(unreconciled_mc),
         "snapshot_deduction_usd": mc_to_usd_str(snapshot_deduction_mc), "cold_reserve_usd": mc_to_usd_str(reserve_mc),
+        "snapshot_observed_at": iso_utc(observed),
     }
     deny_reason = (
         pace_tier if seat_cap <= 0
@@ -592,7 +601,17 @@ def _admit_pool(state: dict, policy: dict, args: argparse.Namespace, now: dateti
     return evaluate_claude(state, policy, args.run_id, now)
 
 
-def _record_lease(state: dict, args: argparse.Namespace, target: dict, sig: dict, now: datetime, ttl: int, max_req: int, reserve_mc: int) -> dict:
+def _record_lease(
+    state: dict,
+    args: argparse.Namespace,
+    target: dict,
+    sig: dict,
+    now: datetime,
+    ttl: int,
+    max_req: int,
+    reserve_mc: int,
+    snapshot_observed_at: str | None = None,
+) -> dict:
     lease_id = f"lease-{secrets.token_hex(8)}"
     lease = {
         "schema": LEASE_SCHEMA, "lease_id": lease_id, "run_id": args.run_id, "wave_id": args.wave_id,
@@ -603,15 +622,20 @@ def _record_lease(state: dict, args: argparse.Namespace, target: dict, sig: dict
         "expires_at": iso_utc(now + timedelta(seconds=ttl)), "nonce": secrets.token_hex(12),
         "idempotency_key": args.idempotency_key, "status": "active", "fenced": False,
     }
+    if snapshot_observed_at is not None:
+        lease["snapshot_observed_at"] = snapshot_observed_at
     state["leases"][lease_id] = lease
     if args.idempotency_key:
         state["idempotency"][args.idempotency_key] = {"lease_id": lease_id, "sig": sig}
     if args.pool == "metered":
-        state["ledger"].append({
+        entry = {
             "lease_id": lease_id, "run_id": args.run_id, "pool": "metered",
             "committed_at": lease["issued_at"], "issued_at": lease["issued_at"],
             "amount_mc": reserve_mc, "settled": False,
-        })
+        }
+        if snapshot_observed_at is not None:
+            entry["snapshot_observed_at"] = snapshot_observed_at
+        state["ledger"].append(entry)
     elif args.pool == "claude":
         state["claude_starts"].append({"lease_id": lease_id, "run_id": args.run_id, "started_at": lease["issued_at"]})
     return lease
@@ -659,7 +683,7 @@ def _admit_locked(state: dict, args: argparse.Namespace, policy: dict, target: d
     ok, reserve_mc, detail = _admit_pool(state, policy, args, now, max_req)
     if not ok:
         return 3, {"ok": False, "pool": args.pool, "fenced": fenced, **detail}
-    lease = _record_lease(state, args, target, sig, now, ttl, max_req, reserve_mc)
+    lease = _record_lease(state, args, target, sig, now, ttl, max_req, reserve_mc, detail.get("snapshot_observed_at"))
     return 0, {"ok": True, "pool": args.pool, "fenced": fenced, "lease": lease, **detail}
 
 
@@ -1450,6 +1474,47 @@ def _selftest_c4(tmp: Path, snap_green: dict, expect) -> None:
         and rc_c4c == 0
         and rc_c4e == 3 and out_c4e.get("snapshot_deduction_usd") == "0.20000000"
         and rc_c4f == 0 and out_c4f.get("snapshot_deduction_usd") == "0.00000000",
+    )
+    _selftest_r3(tmp, snap_green, expect)
+
+
+def _selftest_r3(tmp: Path, snap_green: dict, expect) -> None:
+    # R3-1: reject future snapshots and keep deducting settled spend against the same/older snapshot.
+    state_r3, snap_r3 = tmp / "r3.json", tmp / "snap-r3.json"
+    t_now = "2026-12-27T19:24:54Z"
+    t_fut = "2026-12-27T19:24:56Z"
+    t_earlier = "2026-12-27T19:24:53Z"
+    t_newer = "2026-12-27T19:24:55Z"
+    r3_base = [
+        "admit", "--state", str(state_r3), "--wave-id", "w1", "--coordinator-id", "c1",
+        "--provider", "opencode", "--model", "venice-gateway/swarm-model", "--options", '{"variant":"low"}',
+        "--metered-snapshot", str(snap_r3), "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ]
+    snap_r3.write_text(json.dumps({**snap_green, "observed_at": t_fut, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    rc_fut, out_fut = _run_cli([*r3_base, "--run-id", "rr3f", "--task-id", "tf", "--now", t_now])
+    snap_r3.write_text(json.dumps({**snap_green, "observed_at": t_now, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    rc_eq1, out_eq1 = _run_cli([*r3_base, "--run-id", "rr3a", "--task-id", "ta", "--now", t_now])
+    rc_eq_cl, _ = _run_cli(["close", "--state", str(state_r3), "--lease-id", out_eq1["lease"]["lease_id"], "--measured-usd", "0.20", "--now", t_now])
+    st_r3 = _load_state(state_r3)
+    entry_r3 = st_r3["ledger"][0]
+    lease_r3 = st_r3["leases"][out_eq1["lease"]["lease_id"]]
+    rc_eq2, out_eq2 = _run_cli([*r3_base, "--run-id", "rr3b", "--task-id", "tb", "--now", t_now])
+    # Even if issued_at/reconciled_at precede observed_at, snapshot_observed_at blocks reuse of the same snapshot.
+    st_r3["ledger"][0]["issued_at"] = t_earlier
+    st_r3["ledger"][0]["reconciled_at"] = t_earlier
+    st_r3["ledger"][0]["closed_at"] = t_earlier
+    _save_state(state_r3, st_r3)
+    rc_skew, out_skew = _run_cli([*r3_base, "--run-id", "rr3s", "--task-id", "ts", "--now", t_now])
+    snap_r3.write_text(json.dumps({**snap_green, "observed_at": t_newer, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    rc_new, out_new = _run_cli([*r3_base, "--run-id", "rr3n", "--task-id", "tn", "--now", t_newer])
+    expect(
+        "R3-1 rejects future snapshot and holds same-snapshot deduction",
+        rc_fut == 3 and "snapshot_in_future" in out_fut.get("reason", "")
+        and rc_eq1 == 0 and rc_eq_cl == 0
+        and lease_r3.get("snapshot_observed_at") == t_now and entry_r3.get("snapshot_observed_at") == t_now
+        and rc_eq2 == 3 and out_eq2.get("snapshot_deduction_usd") == "0.20000000"
+        and rc_skew == 3 and out_skew.get("snapshot_deduction_usd") == "0.20000000"
+        and rc_new == 0 and out_new.get("snapshot_deduction_usd") == "0.00000000",
     )
 
 
