@@ -135,6 +135,61 @@ def worker_cli() -> list[str]:
     return errors
 
 
+def wave_lease_checks() -> list[str]:
+    """Verify valid, expired, mismatched, fenced, and council-time leases with zero double-counting."""
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        target = {"providerInstanceId": "opencode", "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214", "options": {"variant": "low"}}
+        lease_path = root / "lease.json"
+        state_path = root / "state.json"
+        valid = {
+            "schema": "jstack.wave-lease/1",
+            "lease_id": "lease-1",
+            "run_id": "r1",
+            "wave_id": "w1",
+            "seat_id": "s1",
+            "coordinator_id": "c1",
+            "task_id": "t1",
+            "nonce": "n1",
+            "status": "active",
+            "fenced": False,
+            "expires_at": "2099-01-01T00:00:00Z",
+            "target": target,
+        }
+        state = {"schema": "jstack.wave-state/1", "leases": {"lease-1": valid}}
+        lease_path.write_text(json.dumps(valid), encoding="utf-8")
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        base_case = {"id": "lease", "tool": "mcp__t3-code__delegate_task", "args": {"task": "x", "target": target}}
+        env_ok = {"JSTACK_WAVE_LEASE": str(lease_path), "JSTACK_WAVE_STATE": str(state_path)}
+        errors += run_case({**base_case, "id": "lease-valid", "expect": "allow"}, env_ok)
+        lazy = {"id": "lease-lazy-valid", "tool": "call_mcp_tool", "args": {"ToolName": "delegate_task", "Arguments": json.dumps({"task": "x", "target": target})}}
+        errors += run_case({**lazy, "expect": "allow"}, env_ok)
+        bad_opt = {"providerInstanceId": "opencode", "model": target["model"], "options": {"variant": "high"}}
+        errors += run_case({"id": "lease-bad-opt", "expect": "deny", "tool": "mcp_t3_code_direct_delegate_task", "args": {"task": "x", "target": bad_opt}}, env_ok)
+        council = {"providerInstanceId": "opencode", "model": "venice-gateway/deepseek-v4-1-flash-1214", "options": {"variant": "high"}}
+        errors += run_case({"id": "lease-no-council-bypass", "expect": "deny", "tool": "mcp__t3-code__delegate_task", "args": {"task": "x", "target": council}}, {"JSTACK_WAVE_ENFORCE": "1"})
+        lease_path.write_text(json.dumps({**valid, "expires_at": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+        errors += run_case({**base_case, "id": "lease-expired", "expect": "deny"}, env_ok)
+        lease_path.write_text(json.dumps(valid), encoding="utf-8")
+        state_path.write_text(json.dumps({"schema": "jstack.wave-state/1", "leases": {"lease-1": {**valid, "fenced": True}}}), encoding="utf-8")
+        errors += run_case({**base_case, "id": "lease-fenced-state", "expect": "deny"}, env_ok)
+        errors += run_case({**base_case, "id": "lease-missing-file", "expect": "deny"}, {"JSTACK_WAVE_LEASE": str(root / "gone.json")})
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        worker = "thread:delegated-task:lease-count"
+        cache = root / "cache"
+        env_cnt = {"XDG_CACHE_HOME": str(cache), "T3CODE_THREAD_ID": worker}
+        for _ in range(299):
+            call(payloads({"tool": "Read", "args": {"path": "a"}})["claude"], env_cnt)
+        rc, out = call(payloads(lazy)["claude"], {**env_cnt, **env_ok})
+        if rc or verdict("claude", out) != "allow":
+            errors.append(f"lease-no-double-count: 300th call failed ({out or 'allow'})")
+        rc2, out2 = call(payloads({"tool": "Read", "args": {"path": "a"}})["claude"], env_cnt)
+        if rc2 or verdict("claude", out2) != "deny":
+            errors.append("lease-no-double-count: 301st call should deny")
+    return errors
+
+
 def self_test(data: dict) -> list[str]:
     errors: list[str] = []
     ids = [c["id"] for c in data["cases"]]
@@ -154,7 +209,7 @@ def self_test(data: dict) -> list[str]:
     for flag, want in (("1", "allow"), ("0", "deny"), ("true", "deny")):
         flipped = dict(deny, expect=want, id=f"{deny['id']}@break-glass={flag}")
         errors += run_case(flipped, {"JSTACK_HUMAN_BREAK_GLASS": flag})
-    return errors + worker_limits() + worker_cli()
+    return errors + worker_limits() + worker_cli() + wave_lease_checks()
 
 
 def main(argv: list[str] | None = None) -> int:

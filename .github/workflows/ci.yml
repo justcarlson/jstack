@@ -133,6 +133,7 @@ jobs:
             python3 skills/distill/scripts/guardrails.py self-test
             python3 skills/model-protocol/scripts/spec-lock.py self-test
             python3 skills/epic/scripts/epic-state.py self-test
+            python3 skills/swarm/scripts/wave.py self-test
             python3 skills/jstack-setup/scripts/jstack-rig.py self-test
           }
 

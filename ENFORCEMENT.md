@@ -5,8 +5,10 @@ Maps each bullet in `rules/AGENTS.md` to the code that enforces it.
 bullet, or an enforcer path does not exist.
 It lives outside `rules/` so plugin clients do not load it as an always-on rule.
 
-Claude Code and Antigravity load the jstack hooks. Codex and OpenCode get only
-the skill links, so a hook rule stays in prose too: `hook + prose`.
+Claude Code and Antigravity load the jstack hooks. Codex and OpenCode do not
+load jstack hooks (they get only the skill links), so a hook rule stays in
+prose too (`hook + prose`), and metered routes require final-hop proxy
+enforcement outside agent hooks.
 
 | Rule | Enforcer | Note |
 | --- | --- | --- |
@@ -39,6 +41,8 @@ that every row names a valid coverage class and an existing enforcer path.
 | Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.py` | hook + prose | Blocks `t3_thread_group` `ungroup`/`remove`/`move`; prose stays in `t3-launch-worktrees`. |
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.py` | hook + prose | Blocks `watch_pull_request` under child `T3CODE_THREAD_ID` prefixes; prose stays in `babysit-pr`. |
 | Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.py` | hook + prose | Blocks worktree launches with missing/blank `baseRef`; prose stays in `t3-launch-worktrees`. |
+| Codex non-OpenAI delegation and shell `codex -m` bypasses | `hooks/pre-tool-guard.py` | hook | Normalizes direct and lazy `delegate_task` forms and scans shell `codex -m`/`--model`/`-c model=`. Codex/OpenCode lack jstack hooks; final-hop proxy enforcement is required for metered routes. |
+| Wave admission, lease binding, and deterministic gate | `skills/swarm/scripts/wave.py`, `hooks/pre-tool-guard.py` | hook + prose | `wave.py` enforces pace/dollar budgets, cache window IDs, locked leases, reconciliation, and trusted-manifest gating. Hook verifies `JSTACK_WAVE_LEASE` without council exceptions on Claude Code/Antigravity only; metered routes need final-hop proxy enforcement. |
 | Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.py` | hook + prose | Blocks file-writing tools outside assigned globs when set. |
 | Worker tool and compaction limits | `hooks/pre-tool-guard.py`, `skills/swarm/scripts/worker_guard.py` | hook + prose | T3 child hooks count calls and Claude compactions. Other clients check reported totals before resuming. |
 | Single canonical owner and reference byte ratchet | `scripts/validate_skills.py`, `size-budget.json` | validator | Scans all `skills/**/*.md` for duplicated canonical policy blocks and ratchets `total_reference_bytes`. |

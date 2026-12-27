@@ -362,10 +362,17 @@ def render_role_line(role: str, entry: dict) -> str:
     return f"- Role {role}{alias}: `{entry['provider']}/{entry['model']}`{_model_suffix(entry)}"
 
 
-def _format_member(entry: dict) -> str:
+def _format_member(entry: dict, *, include_limits: bool = False) -> str:
     alias = f"@{entry['alias']} " if entry.get("alias") else ""
-    variant = f" ({entry['variant']})" if entry.get("variant") else ""
-    return f"{alias}`{entry['provider']}/{entry['model']}`{variant}"
+    extra = []
+    if include_limits and entry.get("providers"):
+        extra.append("spread " + ",".join(entry["providers"]))
+    if entry.get("variant"):
+        extra.append(entry["variant"])
+    if include_limits and entry.get("max_concurrent"):
+        extra.append(f"max {entry['max_concurrent']}")
+    suffix = f" ({'; '.join(extra)})" if extra else ""
+    return f"{alias}`{entry['provider']}/{entry['model']}`{suffix}"
 
 
 def render_roles(rig: dict, names: tuple[str, ...] = EPIC_ROLES, *, compact: bool = False) -> list[str]:
@@ -389,7 +396,7 @@ def render_roles(rig: dict, names: tuple[str, ...] = EPIC_ROLES, *, compact: boo
                     seen[role] = entries[0]
             lines.append(line)
         elif len(entries) > 1:
-            members = ", ".join(_format_member(e) for e in entries)
+            members = ", ".join(_format_member(e, include_limits=(role == "swarm_worker")) for e in entries)
             lines.append(f"- Role {role}: {members}")
     return lines
 

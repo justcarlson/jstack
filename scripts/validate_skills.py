@@ -119,7 +119,7 @@ CANONICAL_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
 )
-ENFORCEMENT_COVERAGES = frozenset({"validator", "script", "hook + prose", "judgment"})
+ENFORCEMENT_COVERAGES = frozenset({"validator", "script", "hook", "hook + prose", "judgment"})
 ENFORCER_FILE_EXTS = (".py", ".ts", ".sh", ".json", ".yml", ".yaml", ".md")
 REQUIRED_SKILL_INVARIANTS: tuple[tuple[str, str], ...] = (
     ("Never merge with `--admin`", "hooks/pre-tool-guard.py"),
