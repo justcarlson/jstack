@@ -28,13 +28,14 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 
 STATE_SCHEMA = "jstack.wave-state/1"
 LEASE_SCHEMA = "jstack.wave-lease/1"
 MANIFEST_SCHEMA = "jstack.wave-manifest/1"
+POOLS = ("metered", "gemini", "claude")
 MICRO_CENT = Decimal("0.00000001")
-CENT = Decimal("0.01")
 MC_PER_USD = 100_000_000
 MAX_LOG_LINES = 80
 MAX_LOG_BYTES = 4096
@@ -48,8 +49,10 @@ FORBIDDEN_RESULT_KEYS = frozenset({"test_cmd", "command", "commands", "shell", "
 VALID_STATUSES = frozenset({"solved", "partial", "no_fix", "blocked"})
 IMMEDIATE_TRIP_ERRORS = frozenset({"401", "402", "403", "429", "400", "lease_mismatch", "spend_overrun"})
 HEX40 = re.compile(r"^[0-9a-f]{40}\Z")
-DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)\Z")
-DIFF_PATH_RE = re.compile(r"^(?:--- a/|(?:\+\+\+) b/|rename from |rename to |copy from |copy to )(.+?)\Z")
+DIFF_PREFIX_PAIRS = (("a/", "b/"), ("i/", "w/"), ("c/", "w/"), ("c/", "i/"), ("o/", "w/"), ("o/", "i/"))
+HEADER_TS_RE = re.compile(r"^(?:--- [aico]/|\+\+\+ [bwi]/)(.+)\Z")
+HEADER_COPY_RE = re.compile(r"^(?:rename from |rename to |copy from |copy to )(.+)\Z")
+QUOTED_HEADER_PREFIXES = ('diff --git "', '--- "', '+++ "', 'rename from "', 'rename to "', 'copy from "', 'copy to "')
 MODE_RE = re.compile(r"^(?:new file mode|deleted file mode|old mode|new mode|index .*?) ?(120000|160000)\b")
 BINARY_RE = re.compile(r"^(?:GIT binary patch|Binary files )", re.MULTILINE)
 DEFAULT_PROTECTED = (".git/**", ".github/**")
@@ -114,8 +117,9 @@ def to_dec(value: object, name: str) -> Decimal:
     return dec
 
 
-def floor_cent(value: Decimal) -> Decimal:
-    return value.quantize(CENT, rounding=ROUND_FLOOR)
+def floor_micro_cents(usd: Decimal) -> int:
+    q = usd.quantize(MICRO_CENT, rounding=ROUND_FLOOR)
+    return int(q * MC_PER_USD)
 
 
 def ceil_micro_cents(usd: Decimal) -> int:
@@ -174,6 +178,27 @@ def load_policy(path: Path | None, *, uncertainty_usd: str | None = None, allow_
 # Locked state storage --------------------------------------------------------
 
 
+def _default_breaker() -> dict:
+    return {"circuit_open": False, "circuit_reason": None, "circuit_opened_at": None, "transient_errors": []}
+
+
+def _pool_breaker(state: dict, pool: str) -> dict:
+    breakers = state.get("breakers")
+    if not isinstance(breakers, dict):
+        breakers = {p: _default_breaker() for p in POOLS}
+        if state.get("circuit_open") or state.get("transient_errors"):
+            breakers["metered"] = {
+                "circuit_open": bool(state.get("circuit_open")),
+                "circuit_reason": state.get("circuit_reason"),
+                "circuit_opened_at": state.get("circuit_opened_at"),
+                "transient_errors": list(state.get("transient_errors") or []),
+            }
+        state["breakers"] = breakers
+    if pool not in breakers or not isinstance(breakers[pool], dict):
+        breakers[pool] = _default_breaker()
+    return breakers[pool]
+
+
 def empty_state() -> dict:
     return {
         "schema": STATE_SCHEMA,
@@ -181,10 +206,7 @@ def empty_state() -> dict:
         "idempotency": {},
         "ledger": [],
         "claude_starts": [],
-        "transient_errors": [],
-        "circuit_open": False,
-        "circuit_reason": None,
-        "circuit_opened_at": None,
+        "breakers": {pool: _default_breaker() for pool in POOLS},
     }
 
 
@@ -251,11 +273,16 @@ def rolling_window(items: list[dict], key: str, now: datetime) -> list[dict]:
     return [item for item in items if parse_ts(item[key], key) > cutoff]
 
 
+def _rolling_or_unsettled(entries: list[dict], now: datetime) -> list[dict]:
+    cutoff = now - timedelta(hours=24)
+    return [e for e in entries if not e.get("settled") or parse_ts(e["committed_at"], "committed_at") > cutoff]
+
+
 def committed_totals(state: dict, pool: str, run_id: str, now: datetime) -> tuple[int, int]:
-    """Return (run_committed_mc, rolling_24h_committed_mc) for one pool."""
+    """Return (run_committed_mc, rolling_24h_plus_unreconciled_mc) for one pool."""
     entries = [e for e in state["ledger"] if e.get("pool") == pool]
     run_mc = sum(int(e["amount_mc"]) for e in entries if e.get("run_id") == run_id)
-    day_mc = sum(int(e["amount_mc"]) for e in rolling_window(entries, "committed_at", now))
+    day_mc = sum(int(e["amount_mc"]) for e in _rolling_or_unsettled(entries, now))
     return run_mc, day_mc
 
 
@@ -305,21 +332,38 @@ def _compute_cold_reserve_mc(cfg: dict, max_requests: int, cold_override: str | 
     return ceil_micro_cents(usd)
 
 
-def _read_metered_snapshot(snap_path: Path | None, cfg: dict, now: datetime) -> tuple[dict | None, Decimal, Decimal, str | None]:
+def _read_metered_snapshot(snap_path: Path | None, cfg: dict, now: datetime) -> tuple[dict | None, Decimal, int, str | None]:
     if snap_path is None or not snap_path.is_file():
-        return None, Decimal(0), Decimal(0), "missing metered snapshot"
+        return None, Decimal(0), 0, "missing metered snapshot"
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
     if not isinstance(snap, dict) or snap.get("access_permitted") is False:
-        return None, Decimal(0), Decimal(0), "metered access denied or malformed snapshot"
+        return None, Decimal(0), 0, "metered access denied or malformed snapshot"
     observed = parse_ts(snap.get("observed_at"), "observed_at")
     age = (now - observed).total_seconds()
     if age < -5 or age > float(cfg["snapshot_max_age_seconds"]):
-        return None, Decimal(0), Decimal(0), f"metered snapshot stale ({age:.1f}s)"
+        return None, Decimal(0), 0, f"metered snapshot stale ({age:.1f}s)"
     remaining = to_dec(snap["remaining_usd"], "remaining_usd") - to_dec(snap.get("pending_debits_usd", "0"), "pending_debits_usd")
-    days_left = Decimal(str((parse_ts(snap["cycle_reset"], "cycle_reset") - now).total_seconds())) / Decimal("86400")
-    if remaining <= 0 or days_left <= 0:
-        return None, Decimal(0), Decimal(0), "metered balance or cycle window exhausted"
-    return snap, remaining, days_left, None
+    rem_delta = parse_ts(snap["cycle_reset"], "cycle_reset") - now
+    rem_us = (rem_delta.days * 86_400 + rem_delta.seconds) * 1_000_000 + rem_delta.microseconds
+    if remaining <= 0 or rem_us <= 0:
+        return None, Decimal(0), 0, "metered balance or cycle window exhausted"
+    return snap, remaining, rem_us, None
+
+
+def _compute_b24(remaining: Decimal, rem_us: int, cfg: dict) -> Decimal:
+    day_us = 86_400 * 1_000_000
+    daily_rate = Fraction(remaining) * Fraction(day_us, max(day_us, rem_us))
+    b24_exact = max(
+        Fraction(0),
+        min(
+            Fraction(to_dec(cfg["daily_cap_usd"], "daily_cap_usd")),
+            Fraction(to_dec(cfg["daily_share_ratio"], "daily_share_ratio")) * daily_rate,
+            daily_rate
+            - Fraction(to_dec(cfg["interactive_reserve_usd"], "interactive_reserve_usd"))
+            - Fraction(to_dec(cfg["uncertainty_usd"], "uncertainty_usd")),
+        ),
+    )
+    return Decimal((b24_exact.numerator * 100) // b24_exact.denominator) / Decimal(100)
 
 
 def evaluate_metered(
@@ -333,24 +377,15 @@ def evaluate_metered(
     cold_override: str | None,
 ) -> tuple[bool, int, dict]:
     """Evaluate metered provider admission. Never spills onto another pool."""
-    if state.get("circuit_open"):
-        return False, 0, {"reason": f"circuit open: {state.get('circuit_reason')}"}
+    br = _pool_breaker(state, "metered")
+    if br["circuit_open"]:
+        return False, 0, {"reason": f"circuit open (metered): {br['circuit_reason']}"}
     cfg = policy["metered"]
     try:
-        snap, remaining, days_left, err = _read_metered_snapshot(snap_path, cfg, now)
+        snap, remaining, rem_us, err = _read_metered_snapshot(snap_path, cfg, now)
         if err or snap is None:
             return False, 0, {"reason": err}
-        daily_rate = remaining / max(Decimal("1"), days_left)
-        b24 = floor_cent(
-            max(
-                Decimal("0"),
-                min(
-                    to_dec(cfg["daily_cap_usd"], "daily_cap_usd"),
-                    to_dec(cfg["daily_share_ratio"], "daily_share_ratio") * daily_rate,
-                    daily_rate - to_dec(cfg["interactive_reserve_usd"], "interactive_reserve_usd") - to_dec(cfg["uncertainty_usd"], "uncertainty_usd"),
-                ),
-            )
-        )
+        b24 = _compute_b24(remaining, rem_us, cfg)
         seat_cap, pace_str, pace_tier = _metered_pace(snap, now, remaining, cfg)
         reserve_mc = _compute_cold_reserve_mc(cfg, max_requests, cold_override)
     except (OSError, ValueError, KeyError) as exc:
@@ -358,17 +393,19 @@ def evaluate_metered(
 
     active_metered = sum(1 for le in state["leases"].values() if le.get("status") == "active" and le.get("pool") == "metered")
     run_committed_mc, day_committed_mc = committed_totals(state, "metered", run_id, now)
+    unreconciled_mc = sum(int(e["amount_mc"]) for e in state["ledger"] if e.get("pool") == "metered" and not e.get("settled"))
     limits = [
         ceil_micro_cents(to_dec(cfg["run_cap_usd"], "run_cap_usd")) - run_committed_mc,
         int(b24 * MC_PER_USD) - day_committed_mc,
-        ceil_micro_cents(remaining),
+        floor_micro_cents(remaining) - unreconciled_mc,
     ]
     if snap.get("key_unreserved_usd") is not None:
-        limits.append(ceil_micro_cents(to_dec(snap["key_unreserved_usd"], "key_unreserved_usd")))
+        limits.append(floor_micro_cents(to_dec(snap["key_unreserved_usd"], "key_unreserved_usd")) - unreconciled_mc)
     detail = {
         "pace": pace_str, "pace_tier": pace_tier, "seat_cap": seat_cap, "active_metered": active_metered,
         "b24_usd": f"{b24:.2f}", "run_committed_usd": mc_to_usd_str(run_committed_mc),
-        "day_committed_usd": mc_to_usd_str(day_committed_mc), "cold_reserve_usd": mc_to_usd_str(reserve_mc),
+        "day_committed_usd": mc_to_usd_str(day_committed_mc), "unreconciled_usd": mc_to_usd_str(unreconciled_mc),
+        "cold_reserve_usd": mc_to_usd_str(reserve_mc),
     }
     deny_reason = (
         pace_tier if seat_cap <= 0
@@ -401,6 +438,9 @@ def _extract_window_pct(windows: object, window_id: str, now: datetime) -> Decim
 
 def evaluate_gemini(state: dict, policy: dict, cache_override: Path | None, now: datetime) -> tuple[bool, int, dict]:
     """Select exact gemini-5h and gemini-weekly windows from cache, ignoring 3p-*."""
+    br = _pool_breaker(state, "gemini")
+    if br["circuit_open"]:
+        return False, 0, {"reason": f"circuit open (gemini): {br['circuit_reason']}"}
     cfg = policy["gemini"]
     cache_path = cache_override if cache_override is not None else Path(str(cfg["cache_path"])).expanduser()
     if not cache_path.is_file():
@@ -429,15 +469,21 @@ def evaluate_gemini(state: dict, policy: dict, cache_override: Path | None, now:
         seat_cap = int(cfg["green_seats"])
     active = sum(1 for le in state["leases"].values() if le.get("status") == "active" and le.get("pool") == "gemini")
     detail = {"used_5h_pct": str(u5h), "used_weekly_pct": str(uwk), "seat_cap": seat_cap, "active_gemini": active}
-    if seat_cap <= 0:
-        return False, 0, {**detail, "reason": "gemini quota threshold reached"}
-    if active >= seat_cap:
-        return False, 0, {**detail, "reason": f"gemini seat cap reached ({active}/{seat_cap})"}
+    reason = (
+        "gemini quota threshold reached" if seat_cap <= 0
+        else f"gemini seat cap reached ({active}/{seat_cap})" if active >= seat_cap
+        else None
+    )
+    if reason:
+        return False, 0, {**detail, "reason": reason}
     return True, 0, detail
 
 
 def evaluate_claude(state: dict, policy: dict, run_id: str, now: datetime) -> tuple[bool, int, dict]:
     """Enforce static Claude caps; disabled unless explicitly configured."""
+    br = _pool_breaker(state, "claude")
+    if br["circuit_open"]:
+        return False, 0, {"reason": f"circuit open (claude): {br['circuit_reason']}"}
     cfg = policy["claude"]
     if not cfg.get("supported"):
         return False, 0, {"reason": "claude quota cache unsupported; set policy.claude.supported or --allow-claude"}
@@ -475,13 +521,17 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
-def _check_idempotency(state: dict, key: str, sig: dict) -> tuple[dict | None, str | None]:
+def _check_idempotency(state: dict, key: str, sig: dict) -> tuple[dict | None, int, str | None]:
     record = state["idempotency"].get(key)
     if record is None:
-        return None, None
+        return None, 0, None
     if record.get("sig") != sig:
-        return None, "idempotency key reused with different request parameters"
-    return state["leases"][record["lease_id"]], None
+        return None, 2, "idempotency key reused with different request parameters"
+    lease = state["leases"].get(record.get("lease_id"))
+    if not lease or lease.get("status") != "active" or lease.get("fenced"):
+        status = lease.get("status") if lease else "missing"
+        return None, 3, f"idempotency key refers to inactive lease ({status})"
+    return lease, 0, None
 
 
 def _lane_denial(active_leases: list[dict], policy: dict, args: argparse.Namespace) -> str | None:
@@ -532,25 +582,40 @@ def _record_lease(state: dict, args: argparse.Namespace, target: dict, sig: dict
     return lease
 
 
-def _parse_admit_inputs(args: argparse.Namespace) -> tuple[dict, dict, datetime, int, int]:
+def _parse_admit_inputs(args: argparse.Namespace) -> tuple[dict, dict, int, int, dict]:
     options = json.loads(args.options)
     if not isinstance(options, dict):
         raise ValueError("--options must be a JSON object")
     policy = load_policy(args.policy, uncertainty_usd=args.uncertainty_usd, allow_claude=args.allow_claude)
-    now = now_utc(args.now)
+    if args.now is not None:
+        parse_ts(args.now, "--now")
     ttl = int(args.ttl_seconds if args.ttl_seconds is not None else policy["metered"]["default_lease_ttl_seconds"])
     max_req = int(args.max_requests if args.max_requests is not None else policy["metered"]["default_max_requests"])
     if ttl <= 0 or max_req <= 0:
         raise ValueError("--ttl-seconds and --max-requests must be positive")
-    return options, policy, now, ttl, max_req
+    target = {"providerInstanceId": args.provider, "model": args.model, "options": options}
+    if args.cold_reserve_usd is not None:
+        cold_norm = mc_to_usd_str(_compute_cold_reserve_mc(policy["metered"], max_req, args.cold_reserve_usd))
+    elif args.pool == "metered":
+        cold_norm = mc_to_usd_str(_compute_cold_reserve_mc(policy["metered"], max_req, None))
+    else:
+        cold_norm = None
+    unc_norm = f"{to_dec(policy['metered']['uncertainty_usd'], 'uncertainty_usd'):.8f}" if args.pool == "metered" else None
+    sig = {
+        "pool": args.pool, "kind": args.kind, "run_id": args.run_id, "wave_id": args.wave_id,
+        "seat_id": args.seat_id, "coordinator_id": args.coordinator_id, "task_id": args.task_id,
+        "target": target, "isolation": args.isolation, "ttl_seconds": ttl, "max_requests": max_req,
+        "cold_reserve_usd": cold_norm, "uncertainty_usd": unc_norm,
+    }
+    return target, policy, ttl, max_req, sig
 
 
 def _admit_locked(state: dict, args: argparse.Namespace, policy: dict, target: dict, sig: dict, now: datetime, ttl: int, max_req: int) -> tuple[int, dict]:
     fenced = fence_expired(state, now)
     if args.idempotency_key:
-        existing, err = _check_idempotency(state, args.idempotency_key, sig)
+        existing, err_code, err = _check_idempotency(state, args.idempotency_key, sig)
         if err:
-            return 2, {"ok": False, "error": err}
+            return err_code, {"ok": False, "error": err, "fenced": fenced}
         if existing is not None:
             return 0, {"ok": True, "idempotent_replay": True, "fenced": fenced, "lease": existing}
     active = [le for le in state["leases"].values() if le.get("status") == "active"]
@@ -565,17 +630,12 @@ def _admit_locked(state: dict, args: argparse.Namespace, policy: dict, target: d
 
 def cmd_admit(args: argparse.Namespace) -> int:
     try:
-        options, policy, now, ttl, max_req = _parse_admit_inputs(args)
+        target, policy, ttl, max_req, sig = _parse_admit_inputs(args)
     except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
-    target = {"providerInstanceId": args.provider, "model": args.model, "options": options}
-    sig = {
-        "pool": args.pool, "kind": args.kind, "run_id": args.run_id, "wave_id": args.wave_id,
-        "coordinator_id": args.coordinator_id, "task_id": args.task_id,
-        "target": target, "isolation": args.isolation, "max_requests": max_req,
-    }
     with locked_state(args.state) as state:
+        now = now_utc(args.now)
         code, payload = _admit_locked(state, args, policy, target, sig, now, ttl, max_req)
     if code == 0 and args.ticket_out:
         _atomic_write_json(args.ticket_out, payload["lease"])
@@ -583,27 +643,29 @@ def cmd_admit(args: argparse.Namespace) -> int:
     return code
 
 
-def _update_circuit_breaker(state: dict, error_class: str | None, now: datetime) -> None:
+def _update_circuit_breaker(state: dict, pool: str, error_class: str | None, now: datetime) -> None:
     if not error_class:
         return
+    br = _pool_breaker(state, pool)
     if error_class in IMMEDIATE_TRIP_ERRORS:
-        state["circuit_open"] = True
-        state["circuit_reason"] = error_class
-        state["circuit_opened_at"] = iso_utc(now)
+        br["circuit_open"] = True
+        br["circuit_reason"] = error_class
+        br["circuit_opened_at"] = iso_utc(now)
     elif error_class == "transient":
         cutoff = now - timedelta(seconds=30)
-        recent = [t for t in state["transient_errors"] if parse_ts(t, "transient") > cutoff]
+        recent = [t for t in br["transient_errors"] if parse_ts(t, "transient") > cutoff]
         recent.append(iso_utc(now))
-        state["transient_errors"] = recent
+        br["transient_errors"] = recent
         if len(recent) >= 3:
-            state["circuit_open"] = True
-            state["circuit_reason"] = "3_transient_in_30s"
-            state["circuit_opened_at"] = iso_utc(now)
+            br["circuit_open"] = True
+            br["circuit_reason"] = "3_transient_in_30s"
+            br["circuit_opened_at"] = iso_utc(now)
 
 
 def cmd_close(args: argparse.Namespace) -> int:
     try:
-        now = now_utc(args.now)
+        if args.now is not None:
+            parse_ts(args.now, "--now")
         measured_mc = None
         if args.measured_usd is not None:
             measured = to_dec(args.measured_usd, "--measured-usd")
@@ -615,6 +677,7 @@ def cmd_close(args: argparse.Namespace) -> int:
         return 2
 
     with locked_state(args.state) as state:
+        now = now_utc(args.now)
         fenced = fence_expired(state, now)
         lease = state["leases"].get(args.lease_id)
         if lease is None:
@@ -624,9 +687,15 @@ def cmd_close(args: argparse.Namespace) -> int:
             print(json.dumps({"ok": True, "already_closed": True, "fenced": fenced, "lease": lease}))
             return 0
 
+        pool = str(lease.get("pool") or "metered")
         cold_mc = int(lease["cold_reserve_micro_cents"])
-        # Never refund timeouts or unknown usage on trust: retain cold ceiling when omitted.
-        settled_mc = cold_mc if measured_mc is None else measured_mc
+        # Never refund timeouts or unknown usage on trust: retain at least cold reserve.
+        if measured_mc is None:
+            settled_mc = cold_mc
+        elif args.status == "timeout":
+            settled_mc = max(cold_mc, measured_mc)
+        else:
+            settled_mc = measured_mc
         lease["status"] = args.status
         lease["fenced"] = True
         lease["closed_at"] = iso_utc(now)
@@ -637,35 +706,51 @@ def cmd_close(args: argparse.Namespace) -> int:
                 entry["amount_mc"] = settled_mc
                 entry["settled"] = True
         if measured_mc is not None and measured_mc > cold_mc:
-            _update_circuit_breaker(state, "spend_overrun", now)
-        _update_circuit_breaker(state, args.error_class, now)
+            _update_circuit_breaker(state, pool, "spend_overrun", now)
+        _update_circuit_breaker(state, pool, args.error_class, now)
+        br = _pool_breaker(state, pool)
+        retained = (measured_mc is None or (args.status == "timeout" and measured_mc < cold_mc)) and cold_mc > 0
+        br_open = bool(br["circuit_open"])
+        br_reason = br["circuit_reason"]
     print(json.dumps({
-        "ok": True, "fenced": fenced, "lease": lease,
-        "retained_cold_ceiling": measured_mc is None and cold_mc > 0,
-        "circuit_open": state["circuit_open"],
+        "ok": True, "pool": pool, "fenced": fenced, "lease": lease,
+        "retained_cold_ceiling": retained,
+        "circuit_open": br_open,
+        "circuit_reason": br_reason,
     }))
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    now = now_utc(args.now)
+    try:
+        if args.now is not None:
+            parse_ts(args.now, "--now")
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
     with locked_state(args.state) as state:
+        now = now_utc(args.now)
         fenced = fence_expired(state, now)
         counts: dict[str, int] = {}
         for lease in state["leases"].values():
             st = str(lease.get("status"))
             counts[st] = counts.get(st, 0) + 1
-        entries = [e for e in state["ledger"] if e.get("pool") == "metered"]
-        day_mc = sum(int(e["amount_mc"]) for e in rolling_window(entries, "committed_at", now))
+        _, day_mc = committed_totals(state, "metered", "", now)
         claude_24h = len(rolling_window(state["claude_starts"], "started_at", now))
+        breakers = {
+            p: {k: _pool_breaker(state, p)[k] for k in ("circuit_open", "circuit_reason", "circuit_opened_at")}
+            for p in POOLS
+        }
+        open_pools = [(p, b["circuit_reason"]) for p, b in breakers.items() if b["circuit_open"]]
     print(json.dumps({
         "ok": True,
         "fenced": fenced,
         "counts": counts,
         "metered_24h_committed_usd": mc_to_usd_str(day_mc),
         "claude_24h_starts": claude_24h,
-        "circuit_open": state["circuit_open"],
-        "circuit_reason": state["circuit_reason"],
+        "breakers": breakers,
+        "circuit_open": bool(open_pools),
+        "circuit_reason": f"{open_pools[0][0]}: {open_pools[0][1]}" if open_pools else None,
     }))
     return 0
 
@@ -718,6 +803,32 @@ def check_path_policy(path: str, allowlist: list[str], protected: list[str]) -> 
     return None
 
 
+def _parse_diff_git_header(line: str, section_paths: list[str]) -> tuple[list[str], str | None]:
+    rest = line[len("diff --git "):]
+    candidates = [(p_old, p_new) for p_old, p_new in DIFF_PREFIX_PAIRS if rest.startswith(p_old) and f" {p_new}" in rest]
+    if not candidates:
+        return [], "unsupported diff --git header"
+    if (len(rest) - 1) % 2 == 0:
+        mid = (len(rest) - 1) // 2
+        if rest[mid] == " " and rest[2:mid] and rest[2:mid] == rest[mid + 3:] and any(
+            rest[mid + 1:mid + 3] == p_new for _, p_new in candidates
+        ):
+            return [rest[2:mid]], None
+    uniq = list(dict.fromkeys(section_paths))
+    for p_old, p_new in candidates:
+        for old in uniq:
+            for new in uniq:
+                if rest == f"{p_old}{old} {p_new}{new}":
+                    return [old, new], None
+    if uniq:
+        return [], "mismatched diff --git header"
+    splits = [(m.start(), p_old, p_new) for p_old, p_new in candidates for m in re.finditer(re.escape(f" {p_new}"), rest)]
+    if len(splits) == 1:
+        split = splits[0][0]
+        return [rest[2:split], rest[split + 3:]], None
+    return [], "ambiguous diff --git header"
+
+
 def parse_patch(patch_text: str) -> tuple[list[str], int, list[str]]:
     """Return (paths, changed_lines, errors) from a unified diff."""
     paths: list[str] = []
@@ -725,19 +836,38 @@ def parse_patch(patch_text: str) -> tuple[list[str], int, list[str]]:
     if BINARY_RE.search(patch_text):
         errors.append("binary patches are not allowed")
     changed = 0
+    current_header: str | None = None
+    section_paths: list[str] = []
+
+    def flush_section() -> None:
+        if current_header is None:
+            return
+        hdr_paths, hdr_err = _parse_diff_git_header(current_header, section_paths)
+        if hdr_err:
+            errors.append(hdr_err)
+        else:
+            paths.extend(hdr_paths)
+
     for line in patch_text.splitlines():
-        if line.startswith('diff --git "'):
+        if line.startswith(QUOTED_HEADER_PREFIXES):
             errors.append("quoted diff paths are not allowed")
         elif MODE_RE.match(line):
             errors.append("symlink or submodule mode changes are not allowed")
-        elif m := DIFF_HEADER_RE.match(line):
-            paths.extend([m.group(1), m.group(2)])
-        elif m := DIFF_PATH_RE.match(line):
+        elif line.startswith("diff --git "):
+            flush_section()
+            current_header = line
+            section_paths = []
+        elif m := HEADER_TS_RE.match(line):
+            candidate = m.group(1).split("\t", 1)[0]
+            section_paths.append(candidate)
+            paths.append(candidate)
+        elif m := HEADER_COPY_RE.match(line):
             candidate = m.group(1)
-            if candidate != "/dev/null":
-                paths.append(candidate)
+            section_paths.append(candidate)
+            paths.append(candidate)
         elif (line.startswith("+") and not line.startswith("+++ ")) or (line.startswith("-") and not line.startswith("--- ")):
             changed += 1
+    flush_section()
     unique = list(dict.fromkeys(paths))
     return unique, changed, errors
 
@@ -752,7 +882,7 @@ def compute_artifact_digest(candidate_dir: Path) -> str:
     return h.hexdigest()
 
 
-def verify_lease_for_gate(lease_file: Path, manifest: dict, state_path: Path | None, now: datetime) -> str | None:
+def verify_lease_for_gate(lease_file: Path, manifest: dict, state_path: Path | None, now_raw: str | None) -> str | None:
     try:
         lease = json.loads(lease_file.read_text(encoding="utf-8"))
         exp = parse_ts(lease.get("expires_at"), "expires_at") if isinstance(lease, dict) else None
@@ -760,19 +890,22 @@ def verify_lease_for_gate(lease_file: Path, manifest: dict, state_path: Path | N
         return f"lease unreadable or expired: {exc}"
     if not isinstance(lease, dict) or lease.get("schema") != LEASE_SCHEMA:
         return "invalid lease schema"
-    if lease.get("status") != "active" or lease.get("fenced") or exp is None or exp <= now:
-        return "lease is not active or expired"
     if lease.get("run_id") != manifest["run_id"] or lease.get("task_id") != manifest["task_id"]:
         return "lease run_id or task_id mismatch"
-    if state_path is None:
-        return None
-    try:
-        with locked_state(state_path) as state:
-            fence_expired(state, now)
-            stored = state["leases"].get(lease.get("lease_id"))
-    except (OSError, ValueError) as exc:
-        return f"state unreadable: {exc}"
-    if not stored or stored.get("status") != "active" or stored.get("fenced") or stored.get("nonce") != lease.get("nonce"):
+    stored: dict | None = None
+    if state_path is not None:
+        try:
+            with locked_state(state_path) as state:
+                now = now_utc(now_raw)
+                fence_expired(state, now)
+                stored = state["leases"].get(lease.get("lease_id"))
+        except (OSError, ValueError) as exc:
+            return f"state unreadable: {exc}"
+    else:
+        now = now_utc(now_raw)
+    if lease.get("status") != "active" or lease.get("fenced") or exp is None or exp <= now:
+        return "lease is not active or expired"
+    if state_path is not None and (not stored or stored.get("status") != "active" or stored.get("fenced") or stored.get("nonce") != lease.get("nonce")):
         return "lease not active in state ledger"
     return None
 
@@ -892,10 +1025,26 @@ def _run_trusted_gate(argv: list[str], cwd: Path, scratch: Path, timeout_s: floa
     return {"exit_code": rc, "timed_out": False, "output": _truncate_log(out or "")}
 
 
-def _check_dedup_tree(seen_path: Path | None, tree_sha: str) -> bool:
-    """Return True if tree_sha was already recorded; otherwise record it atomically."""
-    if seen_path is None:
+def _is_tree_seen(seen_path: Path | None, tree_sha: str) -> bool:
+    """Return True if tree_sha was already recorded as completed."""
+    if seen_path is None or not seen_path.is_file():
         return False
+    lock_path = seen_path.with_name(seen_path.name + ".lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        seen = json.loads(seen_path.read_text(encoding="utf-8")) if seen_path.is_file() else []
+        return isinstance(seen, list) and tree_sha in seen
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _record_seen_tree(seen_path: Path | None, tree_sha: str) -> None:
+    """Atomically record a completed verification tree."""
+    if seen_path is None:
+        return
     seen_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock_path = seen_path.with_name(seen_path.name + ".lock")
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -904,11 +1053,9 @@ def _check_dedup_tree(seen_path: Path | None, tree_sha: str) -> bool:
         seen = json.loads(seen_path.read_text(encoding="utf-8")) if seen_path.is_file() else []
         if not isinstance(seen, list):
             seen = []
-        if tree_sha in seen:
-            return True
-        seen.append(tree_sha)
-        _atomic_write_json_raw(seen_path, seen)
-        return False
+        if tree_sha not in seen:
+            seen.append(tree_sha)
+            _atomic_write_json_raw(seen_path, seen)
     finally:
         with contextlib.suppress(OSError):
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -969,7 +1116,7 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
             if post_errors:
                 return 3, {"ok": False, "errors": post_errors}
             tree = subprocess.run(["git", "-C", str(wt), "write-tree"], capture_output=True, text=True, check=True).stdout.strip()
-            if _check_dedup_tree(seen_trees, tree):
+            if _is_tree_seen(seen_trees, tree):
                 return 4, {"ok": False, "duplicate": True, "reason": "duplicate_tree", "tree_sha": tree}
             results: dict[str, dict] = {}
             failed = False
@@ -980,6 +1127,8 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
                 results[gid] = res
                 if res["exit_code"] != 0:
                     failed = True
+            if not any(r["timed_out"] for r in results.values()):
+                _record_seen_tree(seen_trees, tree)
             return (3 if failed else 0), {"ok": not failed, "tree_sha": tree, "gates": results}
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True, check=False)
@@ -988,7 +1137,8 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
 def cmd_gate(args: argparse.Namespace) -> int:
     try:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-        now = now_utc(args.now)
+        if args.now is not None:
+            parse_ts(args.now, "--now")
     except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "errors": [str(exc)]}))
         return 2
@@ -996,7 +1146,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if m_errors:
         print(json.dumps({"ok": False, "errors": m_errors}))
         return 2
-    if args.lease_file is not None and (lease_err := verify_lease_for_gate(args.lease_file, manifest, args.state, now)):
+    if args.lease_file is not None and (lease_err := verify_lease_for_gate(args.lease_file, manifest, args.state, args.now)):
         print(json.dumps({"ok": False, "errors": [lease_err]}))
         return 3
     _result, patch_text, _paths, c_errors = _validate_candidate(manifest, args.candidate)
@@ -1086,6 +1236,110 @@ def _selftest_pools(tmp: Path, state: Path, snap: Path, snap_green: dict, base_a
     lid_r = next(iter(_load_state(state2)["leases"]))
     _run_cli(["close", "--state", str(state2), "--lease-id", lid_r, "--error-class", "402", "--now", now])
     expect("402 opens circuit", _run_cli([*base_admit[:1], "--state", str(state2), *base_admit[3:], "--pool", "metered", "--run-id", "rr", "--task-id", "after402"])[0] == 3)
+    _selftest_regressions(tmp, snap, snap_green, gem_data, now, expect)
+
+
+def _selftest_regressions(tmp: Path, snap: Path, snap_green: dict, gem_data: dict, now: str, expect) -> None:
+    import threading
+    import time
+
+    # S4: Gemini 429 opens only gemini breaker, leaving metered open.
+    state4 = tmp / "pool-breakers.json"
+    gem4 = tmp / "gem4.json"
+    gem_data["usageLimits"]["checkedAt"] = "2026-12-27T19:20:00Z"
+    gem_data["usageLimits"]["windows"][2]["usedPercent"] = 10
+    gem4.write_text(json.dumps(gem_data))
+    rc_g4, out_g4 = _run_cli([
+        "admit", "--state", str(state4), "--run-id", "rg4", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "tg4", "--pool", "gemini", "--provider", "antigravity", "--model", "gemini-fast",
+        "--now", now, "--antigravity-cache", str(gem4),
+    ])
+    _run_cli(["close", "--state", str(state4), "--lease-id", out_g4["lease"]["lease_id"], "--error-class", "429", "--now", now])
+    rc_g4_after, _ = _run_cli([
+        "admit", "--state", str(state4), "--run-id", "rg4", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "tg4b", "--pool", "gemini", "--provider", "antigravity", "--model", "gemini-fast",
+        "--now", now, "--antigravity-cache", str(gem4),
+    ])
+    rc_m4_after, _ = _run_cli([
+        "admit", "--state", str(state4), "--run-id", "rm4", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "tm4", "--pool", "metered", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", now, "--metered-snapshot", str(snap),
+    ])
+    _, st4 = _run_cli(["status", "--state", str(state4), "--now", now])
+    expect("S4 gemini 429 isolates breaker", rc_g4 == 0 and rc_g4_after == 3 and rc_m4_after == 0 and st4["breakers"]["gemini"]["circuit_open"] and not st4["breakers"]["metered"]["circuit_open"])
+    # S1: unreconciled reservations subtract from snapshot key/account balance (sequential + concurrent).
+    state_s1, snap_s1 = tmp / "s1.json", tmp / "snap-s1.json"
+    snap_s1.write_text(json.dumps({**snap_green, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    s1_base = [
+        sys.executable, str(Path(__file__).resolve()), "admit", "--state", str(state_s1), "--wave-id", "w1",
+        "--coordinator-id", "c1", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", now, "--metered-snapshot", str(snap_s1),
+        "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        s1_codes = sorted(pool.map(lambda i: subprocess.run([*s1_base, "--run-id", f"rs1{i}", "--task-id", f"t{i}"], capture_output=True, check=False).returncode, range(4)))
+    snap_s1_acct = tmp / "snap-s1-acct.json"
+    snap_s1_acct.write_text(json.dumps({**snap_green, "remaining_usd": "0.30", "cycle_reset": "2026-12-28T19:24:54Z"}))
+    state_s1_acct, pol_s1 = tmp / "s1-acct.json", tmp / "pol-s1.json"
+    pol_s1.write_text(json.dumps({"metered": {"daily_cap_usd": "10.00", "run_cap_usd": "10.00", "daily_share_ratio": "1.0", "interactive_reserve_usd": "0"}}))
+    s1_acct = [
+        "admit", "--state", str(state_s1_acct), "--policy", str(pol_s1), "--wave-id", "w1", "--coordinator-id", "c1",
+        "--provider", "opencode", "--model", "venice-gateway/swarm-model", "--options", '{"variant":"low"}',
+        "--now", now, "--metered-snapshot", str(snap_s1_acct), "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ]
+    rc_s1c, _ = _run_cli([*s1_acct, "--run-id", "ra1", "--task-id", "tc"])
+    rc_s1d, _ = _run_cli([*s1_acct, "--run-id", "ra2", "--task-id", "td"])
+    expect("S1 subtracts unreconciled from key and account", s1_codes == [0, 3, 3, 3] and rc_s1c == 0 and rc_s1d == 3)
+    # C2: unreconciled reservation stays charged past 24h in status and budget; reconciled ages out.
+    state_c2, snap_c2, pol_c2 = tmp / "c2.json", tmp / "snap-c2.json", tmp / "pol-c2.json"
+    pol_c2.write_text(json.dumps({"metered": {"daily_cap_usd": "0.25", "run_cap_usd": "10.00", "daily_share_ratio": "1.0", "interactive_reserve_usd": "0"}}))
+    snap_c2.write_text(json.dumps({**snap_green, "cycle_reset": "2027-01-14T01:15:00Z"}))
+    _run_cli([
+        "admit", "--state", str(state_c2), "--policy", str(pol_c2), "--run-id", "rc2a", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "tu", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", now, "--metered-snapshot", str(snap_c2), "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ])
+    _, out_c2_s = _run_cli([
+        "admit", "--state", str(state_c2), "--policy", str(pol_c2), "--run-id", "rc2b", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "ts", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", now, "--metered-snapshot", str(snap_c2), "--pool", "metered", "--cold-reserve-usd", "0.05",
+    ])
+    _run_cli(["close", "--state", str(state_c2), "--lease-id", out_c2_s["lease"]["lease_id"], "--measured-usd", "0.05", "--now", now])
+    later = "2026-12-29T00:00:00Z"
+    snap_c2.write_text(json.dumps({**snap_green, "observed_at": later, "cycle_reset": "2027-01-14T01:15:00Z"}))
+    _, st_c2 = _run_cli(["status", "--state", str(state_c2), "--now", later])
+    rc_c2_deny, _ = _run_cli([
+        "admit", "--state", str(state_c2), "--policy", str(pol_c2), "--run-id", "rc2c", "--wave-id", "w1", "--coordinator-id", "c1",
+        "--task-id", "ta", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", later, "--metered-snapshot", str(snap_c2), "--pool", "metered", "--cold-reserve-usd", "0.10",
+    ])
+    expect("C2 unreconciled persists past 24h", st_c2["metered_24h_committed_usd"] == "0.20000000" and rc_c2_deny == 3)
+    # S2: clock is sampled inside the state file lock (snapshot freshness and lease expiry).
+    state_s2, pol_s2, snap_s2 = tmp / "s2.json", tmp / "pol-s2.json", tmp / "snap-s2.json"
+    pol_s2.write_text(json.dumps({"metered": {"snapshot_max_age_seconds": 0.08, "daily_cap_usd": "10.00", "run_cap_usd": "10.00", "daily_share_ratio": "1.0", "interactive_reserve_usd": "0"}}))
+    live_now = datetime.now(UTC)
+    snap_s2.write_text(json.dumps({
+        "observed_at": iso_utc(live_now), "remaining_usd": "100.00", "cycle_allocation_usd": "200.00",
+        "net_spent_pct": "40.00", "elapsed_cycle_pct": "40.00", "cycle_reset": iso_utc(live_now + timedelta(days=10)), "access_permitted": True,
+    }))
+    lock_s2 = state_s2.with_name(state_s2.name + ".lock")
+    lfd = os.open(lock_s2, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(lfd, fcntl.LOCK_EX)
+
+    def release_later() -> None:
+        time.sleep(0.20)
+        fcntl.flock(lfd, fcntl.LOCK_UN)
+        os.close(lfd)
+
+    t_rel = threading.Thread(target=release_later)
+    t_rel.start()
+    rc_s2, out_s2 = _run_cli([
+        "admit", "--state", str(state_s2), "--policy", str(pol_s2), "--run-id", "rs2", "--wave-id", "w1",
+        "--coordinator-id", "c1", "--task-id", "ts2", "--pool", "metered", "--provider", "opencode",
+        "--model", "venice-gateway/swarm-model", "--metered-snapshot", str(snap_s2), "--cold-reserve-usd", "0.05",
+    ])
+    t_rel.join()
+    expect("S2 samples clock inside lock", rc_s2 == 3 and "stale" in out_s2.get("reason", ""))
 
 
 def _selftest_admit_close(tmp: Path) -> list[str]:
@@ -1113,10 +1367,31 @@ def _selftest_admit_close(tmp: Path) -> list[str]:
     rc_rep, out_rep = _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--idempotency-key", "k1"])
     expect("idempotent replay same lease", rc_rep == 0 and out_rep["idempotent_replay"] and out_rep["lease"]["lease_id"] == lid)
     expect("idempotency mismatch rejected", _run_cli([*base_admit, "--pool", "metered", "--task-id", "other", "--idempotency-key", "k1"])[0] == 2)
-    rc_cl, out_cl = _run_cli(["close", "--state", str(state), "--lease-id", lid, "--status", "timeout", "--now", "2026-12-28T01:00:00Z"])
-    expect("close timeout retains cold reserve", rc_cl == 0 and out_cl["retained_cold_ceiling"] and out_cl["lease"]["settled_usd"] == "0.02411520")
+    expect("S3 idempotency seat mismatch", _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--seat-id", "s9", "--idempotency-key", "k1"])[0] == 2)
+    expect("S3 idempotency ttl mismatch", _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--ttl-seconds", "300", "--idempotency-key", "k1"])[0] == 2)
+    expect("S3 idempotency reserve mismatch", _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--cold-reserve-usd", "0.05", "--idempotency-key", "k1"])[0] == 2)
+    expect("S3 idempotency max_requests mismatch", _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--max-requests", "2", "--idempotency-key", "k1"])[0] == 2)
+    rc_cl, out_cl = _run_cli(["close", "--state", str(state), "--lease-id", lid, "--status", "timeout", "--measured-usd", "0.01", "--now", "2026-12-28T01:00:00Z"])
+    expect("S6 close timeout retains cold reserve over partial", rc_cl == 0 and out_cl["retained_cold_ceiling"] and out_cl["lease"]["settled_usd"] == "0.02411520")
+    expect("S3 closed idempotency replay rejected", _run_cli([*base_admit, "--pool", "metered", "--uncertainty-usd", "3.00", "--idempotency-key", "k1"])[0] == 3)
     rc_st, out_st = _run_cli(["status", "--state", str(state), "--now", "2026-12-28T01:00:00Z"])
     expect("rolling 24h crosses UTC midnight", rc_st == 0 and out_st["metered_24h_committed_usd"] == "0.02411520")
+    # S3: expired lease replay rejected.
+    rc_expk, _ = _run_cli([*base_admit, "--pool", "metered", "--run-id", "rexp", "--ttl-seconds", "5", "--idempotency-key", "kexp"])
+    rc_expk_rep, _ = _run_cli([*base_admit, "--now", "2026-12-27T19:25:10Z", "--pool", "metered", "--run-id", "rexp", "--ttl-seconds", "5", "--idempotency-key", "kexp"])
+    expect("S3 expired idempotency replay rejected", rc_expk == 0 and rc_expk_rep == 3)
+    # S5: exact rational B24 yields $0.84 for $4 remaining with 25h left.
+    state_b24, snap_b24 = tmp / "b24.json", tmp / "snap-b24.json"
+    snap_b24.write_text(json.dumps({
+        "observed_at": "2026-12-27T19:24:30Z", "remaining_usd": "4.00", "cycle_allocation_usd": "20.00",
+        "net_spent_pct": "40.00", "elapsed_cycle_pct": "40.00", "cycle_reset": "2026-12-28T20:24:54Z", "access_permitted": True,
+    }))
+    rc_b24, out_b24 = _run_cli([
+        "admit", "--state", str(state_b24), "--run-id", "rb24", "--wave-id", "w1", "--coordinator-id", "c1", "--task-id", "tb24",
+        "--pool", "metered", "--provider", "opencode", "--model", "venice-gateway/swarm-model",
+        "--options", '{"variant":"low"}', "--now", now, "--metered-snapshot", str(snap_b24),
+    ])
+    expect("S5 exact B24=0.84", rc_b24 == 0 and out_b24["b24_usd"] == "0.84")
     snap_green = {**snap_data, "net_spent_pct": "40.00", "elapsed_cycle_pct": "40.00"}
     snap.write_text(json.dumps(snap_green))
     rc_g, out_g = _run_cli([*base_admit, "--pool", "metered", "--run-id", "r2"])
@@ -1207,15 +1482,55 @@ def _selftest_gate(tmp: Path) -> list[str]:
             "status": "active", "fenced": False, "nonce": "n1", "expires_at": "2026-01-01T00:00:00Z",
         }))
         expect("gate rejects expired lease", _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--lease-file", str(exp_lease), "--now", "2026-12-27T00:00:00Z"])[0] == 3)
-        # Timeout kills hanging gate cleanly
+        # Timeout kills hanging gate cleanly and C3 does not poison seen-trees
         t_manifest = {**manifest, "gates": {"hang": {"argv": [sys.executable, "-c", "import time; time.sleep(5)"], "timeout_seconds": 0.2}}, "gate_ids": ["hang"]}
         tm_path = tmp / "t-manifest.json"
         tm_path.write_text(json.dumps(t_manifest))
-        rc_to, out_to = _run_cli(["gate", "--repo", str(repo), "--manifest", str(tm_path), "--candidate", str(good)])
+        seen_to = tmp / "seen-to.json"
+        rc_to, out_to = _run_cli(["gate", "--repo", str(repo), "--manifest", str(tm_path), "--candidate", str(good), "--seen-trees", str(seen_to)])
+        rc_retry, out_retry = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--seen-trees", str(seen_to)])
         expect("gate times out hanging command", rc_to == 3 and out_to["gates"]["hang"]["timed_out"])
+        expect("C3 timed-out gate stays retryable", rc_retry == 0 and out_retry["ok"])
+        _selftest_gate_spaces(tmp, repo, manifest, expect)
     finally:
         os.environ.pop("FAKE_SECRET", None)
     return failed
+
+
+def _selftest_gate_spaces(tmp: Path, repo: Path, manifest: dict, expect) -> None:
+    sp_dir = repo / "src" / "a b"
+    sp_dir.mkdir(parents=True)
+    sp_file = sp_dir / "my file.py"
+    sp_file.write_text("S = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "space path"], check=True)
+    sp_base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    sp_file.write_text("S = 2\n")
+    sp_patch = subprocess.run(["git", "-C", str(repo), "diff"], capture_output=True, text=True, check=True).stdout
+    sp_file.write_text("S = 1\n")
+    sp_paths, _, sp_errs = parse_patch(sp_patch)
+    expect("S8 parse_patch handles spaces and b/", sp_paths == ["src/a b/my file.py"] and not sp_errs)
+    canon_patch = (
+        "diff --git a/src/a b/my file.py b/src/a b/my file.py\n"
+        "--- a/src/a b/my file.py\t2026-12-27 00:00:00Z\n"
+        "+++ b/src/a b/my file.py\t\n@@ -1 +1 @@\n-S = 1\n+S = 2\n"
+    )
+    c_paths, _, c_errs = parse_patch(canon_patch)
+    expect("S8 parse_patch handles canonical a/b + tab suffix", c_paths == ["src/a b/my file.py"] and not c_errs)
+    sp_manifest = {**manifest, "base_sha": sp_base, "gates": {"ok": {"argv": [sys.executable, "-c", "print('ok')"], "timeout_seconds": 10}}, "gate_ids": ["ok"]}
+    sp_mpath = tmp / "sp-manifest.json"
+    sp_mpath.write_text(json.dumps(sp_manifest))
+    sp_cand = tmp / "sp-cand"
+    sp_cand.mkdir()
+    (sp_cand / "patch.diff").write_text(sp_patch)
+    (sp_cand / "result.json").write_text(json.dumps({
+        "id": "sp", "task_id": "t1", "base_sha": sp_base, "status": "solved",
+        "hypothesis": "h", "cause": "c", "evidence": [], "changed_paths": ["src/a b/my file.py"],
+        "invariants": [], "tradeoffs": [], "fails_if": [], "unknowns": [], "checks": [],
+        "artifact_digest": compute_artifact_digest(sp_cand),
+    }))
+    rc_sp, out_sp = _run_cli(["gate", "--repo", str(repo), "--manifest", str(sp_mpath), "--candidate", str(sp_cand)])
+    expect("S8 gate accepts space path patch", rc_sp == 0 and out_sp["ok"])
 
 
 def cmd_self_test(_args: argparse.Namespace) -> int:

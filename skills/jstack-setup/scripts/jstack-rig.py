@@ -259,9 +259,18 @@ def _validate_role_entry(role: str, entry: object, known: set[str], errors: list
     _validate_model_fields(f"roles.{role}", entry, errors)
 
 
-def _resolved_identity(entry: dict) -> tuple:
-    providers = tuple(sorted(entry.get("providers") or ()))
-    return (entry["provider"], entry["model"], entry.get("variant"), providers)
+def _resolved_identity(entry: dict) -> tuple | None:
+    provider = entry.get("provider")
+    model = entry.get("model")
+    variant = entry.get("variant")
+    raw_providers = entry.get("providers")
+    if not isinstance(provider, str) or not isinstance(model, str):
+        return None
+    if variant is not None and not isinstance(variant, str):
+        return None
+    if raw_providers is not None and (not isinstance(raw_providers, list) or not all(isinstance(p, str) for p in raw_providers)):
+        return None
+    return (provider, model, variant, tuple(sorted(raw_providers or ())))
 
 
 def _validate_roles(roles: object, known: set[str], errors: list[str], aliases: dict | None = None) -> None:
@@ -287,6 +296,8 @@ def _validate_roles(roles: object, known: set[str], errors: list[str], aliases: 
                 if resolved is None:
                     continue
                 ident = _resolved_identity(resolved)
+                if ident is None:
+                    continue
                 if ident in seen:
                     errors.append(f"roles.{role}[{j}]: duplicate entry after alias resolution")
                 else:
@@ -300,21 +311,21 @@ def _resolve_entry(entry: object, aliases: dict) -> dict | None:
     if isinstance(entry, str) and entry.startswith("@"):
         name = entry[1:]
         base = aliases.get(name)
-        if not isinstance(base, dict) or not base.get("provider") or not base.get("model"):
+        if not isinstance(base, dict) or not isinstance(base.get("provider"), str) or not base["provider"] or not isinstance(base.get("model"), str) or not base["model"]:
             return None
         merged = {k: base[k] for k in ROLE_KEYS if k in base}
         merged["alias"] = name
     elif isinstance(entry, dict) and "alias" in entry:
         name = entry["alias"]
         base = aliases.get(name) if isinstance(name, str) else None
-        if not isinstance(base, dict) or not base.get("provider") or not base.get("model"):
+        if not isinstance(base, dict) or not isinstance(base.get("provider"), str) or not base["provider"] or not isinstance(base.get("model"), str) or not base["model"]:
             return None
         merged = {k: base[k] for k in ROLE_KEYS if k in base}
         for key in ALIAS_OVERRIDE_KEYS:
             if key in entry:
                 merged[key] = entry[key]
         merged["alias"] = name
-    elif isinstance(entry, dict) and entry.get("provider") and entry.get("model"):
+    elif isinstance(entry, dict) and isinstance(entry.get("provider"), str) and entry["provider"] and isinstance(entry.get("model"), str) and entry["model"]:
         merged = {k: entry[k] for k in ROLE_KEYS if k in entry}
     else:
         return None
@@ -1042,6 +1053,15 @@ def swarm_worker_list_checks() -> list[str]:
         problems = validate({**base, "aliases": aliases, "roles": {"swarm_worker": items}})
         expect(f"reject swarm_worker list #{i}", bool(problems))
         expect(f"no echo swarm_worker list #{i}", not any("ghp_" in p or "a1a1a1" in p for p in problems))
+    # S9: malformed aliases (non-string model / providers / variant) return errors without TypeError.
+    for j, bad_alias in enumerate([
+        {"provider": "prov-a", "model": ["not-a-str"]},
+        {"provider": "prov-a", "model": "m", "providers": [1, "a"]},
+        {"provider": "prov-a", "model": "m", "providers": "not-a-list"},
+        {"provider": "prov-a", "model": "m", "variant": ["high"]},
+    ]):
+        malformed = {**base, "aliases": {**aliases, "bad": bad_alias}, "roles": {"swarm_worker": ["@bad", "@strong"]}}
+        expect(f"S9 malformed alias #{j} errors cleanly", bool(validate(malformed)))
 
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         path = Path(tmp) / "rig.json"
@@ -1137,7 +1157,7 @@ def slot_checks(mod: object) -> list[str]:
         "schema": SCHEMA,
         "aliases": {
             "lead": {"provider": "prov-a", "model": "vendor/orchestrator", "variant": "high"},
-            "fast": {"provider": "prov-a", "model": "vendor/fast-worker", "variant": "xhigh", "max_concurrent": 8},
+            "fast": {"provider": "prov-a", "model": "vendor/fast-worker", "providers": ["prov-a", "prov-b"], "variant": "xhigh", "max_concurrent": 8},
             "writer": {"provider": "prov-b", "model": "vendor/code-writer", "variant": "high", "max_concurrent": 1},
             "scout": {"provider": "prov-c", "model": "vendor/scout-model", "variant": "low", "max_concurrent": 8},
             "review": {"provider": "prov-d", "model": "vendor/reviewer", "variant": "xhigh"},
@@ -1156,9 +1176,12 @@ def slot_checks(mod: object) -> list[str]:
     expect("multi swarm_worker rig valid", validate(multi) == [])
     m_roles = mod.render_slot_body("roles", multi) or ""
     m_swarm = mod.render_slot_body("swarm-roles", multi) or ""
-    worker_line = "- Role swarm_worker: @fast `prov-a/vendor/fast-worker` (xhigh), @writer `prov-b/vendor/code-writer` (high), @scout `prov-c/vendor/scout-model` (low)"
-    expect("roles renders multi swarm_worker", worker_line in m_roles and len(m_roles.encode()) <= mod.OVERLAY_CAP)
-    expect("swarm-roles renders multi swarm_worker", worker_line in m_swarm and len(m_swarm.encode()) <= mod.OVERLAY_CAP)
+    worker_line = (
+        "- Role swarm_worker: @fast `prov-a/vendor/fast-worker` (spread prov-a,prov-b; xhigh; max 8), "
+        "@writer `prov-b/vendor/code-writer` (high; max 1), @scout `prov-c/vendor/scout-model` (low; max 8)"
+    )
+    expect("roles renders multi swarm_worker with limits", worker_line in m_roles and len(m_roles.encode()) <= mod.OVERLAY_CAP)
+    expect("swarm-roles renders multi swarm_worker with limits", worker_line in m_swarm and len(m_swarm.encode()) <= mod.OVERLAY_CAP)
     skills_dir = Path(__file__).resolve().parents[3] / "skills"
     for skill_name in ("epic", "swarm", "hill-climb"):
         stock = (skills_dir / skill_name / "SKILL.md").read_text(encoding="utf-8")
