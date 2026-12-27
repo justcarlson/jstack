@@ -49,6 +49,7 @@ FORBIDDEN_RESULT_KEYS = frozenset({"test_cmd", "command", "commands", "shell", "
 VALID_STATUSES = frozenset({"solved", "partial", "no_fix", "blocked"})
 IMMEDIATE_TRIP_ERRORS = frozenset({"401", "402", "403", "429", "400", "lease_mismatch", "spend_overrun"})
 HEX40 = re.compile(r"^[0-9a-f]{40}\Z")
+HEX_TREE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_PREFIX_PAIRS = (("a/", "b/"), ("i/", "w/"), ("c/", "w/"), ("c/", "i/"), ("o/", "w/"), ("o/", "i/"))
 HEADER_TS_RE = re.compile(r"^(?:--- [aico]/|\+\+\+ [bwi]/)(.+)\Z")
 HEADER_COPY_RE = re.compile(r"^(?:rename from |rename to |copy from |copy to )(.+)\Z")
@@ -366,6 +367,38 @@ def _compute_b24(remaining: Decimal, rem_us: int, cfg: dict) -> Decimal:
     return Decimal((b24_exact.numerator * 100) // b24_exact.denominator) / Decimal(100)
 
 
+def _snapshot_deduction_mc(state: dict, pool: str, observed: datetime) -> tuple[int, int]:
+    """Return (unreconciled_mc, snapshot_deduction_mc) against a snapshot observed at `observed`.
+
+    Deducts all unreconciled reservations plus any settled charge whose issued_at or
+    reconciled_at/closed_at is >= observed (or missing), so spend not guaranteed to be
+    reflected in the snapshot is never double-spent.
+    """
+    leases = state.get("leases", {})
+    unreconciled_mc = 0
+    post_snapshot_settled_mc = 0
+    for entry in state["ledger"]:
+        if entry.get("pool") != pool:
+            continue
+        amount = int(entry["amount_mc"])
+        if not entry.get("settled"):
+            unreconciled_mc += amount
+            continue
+        issued_raw = entry.get("issued_at") or entry.get("committed_at")
+        reconciled_raw = entry.get("reconciled_at") or entry.get("closed_at")
+        if reconciled_raw is None:
+            lease = leases.get(entry.get("lease_id"))
+            reconciled_raw = lease.get("closed_at") if isinstance(lease, dict) else None
+        if (
+            issued_raw is None
+            or reconciled_raw is None
+            or parse_ts(reconciled_raw, "reconciled_at") >= observed
+            or parse_ts(issued_raw, "issued_at") >= observed
+        ):
+            post_snapshot_settled_mc += amount
+    return unreconciled_mc, unreconciled_mc + post_snapshot_settled_mc
+
+
 def evaluate_metered(
     state: dict,
     policy: dict,
@@ -385,27 +418,28 @@ def evaluate_metered(
         snap, remaining, rem_us, err = _read_metered_snapshot(snap_path, cfg, now)
         if err or snap is None:
             return False, 0, {"reason": err}
+        observed = parse_ts(snap["observed_at"], "observed_at")
         b24 = _compute_b24(remaining, rem_us, cfg)
         seat_cap, pace_str, pace_tier = _metered_pace(snap, now, remaining, cfg)
         reserve_mc = _compute_cold_reserve_mc(cfg, max_requests, cold_override)
+        unreconciled_mc, snapshot_deduction_mc = _snapshot_deduction_mc(state, "metered", observed)
     except (OSError, ValueError, KeyError) as exc:
         return False, 0, {"reason": f"metered snapshot invalid: {exc}"}
 
     active_metered = sum(1 for le in state["leases"].values() if le.get("status") == "active" and le.get("pool") == "metered")
     run_committed_mc, day_committed_mc = committed_totals(state, "metered", run_id, now)
-    unreconciled_mc = sum(int(e["amount_mc"]) for e in state["ledger"] if e.get("pool") == "metered" and not e.get("settled"))
     limits = [
         ceil_micro_cents(to_dec(cfg["run_cap_usd"], "run_cap_usd")) - run_committed_mc,
         int(b24 * MC_PER_USD) - day_committed_mc,
-        floor_micro_cents(remaining) - unreconciled_mc,
+        floor_micro_cents(remaining) - snapshot_deduction_mc,
     ]
     if snap.get("key_unreserved_usd") is not None:
-        limits.append(floor_micro_cents(to_dec(snap["key_unreserved_usd"], "key_unreserved_usd")) - unreconciled_mc)
+        limits.append(floor_micro_cents(to_dec(snap["key_unreserved_usd"], "key_unreserved_usd")) - snapshot_deduction_mc)
     detail = {
         "pace": pace_str, "pace_tier": pace_tier, "seat_cap": seat_cap, "active_metered": active_metered,
         "b24_usd": f"{b24:.2f}", "run_committed_usd": mc_to_usd_str(run_committed_mc),
         "day_committed_usd": mc_to_usd_str(day_committed_mc), "unreconciled_usd": mc_to_usd_str(unreconciled_mc),
-        "cold_reserve_usd": mc_to_usd_str(reserve_mc),
+        "snapshot_deduction_usd": mc_to_usd_str(snapshot_deduction_mc), "cold_reserve_usd": mc_to_usd_str(reserve_mc),
     }
     deny_reason = (
         pace_tier if seat_cap <= 0
@@ -575,7 +609,8 @@ def _record_lease(state: dict, args: argparse.Namespace, target: dict, sig: dict
     if args.pool == "metered":
         state["ledger"].append({
             "lease_id": lease_id, "run_id": args.run_id, "pool": "metered",
-            "committed_at": lease["issued_at"], "amount_mc": reserve_mc, "settled": False,
+            "committed_at": lease["issued_at"], "issued_at": lease["issued_at"],
+            "amount_mc": reserve_mc, "settled": False,
         })
     elif args.pool == "claude":
         state["claude_starts"].append({"lease_id": lease_id, "run_id": args.run_id, "started_at": lease["issued_at"]})
@@ -696,15 +731,18 @@ def cmd_close(args: argparse.Namespace) -> int:
             settled_mc = max(cold_mc, measured_mc)
         else:
             settled_mc = measured_mc
+        closed_at = iso_utc(now)
         lease["status"] = args.status
         lease["fenced"] = True
-        lease["closed_at"] = iso_utc(now)
+        lease["closed_at"] = closed_at
         lease["settled_micro_cents"] = settled_mc
         lease["settled_usd"] = mc_to_usd_str(settled_mc)
         for entry in state["ledger"]:
             if entry.get("lease_id") == args.lease_id:
                 entry["amount_mc"] = settled_mc
                 entry["settled"] = True
+                entry["reconciled_at"] = closed_at
+                entry["closed_at"] = closed_at
         if measured_mc is not None and measured_mc > cold_mc:
             _update_circuit_breaker(state, pool, "spend_overrun", now)
         _update_circuit_breaker(state, pool, args.error_class, now)
@@ -1025,6 +1063,32 @@ def _run_trusted_gate(argv: list[str], cwd: Path, scratch: Path, timeout_s: floa
     return {"exit_code": rc, "timed_out": False, "output": _truncate_log(out or "")}
 
 
+@contextlib.contextmanager
+def _locked_tree(seen_path: Path | None, tree_sha: str):
+    """Serialize dedup check, gate run, and seen recording per tree hash."""
+    if seen_path is None:
+        yield
+        return
+    if not HEX_TREE.match(tree_sha):
+        raise ValueError(f"invalid tree sha: {tree_sha!r}")
+    locks_dir = seen_path.with_name(seen_path.name + ".locks")
+    locks_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = locks_dir / f"{tree_sha}.lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _gate_interrupted(result: dict) -> bool:
+    rc = int(result["exit_code"])
+    return bool(result.get("timed_out")) or rc < 0 or rc in (130, 143)
+
+
 def _is_tree_seen(seen_path: Path | None, tree_sha: str) -> bool:
     """Return True if tree_sha was already recorded as completed."""
     if seen_path is None or not seen_path.is_file():
@@ -1116,20 +1180,21 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
             if post_errors:
                 return 3, {"ok": False, "errors": post_errors}
             tree = subprocess.run(["git", "-C", str(wt), "write-tree"], capture_output=True, text=True, check=True).stdout.strip()
-            if _is_tree_seen(seen_trees, tree):
-                return 4, {"ok": False, "duplicate": True, "reason": "duplicate_tree", "tree_sha": tree}
-            results: dict[str, dict] = {}
-            failed = False
-            for gid in manifest["gate_ids"]:
-                spec = manifest["gates"][gid]
-                timeout_s = float(spec.get("timeout_seconds", 60))
-                res = _run_trusted_gate(list(spec["argv"]), wt, scratch, timeout_s)
-                results[gid] = res
-                if res["exit_code"] != 0:
-                    failed = True
-            if not any(r["timed_out"] for r in results.values()):
-                _record_seen_tree(seen_trees, tree)
-            return (3 if failed else 0), {"ok": not failed, "tree_sha": tree, "gates": results}
+            with _locked_tree(seen_trees, tree):
+                if _is_tree_seen(seen_trees, tree):
+                    return 4, {"ok": False, "duplicate": True, "reason": "duplicate_tree", "tree_sha": tree}
+                results: dict[str, dict] = {}
+                failed = False
+                for gid in manifest["gate_ids"]:
+                    spec = manifest["gates"][gid]
+                    timeout_s = float(spec.get("timeout_seconds", 60))
+                    res = _run_trusted_gate(list(spec["argv"]), wt, scratch, timeout_s)
+                    results[gid] = res
+                    if res["exit_code"] != 0:
+                        failed = True
+                if not any(_gate_interrupted(r) for r in results.values()):
+                    _record_seen_tree(seen_trees, tree)
+                return (3 if failed else 0), {"ok": not failed, "tree_sha": tree, "gates": results}
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True, check=False)
 
@@ -1340,6 +1405,52 @@ def _selftest_regressions(tmp: Path, snap: Path, snap_green: dict, gem_data: dic
     ])
     t_rel.join()
     expect("S2 samples clock inside lock", rc_s2 == 3 and "stale" in out_s2.get("reason", ""))
+    _selftest_c4(tmp, snap_green, expect)
+
+
+def _selftest_c4(tmp: Path, snap_green: dict, expect) -> None:
+    # S1-R2 / C4: post-snapshot settled charges still deduct until a newer snapshot is observed after close.
+    state_c4, snap_c4 = tmp / "c4.json", tmp / "snap-c4.json"
+    t_snap_old = "2026-12-27T19:24:51Z"
+    t_act = "2026-12-27T19:24:54Z"
+    t_snap_new = "2026-12-27T19:24:55Z"
+    t_after = "2026-12-27T19:24:56Z"
+    snap_c4.write_text(json.dumps({**snap_green, "observed_at": t_snap_old, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    c4_base = [
+        "admit", "--state", str(state_c4), "--wave-id", "w1", "--coordinator-id", "c1",
+        "--provider", "opencode", "--model", "venice-gateway/swarm-model", "--options", '{"variant":"low"}',
+        "--metered-snapshot", str(snap_c4), "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ]
+    rc_c4a, out_c4a = _run_cli([*c4_base, "--run-id", "rc4a", "--task-id", "ta", "--now", t_act])
+    rc_c4cl, _ = _run_cli(["close", "--state", str(state_c4), "--lease-id", out_c4a["lease"]["lease_id"], "--measured-usd", "0.20", "--now", t_act])
+    ledger_c4 = _load_state(state_c4)["ledger"][0]
+    rc_c4b, out_c4b = _run_cli([*c4_base, "--run-id", "rc4b", "--task-id", "tb", "--now", t_act])
+    snap_c4.write_text(json.dumps({**snap_green, "observed_at": t_snap_new, "remaining_usd": "100.00", "key_unreserved_usd": "0.30"}))
+    rc_c4c, _ = _run_cli([*c4_base, "--run-id", "rc4c", "--task-id", "tc", "--now", t_after])
+    # Also cover issued-before-snapshot (>24h ago) / reconciled-after-snapshot against account remaining_usd.
+    state_c4_acct, snap_c4_acct, pol_c4 = tmp / "c4-acct.json", tmp / "snap-c4-acct.json", tmp / "pol-c4.json"
+    pol_c4.write_text(json.dumps({"metered": {"daily_cap_usd": "10.00", "run_cap_usd": "10.00", "daily_share_ratio": "1.0", "interactive_reserve_usd": "0"}}))
+    snap_c4_acct.write_text(json.dumps({**snap_green, "observed_at": "2026-12-26T19:24:50Z", "remaining_usd": "0.50", "cycle_reset": "2026-12-28T19:24:54Z"}))
+    c4_acct_base = [
+        "admit", "--state", str(state_c4_acct), "--policy", str(pol_c4), "--wave-id", "w1", "--coordinator-id", "c1",
+        "--provider", "opencode", "--model", "venice-gateway/swarm-model", "--options", '{"variant":"low"}',
+        "--metered-snapshot", str(snap_c4_acct), "--pool", "metered", "--cold-reserve-usd", "0.20",
+    ]
+    _, out_c4d = _run_cli([*c4_acct_base, "--run-id", "rc4d", "--task-id", "td", "--now", "2026-12-26T19:24:50Z"])
+    _run_cli(["close", "--state", str(state_c4_acct), "--lease-id", out_c4d["lease"]["lease_id"], "--measured-usd", "0.20", "--now", "2026-12-27T19:24:52Z"])
+    snap_c4_acct.write_text(json.dumps({**snap_green, "observed_at": "2026-12-27T19:24:51Z", "remaining_usd": "0.30", "cycle_reset": "2026-12-28T19:24:54Z"}))
+    rc_c4e, out_c4e = _run_cli([*c4_acct_base, "--run-id", "rc4e", "--task-id", "te", "--now", "2026-12-27T19:24:54Z"])
+    snap_c4_acct.write_text(json.dumps({**snap_green, "observed_at": "2026-12-27T19:24:53Z", "remaining_usd": "0.30", "cycle_reset": "2026-12-28T19:24:54Z"}))
+    rc_c4f, out_c4f = _run_cli([*c4_acct_base, "--run-id", "rc4f", "--task-id", "tf", "--now", "2026-12-27T19:24:54Z"])
+    expect(
+        "S1-R2/C4 deducts post-snapshot settled spend",
+        rc_c4a == 0 and rc_c4cl == 0
+        and ledger_c4.get("issued_at") == t_act and ledger_c4.get("reconciled_at") == t_act and ledger_c4.get("closed_at") == t_act
+        and rc_c4b == 3 and out_c4b.get("snapshot_deduction_usd") == "0.20000000" and "budget" in out_c4b.get("reason", "")
+        and rc_c4c == 0
+        and rc_c4e == 3 and out_c4e.get("snapshot_deduction_usd") == "0.20000000"
+        and rc_c4f == 0 and out_c4f.get("snapshot_deduction_usd") == "0.00000000",
+    )
 
 
 def _selftest_admit_close(tmp: Path) -> list[str]:
@@ -1482,19 +1593,62 @@ def _selftest_gate(tmp: Path) -> list[str]:
             "status": "active", "fenced": False, "nonce": "n1", "expires_at": "2026-01-01T00:00:00Z",
         }))
         expect("gate rejects expired lease", _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--lease-file", str(exp_lease), "--now", "2026-12-27T00:00:00Z"])[0] == 3)
-        # Timeout kills hanging gate cleanly and C3 does not poison seen-trees
-        t_manifest = {**manifest, "gates": {"hang": {"argv": [sys.executable, "-c", "import time; time.sleep(5)"], "timeout_seconds": 0.2}}, "gate_ids": ["hang"]}
-        tm_path = tmp / "t-manifest.json"
-        tm_path.write_text(json.dumps(t_manifest))
-        seen_to = tmp / "seen-to.json"
-        rc_to, out_to = _run_cli(["gate", "--repo", str(repo), "--manifest", str(tm_path), "--candidate", str(good), "--seen-trees", str(seen_to)])
-        rc_retry, out_retry = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--seen-trees", str(seen_to)])
-        expect("gate times out hanging command", rc_to == 3 and out_to["gates"]["hang"]["timed_out"])
-        expect("C3 timed-out gate stays retryable", rc_retry == 0 and out_retry["ok"])
+        _selftest_gate_r2(tmp, repo, manifest, mpath, good, expect)
         _selftest_gate_spaces(tmp, repo, manifest, expect)
     finally:
         os.environ.pop("FAKE_SECRET", None)
     return failed
+
+
+def _selftest_gate_r2(tmp: Path, repo: Path, manifest: dict, mpath: Path, good: Path, expect) -> None:
+    # Timeout kills hanging gate cleanly and C3 does not poison seen-trees
+    t_manifest = {**manifest, "gates": {"hang": {"argv": [sys.executable, "-c", "import time; time.sleep(5)"], "timeout_seconds": 0.2}}, "gate_ids": ["hang"]}
+    tm_path = tmp / "t-manifest.json"
+    tm_path.write_text(json.dumps(t_manifest))
+    seen_to = tmp / "seen-to.json"
+    rc_to, out_to = _run_cli(["gate", "--repo", str(repo), "--manifest", str(tm_path), "--candidate", str(good), "--seen-trees", str(seen_to)])
+    rc_retry, out_retry = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--seen-trees", str(seen_to)])
+    expect("gate times out hanging command", rc_to == 3 and out_to["gates"]["hang"]["timed_out"])
+    expect("C3 timed-out gate stays retryable", rc_retry == 0 and out_retry["ok"])
+    # C3-R2a: 2-process concurrent identical-tree runs serialize via per-tree flock -> [0, 4] and 1 execution.
+    runs_log = tmp / "conc-runs.log"
+    conc_cmd = f"import time; time.sleep(0.3); open({str(runs_log)!r}, 'a').write('1\\n')"
+    c_manifest = {**manifest, "gates": {"slow": {"argv": [sys.executable, "-c", conc_cmd], "timeout_seconds": 10}}, "gate_ids": ["slow"]}
+    cm_path = tmp / "c-manifest.json"
+    cm_path.write_text(json.dumps(c_manifest))
+    seen_conc = tmp / "seen-conc.json"
+    conc_argv = [sys.executable, str(Path(__file__).resolve()), "gate", "--repo", str(repo), "--manifest", str(cm_path), "--candidate", str(good), "--seen-trees", str(seen_conc)]
+    p1 = subprocess.Popen(conc_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p2 = subprocess.Popen(conc_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out1, _ = p1.communicate(timeout=15)
+    out2, _ = p2.communicate(timeout=15)
+    conc_pairs = sorted([(p1.returncode, json.loads(out1)), (p2.returncode, json.loads(out2))], key=lambda pair: pair[0])
+    expect(
+        "C3-R2a concurrent identical tree serializes to [0, 4]",
+        [c for c, _ in conc_pairs] == [0, 4]
+        and conc_pairs[1][1].get("reason") == "duplicate_tree"
+        and runs_log.is_file()
+        and runs_log.read_text(encoding="utf-8").splitlines() == ["1"],
+    )
+    # C3-R2b: SIGTERM (-15) and shell signal exits (130, 143) are not persisted to seen-trees.
+    sig_manifest = {**manifest, "gates": {"sig": {"argv": [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"], "timeout_seconds": 10}}, "gate_ids": ["sig"]}
+    sm_path = tmp / "sig-manifest.json"
+    sm_path.write_text(json.dumps(sig_manifest))
+    seen_sig = tmp / "seen-sig.json"
+    rc_sig, out_sig = _run_cli(["gate", "--repo", str(repo), "--manifest", str(sm_path), "--candidate", str(good), "--seen-trees", str(seen_sig)])
+    rc_sig_retry, out_sig_retry = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(good), "--seen-trees", str(seen_sig)])
+    sig_codes_ok = True
+    for exit_code in (130, 143):
+        em_path = tmp / f"sig-{exit_code}-manifest.json"
+        em_path.write_text(json.dumps({**manifest, "gates": {"sig": {"argv": [sys.executable, "-c", f"raise SystemExit({exit_code})"], "timeout_seconds": 10}}, "gate_ids": ["sig"]}))
+        seen_ec = tmp / f"seen-{exit_code}.json"
+        rc_ec, out_ec = _run_cli(["gate", "--repo", str(repo), "--manifest", str(em_path), "--candidate", str(good), "--seen-trees", str(seen_ec)])
+        sig_codes_ok = sig_codes_ok and rc_ec == 3 and out_ec["gates"]["sig"]["exit_code"] == exit_code and not seen_ec.exists()
+    expect(
+        "C3-R2b signal-interrupted gates stay retryable",
+        rc_sig == 3 and out_sig["gates"]["sig"]["exit_code"] == -15 and not out_sig["gates"]["sig"]["timed_out"]
+        and rc_sig_retry == 0 and out_sig_retry["ok"] and sig_codes_ok,
+    )
 
 
 def _selftest_gate_spaces(tmp: Path, repo: Path, manifest: dict, expect) -> None:
