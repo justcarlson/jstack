@@ -55,6 +55,7 @@ import re
 import shlex
 import subprocess
 import sys
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import unquote
@@ -84,6 +85,14 @@ ADMIN_MERGE_REASON = "Merging with --admin bypasses branch protection and is blo
 UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
 CHILD_WATCH_REASON = "Delegated children may not call watch_pull_request; use skills/babysit-pr/scripts/pr-wait instead."
 WORKTREE_BASE_REF_REASON = "Worktree t3_thread_launch requires a non-empty workspaceStrategy.baseRef."
+CODEX_MODEL_REASON = (
+    "Codex may target only OpenAI models (gpt-*, o1*, o3*, o4*, codex-*). "
+    "Non-OpenAI models on codex bypass metered routing guards."
+)
+LEASE_REASON = (
+    "Metered swarm delegation requires a valid, unexpired, target-matching wave lease "
+    "(JSTACK_WAVE_LEASE) with no council exception."
+)
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
 
 SCOPE_REASON = "{path} is outside this worker's file scope (JSTACK_ALLOWED_GLOBS). Edit only the files in your brief."
@@ -136,6 +145,10 @@ ORGANIZE_TOOL = "t3threadorganize"
 GROUP_TOOL = "t3threadgroup"
 WATCH_TOOL = "watchpullrequest"
 LAUNCH_TOOL = "t3threadlaunch"
+DELEGATE_TOOL = "delegatetask"
+LEASE_SCHEMA = "jstack.wave-lease/1"
+OPENAI_MODEL_RE = re.compile(r"^(?:openai/)?(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|codex-)", re.IGNORECASE)
+LEASE_REQUIRED_KEYS = ("lease_id", "run_id", "wave_id", "seat_id", "coordinator_id", "task_id", "nonce", "expires_at")
 SETTLE_ACTIONS = frozenset({"settle", "archive"})
 UNGROUP_ACTIONS = frozenset({"ungroup", "remove", "move"})
 CHILD_THREAD_PREFIXES = ("thread:delegated-task:", "thread:subagent:")
@@ -209,6 +222,105 @@ def launch_tool(name) -> bool:
     return _tool_tail(name) == LAUNCH_TOOL
 
 
+def delegate_tool(name) -> bool:
+    if not isinstance(name, str):
+        return False
+    if _tool_tail(name) == DELEGATE_TOOL:
+        return True
+    normed = _norm(name)
+    return normed.endswith(DELEGATE_TOOL) and (
+        normed == DELEGATE_TOOL or name.lower().startswith(("mcp_", "mcp__", "tools."))
+    )
+
+
+def _is_codex_provider(provider: str, driver: str) -> bool:
+    return provider == "codex" or provider.startswith(("codex-", "codex_", "codex:")) or driver == "codex"
+
+
+def _is_metered_route(provider: str, driver: str, model: str) -> bool:
+    low = model.lower()
+    if "venice-gateway/swarm-" in low:
+        return True
+    return (provider.startswith("opencode") or driver == "opencode") and low.startswith("swarm-")
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt.astimezone(UTC) if dt.tzinfo is not None else None
+
+
+def _load_wave_lease() -> tuple[dict | None, str | None]:
+    raw = os.environ.get("JSTACK_WAVE_LEASE", "").strip()
+    if not raw:
+        return None, LEASE_REASON
+    try:
+        data = json.loads(raw) if raw.lstrip().startswith("{") else json.loads(Path(raw).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, LEASE_REASON
+    return (data, None) if isinstance(data, dict) else (None, LEASE_REASON)
+
+
+def _verify_lease_state(lease: dict, now: datetime) -> bool:
+    state_raw = os.environ.get("JSTACK_WAVE_STATE", "").strip()
+    if not state_raw:
+        return True
+    try:
+        state = json.loads(Path(state_raw).read_text(encoding="utf-8"))
+        stored = state["leases"].get(lease["lease_id"]) if isinstance(state, dict) and isinstance(state.get("leases"), dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(stored, dict) or stored.get("status") != "active" or stored.get("fenced"):
+        return False
+    s_exp = _parse_iso_utc(stored.get("expires_at"))
+    return stored.get("nonce") == lease.get("nonce") and s_exp is not None and s_exp > now
+
+
+def _verify_wave_lease(provider: str, model: str, options: dict) -> str | None:
+    """Validate JSTACK_WAVE_LEASE purely read-only (no counters mutated, fails closed)."""
+    lease, err = _load_wave_lease()
+    if err or lease is None:
+        return LEASE_REASON
+    if (
+        lease.get("schema") != LEASE_SCHEMA
+        or lease.get("status") != "active"
+        or lease.get("fenced")
+        or any(not isinstance(lease.get(k), str) or not str(lease.get(k)).strip() for k in LEASE_REQUIRED_KEYS)
+    ):
+        return LEASE_REASON
+    now = datetime.now(UTC)
+    exp = _parse_iso_utc(lease.get("expires_at"))
+    lt = _as_dict(lease.get("target"))
+    l_provider = str(lt.get("providerInstanceId") or lt.get("provider") or "").strip().lower()
+    l_model = str(lt.get("model") or "").strip()
+    if exp is None or exp <= now or not provider or not model or provider != l_provider or model != l_model or options != _as_dict(lt.get("options")):
+        return LEASE_REASON
+    return None if _verify_lease_state(lease, now) else LEASE_REASON
+
+
+def delegate_reason(args) -> str | None:
+    flat = {_key(k): v for k, v in _as_dict(args).items()}
+    target = _as_dict(flat.get("target"))
+    tflat = {_key(k): v for k, v in target.items()}
+    provider = str(tflat.get("providerinstanceid") or tflat.get("provider") or "").strip().lower()
+    driver = str(tflat.get("driverkind") or "").strip().lower()
+    model = str(tflat.get("model") or "").strip()
+    options = _as_dict(tflat.get("options"))
+    if _is_codex_provider(provider, driver) and model and not OPENAI_MODEL_RE.match(model):
+        return CODEX_MODEL_REASON
+    enforce = _is_metered_route(provider, driver, model) or "JSTACK_WAVE_LEASE" in os.environ or os.environ.get("JSTACK_WAVE_ENFORCE") == "1"
+    if enforce:
+        return _verify_wave_lease(provider or driver, model, options)
+    return None
+
+
 def child_thread_id() -> str | None:
     thread = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
     return thread if thread.startswith(CHILD_THREAD_PREFIXES) else None
@@ -239,6 +351,8 @@ def tool_call_reason(name, args) -> str | None:
         return CHILD_WATCH_REASON
     if launch_tool(name):
         return launch_reason(args)
+    if delegate_tool(name):
+        return delegate_reason(args)
     return None
 
 
@@ -852,11 +966,42 @@ def scan_shell_args(words: list[str], cwd: str | None, depth: int) -> str | None
     return None
 
 
+def _codex_flag_model(args: list[str], index: int) -> tuple[str | None, int]:
+    arg = args[index]
+    if arg in ("-m", "--model") and index + 1 < len(args):
+        return args[index + 1], 2
+    if arg.startswith("--model="):
+        return arg.split("=", 1)[1], 1
+    if arg.startswith("-m="):
+        return arg.split("=", 1)[1], 1
+    if arg.startswith("-m") and len(arg) > 2:
+        return arg[2:], 1
+    if arg in ("-c", "--config") and index + 1 < len(args) and args[index + 1].startswith("model="):
+        return args[index + 1].split("=", 1)[1].strip("\"'"), 2
+    if arg.startswith(("-c=", "--config=")) and arg.split("=", 1)[1].startswith("model="):
+        return arg.split("=", 2)[2].strip("\"'"), 1
+    return None, 1
+
+
+def scan_codex(args: list[str]) -> str | None:
+    index = 0
+    while index < len(args):
+        if args[index] == "--":
+            break
+        model, step = _codex_flag_model(args, index)
+        if model is not None and model.strip() and not OPENAI_MODEL_RE.match(model.strip()):
+            return CODEX_MODEL_REASON
+        index += step
+    return None
+
+
 def scan_words(words: list[str], cwd: str | None, depth: int, stdin_docs: list[str]) -> str | None:
     """Dispatch one simple command (its words after any env/prefix) to the scanner for its program."""
     name = os.path.basename(words[0])
     if name == "gh":
         return scan_gh(words[1:])
+    if name == "codex":
+        return scan_codex(words[1:])
     if name in HTTP_CLIENTS:
         return scan_http(words[1:])
     if name == "git":
@@ -931,7 +1076,7 @@ def flag_payload(flag: str, value: str, cwd: str | None, tool_name: str = "") ->
 def _wrapper_tool_name(args: list[str]) -> str:
     for a in args:
         if not a.startswith("-") and not a.lstrip().startswith(("{", "[")) and (
-            organize_tool(a) or group_tool(a) or watch_tool(a) or launch_tool(a)
+            organize_tool(a) or group_tool(a) or watch_tool(a) or launch_tool(a) or delegate_tool(a)
         ):
             return a
     return ""

@@ -193,6 +193,23 @@
   {"id": "deny-worktree-launch-execute-after-block-comment-regex", "expect": "deny", "tool": "mcp__executor-v2__execute", "args": {"code": "const branch = \"origin/main\".replace(/* remote prefix */ /^origin\\//, \"\"); return await tools.t3code.t3_thread_launch({projectId: \"p1\", message: \"go\", workspaceStrategy: {type:\"worktree\"}});"}},
   {"id": "deny-worktree-launch-execute-after-line-comment-regex", "expect": "deny", "tool": "mcp__executor-v2__execute", "args": {"code": "const branch = \"origin/main\".replace(\n  // remote prefix\n  /^origin\\//, \"\"); return await tools.t3code.t3_thread_launch({projectId: \"p1\", message: \"go\", workspaceStrategy: {type:\"worktree\"}});"}},
   {"id": "allow-worktree-launch-with-baseref", "expect": "allow", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "worktree", "baseRef": "origin/main"}}},
-  {"id": "allow-root-launch-no-baseref", "expect": "allow", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "root"}}}
+  {"id": "allow-root-launch-no-baseref", "expect": "allow", "tool": "mcp__t3-code__t3_thread_launch", "args": {"projectId": "p1", "message": "go", "workspaceStrategy": {"type": "root"}}},
+  {"id": "deny-delegate-codex-deepseek-u1", "expect": "deny", "tool": "mcp_t3-code_delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "deepseek-v4-1-flash-1214"}}},
+  {"id": "deny-delegate-codex-venice-u2", "expect": "deny", "tool": "mcp__t3-code__delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214"}}},
+  {"id": "deny-delegate-codex-claude-direct-u2", "expect": "deny", "tool": "mcp__t3_code_direct__delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "claude-sonnet-5-6"}}},
+  {"id": "deny-delegate-codex-qwen-direct-u1", "expect": "deny", "tool": "mcp_t3_code_direct_delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "qwen4-abliterated"}}},
+  {"id": "deny-delegate-lazy-dict-codex-non-openai", "expect": "deny", "tool": "call_mcp_tool", "args": {"ToolName": "delegate_task", "Arguments": {"task": "x", "target": {"providerInstanceId": "codex", "model": "deepseek-v4-1-flash-1214"}}}},
+  {"id": "deny-delegate-lazy-json-codex-non-openai", "expect": "deny", "tool": "call_mcp_tool", "args": {"ToolName": "delegate_task", "Arguments": "{\"task\":\"x\",\"target\":{\"providerInstanceId\":\"codex\",\"model\":\"deepseek-v4-1-flash-1214\"}}"}},
+  {"id": "allow-delegate-codex-gpt", "expect": "allow", "tool": "mcp__t3-code__delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "gpt-6.3-astra"}}},
+  {"id": "allow-delegate-codex-o3", "expect": "allow", "tool": "mcp_t3_code_direct_delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "codex", "model": "o3-mini"}}},
+  {"id": "deny-delegate-metered-no-lease", "expect": "deny", "tool": "mcp__t3-code__delegate_task", "args": {"task": "x", "target": {"providerInstanceId": "opencode", "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214", "options": {"variant": "low"}}}},
+  {"id": "deny-delegate-metered-lazy-no-lease", "expect": "deny", "tool": "call_mcp_tool", "args": {"ToolName": "delegate_task", "Arguments": "{\"task\":\"x\",\"target\":{\"providerInstanceId\":\"opencode\",\"model\":\"venice-gateway/swarm-deepseek-v4-1-flash-1214\",\"options\":{\"variant\":\"low\"}}}"}},
+  {"id": "deny-shell-codex-exec-m-deepseek", "expect": "deny", "tool": "Bash", "args": {"command": "codex exec -m deepseek-v4-1-flash-1214 'hi'"}},
+  {"id": "deny-shell-codex-m-claude", "expect": "deny", "tool": "Bash", "args": {"command": "codex -m claude-sonnet-5-6"}},
+  {"id": "deny-shell-codex-long-model-qwen", "expect": "deny", "tool": "Bash", "args": {"command": "env FOO=1 codex --model=qwen4-abliterated"}},
+  {"id": "deny-shell-codex-config-model", "expect": "deny", "tool": "Bash", "args": {"command": "codex exec -c model=\"deepseek-v4-1-flash-1214\""}},
+  {"id": "allow-shell-codex-exec-m-gpt", "expect": "allow", "tool": "Bash", "args": {"command": "codex exec -m gpt-6.3-astra 'hi'"}},
+  {"id": "allow-shell-codex-double-dash", "expect": "allow", "tool": "Bash", "args": {"command": "codex exec -- -m deepseek-v4-1-flash-1214"}},
+  {"id": "allow-shell-echo-codex-m", "expect": "allow", "tool": "Bash", "args": {"command": "echo codex exec -m deepseek-v4-1-flash-1214"}}
  ]
 }

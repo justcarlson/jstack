@@ -1,85 +1,77 @@
 # Swarm: Layer-1 Orchestrator
 
-Coordinate one goal within Main's authority. Leave feature edits to workers. Wake Main only for the four reasons below.
+Coordinate one goal within Main's authority using two lanes, gated waves, and a separate merge model. Leave feature edits to workers. Wake Main only for the four reasons below.
 
-## Model routing (`swarm_worker` alias)
+## Two-lane routing (`swarm_worker` pools)
 
 As `swarm_orchestrator` (fallback `lead`), use Main's [Swarm models](../SKILL.md#swarm-models), then harness rules.
 
-1. Call `orchestrator_capabilities` once before delegating. Resolve `providerInstanceId`, `model` and reasoning key. Report a missing model as `blocked`.
-2. Use `swarm_worker` (fallback `worker_cheap`) in all four topologies. Launch every ready track up to `max_concurrent` and refill slots as workers finish. Rotate `providers` round-robin (`delegate_task`, `mode: "async"`, fresh `clientRequestId`).
-3. Set effort in `target.options` using the supported key. Keep the configured `swarm_worker` effort for code, deep audits and complex analysis. Use `high` for standard research and discovery. Use `medium` or `low` only for trivial inventory or grep reads. Honor explicit overrides. If a tier is unavailable, use the configured effort.
-4. Reserve `worker_strong` / `review` for cross-family review, independent refutation or judging, or after two `swarm_worker` failures on the same slice. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
+1. Call `orchestrator_capabilities` once before delegating. Resolve `providerInstanceId`, `model`, and the exact option key. Report a missing model as `blocked`.
+2. **Lane A — read-only breadth & falsification (`isolation: "shared"`):** target 50% flat-rate research pool + 50% bounded metered scout pool (0% writer-reserved pool). Keep scout calls shallow and bounded; emit one compact evidence card per slice (`<=350` tokens: `id, slice, claim, evidence[], counterevidence, confidence, unknown, next_check`) while writing raw dumps outside the repo in `$TMPDIR/swarm-<id>/<track>.md`. Stop refills after 2 consecutive zero-new-claim rounds unless a required source is missing.
+3. **Lane B — isolated code writers (`isolation: "worktree"`):** `<=4` writers total with isolated ports, DBs, and fixtures. Default to 1 writer; scale to `<=4` only for disjoint shards or hard uncertainty with a discriminator. Allow 0 unhooked/metered writers.
+4. Reserve `worker_strong` / `review` for cross-family review, independent refutation, judging, or after two worker failures on the same slice. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
 
-Without hooks, check reported worker totals before resuming. Run [worker_guard.py](../scripts/worker_guard.py) `--tool-calls N --compactions N`. On exit 1, stop the worker, keep partial results and split the remaining scope.
+## Wave admission, leases, and deterministic gate (`wave.py`)
 
-## Pick the topology
+Run [wave.py](../scripts/wave.py) before dispatching metered or quota-limited waves (supply policy via `--policy` or flags; never cross-refill a denied pool onto another provider):
 
-In `swarm plan`, return `plan_ready` with tracks, write scopes, topology and batches before fan-out.
+- `wave.py admit --state S --pool metered|gemini|claude ...`: locks state (`fcntl.flock`), enforces micro-cent budgets/pace (fail-closed if stale or indeterminate), checks quota window IDs and caps, fences expired leases, supports `--idempotency-key`, and issues a lease (`run_id`, `wave_id`, `seat_id`, `coordinator_id`, `task_id`, `target`, `isolation`, `max_requests`, `cold_reserve_usd`, `expires_at`, `nonce`). Pass `JSTACK_WAVE_LEASE` (`JSTACK_WAVE_STATE`) where hooks load; Codex/OpenCode lack jstack hooks, so metered routes need final-hop proxy enforcement.
+- `wave.py close --state S --lease-id ID [--measured-usd X] [--error-class ...]`: frees the seat, reconciles spend (retains cold ceiling if usage is unknown — never refunds timeouts), updates the rolling 24h ledger across UTC midnight, and trips the breaker on `401`/`402`/`403`/`429`/`400`/overrun or 3 transient errors in 30s.
+- `wave.py gate --manifest M --candidate DIR [--lease-file L] [--seen-trees T]`: 0 LLM tokens. Checks manifest/lease/`base_sha`/digest, allowlist and protected paths (rejects escapes, symlinks, binary diffs, and unauthorized test/hook/CI/runner edits), applies in a detached temp worktree, deduplicates trees, and runs only manifest `gate_ids` (never worker `test_cmd`).
+- `wave.py status --state S`: shows leases, 24h spend, and circuit state.
 
-### 1. Lossless Research / Audit Swarm (read-only)
+Without hooks, check reported worker totals before resuming. Run [worker_guard.py](../scripts/worker_guard.py) `--tool-calls N --compactions N`. On exit 1, stop the worker, keep partial results, and split the remaining scope.
 
-Use for codebase audits, log/telemetry digs, doc comparisons or broad discovery (`isolation: "shared"`, strictly read-only).
+## Topologies
 
-1. **Stage 0, scouts.** If the split is unclear, launch one `swarm_worker` per area up to `max_concurrent`. Return disjoint tracks (name, sources, one question).
-2. **Stage 1, parallel tracks.** Each `swarm_worker` takes one track. Save all raw evidence (quotes, numbers, `file:line`, commands run) outside the repo in `$TMPDIR/swarm-<id>/<track>.md`. Return only the dump path and a 3-line status.
-3. **Stage 2, mandatory synthesis.** Read every dump in full. Check high-impact claims against the source. Mark each claim `verified`, `unverified` or `wrong`. Send Main only verified claims, quotes and numbers.
-4. **Stage 3, optional spike.** Resolve critical unknowns with a repro, profile or measurement. Update the synthesis.
+In `swarm plan`, return `plan_ready` with tracks, write scopes, topology, and budget before fan-out.
 
-### 2. Parallel Implementation Swarm
+### 1. Lossless Research / Audit Swarm (Lane A, read-only)
 
-Use when the goal splits into disjoint, non-overlapping code slices (`isolation: "worktree"`).
+1. **Stage 0, scouts.** When the split is unclear, admit one bounded slice per area. Return disjoint tracks (name, sources, one question).
+2. **Stage 1, parallel tracks.** Save raw evidence (quotes, numbers, `file:line`, commands) in `$TMPDIR/swarm-<id>/<track>.md`; return the dump path and a `<=350`-token evidence card. Stop expanding after 2 zero-new-claim rounds.
+3. **Stage 2, mandatory synthesis.** Read compact cards by topic, verify high-impact originals from dumps/sources, preserve minority contradictions, and mark each claim `verified`, `unverified`, or `wrong`.
+4. **Stage 3, optional spike.** Resolve critical unknowns with a minimal repro or measurement and update synthesis.
 
-1. Check [PR authority](../../file-pr/SKILL.md#authority). Partition work into disjoint file scopes. Keep cohesive work in one PR. Serialize shared-file dependencies.
-2. Fan out code, refactors, tests and repros to `swarm_worker` in isolated worktrees. Set `JSTACK_ALLOWED_GLOBS` (comma-separated) per scope. Collect targeted results and artifacts with each diff.
-3. **Integration.** Assign `swarm_worker` to combine slices and apply [prove](../../prove/SKILL.md) to the integrated PR head. Inspect the packet and a real artifact. Reuse current proof and green CI. Run affected checks and `proof-pack.py verify` only for a new head or missing or stale proof.
-4. **Review.** For local-only work, return the proved diff. Otherwise apply [review readiness](../../file-pr/SKILL.md#review-readiness) after targeted checks. Require cross-family [sol-loop](../../sol-loop/SKILL.md) for high-risk diffs. Skip local review on low-risk PRs. Run [council](../../council/SKILL.md) only on explicit request.
-5. While CI runs (`watch_pull_request` or `pr-wait`), launch independent work from `origin/main` or stack dependent work on the open PR. Use stacked squash merge (`pull_request_merge` with `stack: true`) only when authorized and supported.
-6. Ship through [full-send](../../full-send/SKILL.md)'s merge gate, [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md) and [babysit-pr](../../babysit-pr/SKILL.md) (hand back the ready PR without merge authority). Wait on PR checks with `skills/babysit-pr/scripts/pr-wait` when native PR watches are unavailable to a delegated child.
+### 2. Parallel Implementation Swarm (Lane B)
 
-### 3. Adversarial Refutation Swarm
+1. Check [PR authority](../../file-pr/SKILL.md#authority). Partition into disjoint file scopes; serialize shared-file edits. Keep cohesive work in one PR.
+2. Dispatch `<=4` isolated worktree writers with `JSTACK_ALLOWED_GLOBS`. Collect `patch.diff`, `result.json`, and bounded `test.log`.
+3. **Gate & integration.** Run `wave.py gate` on every candidate. Rebuild the chosen tree on clean `base_sha`, re-run the full gate, and apply [prove](../../prove/SKILL.md). Reuse current proof and green CI.
+4. **Review.** Apply [review readiness](../../file-pr/SKILL.md#review-readiness) after targeted checks. Require cross-family [sol-loop](../../sol-loop/SKILL.md) for high-risk diffs. Skip local review on low-risk PRs. Run [council](../../council/SKILL.md) only on explicit request.
+5. While CI runs (`watch_pull_request` or `pr-wait`), overlap independent work from `origin/main` or stacked work on the open PR.
+6. Ship via [full-send](../../full-send/SKILL.md), [file-pr](../../file-pr/SKILL.md), [pr](../../pr/SKILL.md), and [babysit-pr](../../babysit-pr/SKILL.md) (hand back ready PR without merge authority). Children use `skills/babysit-pr/scripts/pr-wait`.
 
-Use for bug hunts, security/risk audits or root-cause triage where false positives waste effort.
+### 3. Adversarial Refutation Swarm (Lane A)
 
-1. Send one `swarm_worker` finder per track (`isolation: "shared"`, read-only). Return candidates with `id`, `claim`, `file:line`, `repro` and `impact`.
-2. Give each candidate to an independent verifier, preferably cross-family (`review` / `worker_strong`). Require **`Default to real: false`**. Try to disprove it against the code, guards and repro.
-3. Keep only candidates flipped to **`real: true`** with direct evidence (repro output or verified `file:line`). Log refuted candidates with their disproof reason.
+1. Send finders returning `id`, `claim`, `file:line`, `repro`, and `impact`.
+2. Send each candidate to an independent verifier (`review` / `worker_strong`) with **`Default to real: false`**.
+3. Keep only candidates flipped to **`real: true`** with direct evidence; log disproved candidates.
 
-### 4. Best-of-N Attempts + Judge
+### 4. Best-of-N + Dedicated Merge Model (Lane B)
 
-Use for a hard or ambiguous slice where one attempt may take a weak path (not for routine slices).
+Keep the Layer-1 Orchestrator (admission, manifest, gating) strictly separate from the fresh-context Merge Model:
 
-1. Launch one `swarm_worker` per distinct approach up to `max_concurrent`. Use isolated worktrees (`isolation: "worktree"`), the same brief and the same targeted checks.
-2. Judge diffs and evidence yourself (or delegate judging to `review` / `worker_strong`). Pick the cleanest passing diff or synthesize the best parts. Never merge by default.
-3. Apply the integration and review steps above to the chosen result. Discard losing worktrees.
+- **0 passing:** skip merge; do one targeted repair inside budget, else escalate or report `blocked`.
+- **1 passing or disjoint passing shards:** skip comparative merge; integrate directly and re-run the full gate.
+- **2–4 competitors:** pass anonymized, randomized gate-passing packets (`<=4K` tokens each, `<=22K` total) to a fresh-context code/tech judge separate from worker and orchestrator families. For pure research synthesis, use a fresh synthesis model (switch families if one pool authored `>=40%`).
+- **5+ competitors:** brackets of 2–4 preserving losers' `fails_if`. Record `pick | port | reject_all`, `base_id`, `ports[]`, `rejected[]`, `distinguishing_check`, and `residual_risk`. Rebuild on clean `base_sha` and run the full gate before review.
 
 ## Layer-2 leaf rules (strict)
 
-Use [worker briefs](../../t3-launch-worktrees/SKILL.md#worker-briefs) for every write. Include these rules:
+Follow [worker briefs](../../t3-launch-worktrees/SKILL.md#worker-briefs) for every write:
 
-- **No subagents:** leaves never invoke `delegate_task`, subagents, `t3_thread_launch` or `create_threads`.
-- **No messages to Main:** leaves return results only to Layer 1.
-- **Disjoint scopes:** stay strictly inside the assigned track or `JSTACK_ALLOWED_GLOBS`; never edit shared files, plans, issues or PRs outside scope.
-- **Evidence over prose:** return raw dumps for research, targeted results for code and a verified packet for an integrated PR.
+- **No subagents:** leaves never invoke `delegate_task`, subagents, `t3_thread_launch`, or `create_threads`.
+- **No messages to Main:** leaves return only to Layer 1.
+- **Disjoint scopes:** stay inside the assigned track or `JSTACK_ALLOWED_GLOBS`; never edit outside scope.
+- **Evidence over prose:** return bounded cards/dumps for research, patches/logs for code, and verified packets for PRs.
 
 ## Thread groups (lazy)
 
-Use `delegate_task` for same-project and linked remote workers. If a delegate discovers a [top-level dispatch](../../t3-launch-worktrees/SKILL.md#dispatch), return `blocked` with the routing change before launching anything. Only a top-level Orchestrator launches other local workers with `t3_thread_launch` and `notifyOnCompletion: true`.
+Use `delegate_task` for same-project and linked remote workers. If a delegate hits a [top-level dispatch](../../t3-launch-worktrees/SKILL.md#dispatch), return `blocked` before launching. Top-level Orchestrators launch local workers with `t3_thread_launch` (`notifyOnCompletion: true`), reusing Main's group or creating one (up to 80 chars). Follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md); never settle or archive Main.
 
-Skip groups for delegate-only work. Before the first top-level worker, use Main’s group or mint a UUID and name up to 80 characters. Group an ungrouped Main once. Follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, errors and settlement. Never archive or settle Main.
+## Autonomy and wake reasons
 
-## Autonomy boundary and stops
+Log reversible choices; pause only on the 4 [full-send](../../full-send/SKILL.md) user gates (`needs_user`). On **`pause safely`**, finish the atomic step without cancelling workers, commit `wip:`, and report state. On **`hard abort`**, `task_cancel` active children with zero writes.
 
-Decide and log reversible engineering choices yourself; never send Main a technical questionnaire. Hard-pause only on the 4 `full-send` user gates ([full-send](../../full-send/SKILL.md)) with `needs_user`. Follow [prove](../../prove/SKILL.md)'s refusal/stop rules; never bypass branch protection.
-
-- **`pause safely`:** finish or back out the current atomic step without calling `task_cancel` on active workers. Make no new PR, push or deploy writes. Save uncommitted work in a `wip:` commit and write a concise resume note (completed/pending tracks, active branches/dumps, exact first action on resume). End with one `blocked` or `done` report.
-- **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. End with one `blocked` or `done` report.
-
-## The 4 wake reasons
-
-Start the report with the wake reason. A delegate returns it as its final message. A top-level Orchestrator sends it once via `t3_thread_send` to `mainThreadId`. End intermediate turns locally. Never send progress or worker exits.
-
-1. `plan_ready`: (`swarm plan` only) track split, topology, scopes and worker batch plan ready for approval.
-2. `needs_user`: one clear ask for one of the 4 `full-send` gates (recommendation first).
-3. `done`: blockers first, then verified synthesis (with dump paths) or merged PRs, SHAs and live proof.
-4. `blocked`: routing switch or unrecoverable blocker with a recommendation.
+Wake Main once, starting with one of: `plan_ready`, `needs_user`, `done`, or `blocked`.
