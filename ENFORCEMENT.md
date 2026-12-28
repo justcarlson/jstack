@@ -25,7 +25,7 @@ enforcement outside agent hooks.
 | Verify each PR head | `hooks/stop-proof-guard.py` | hook + prose. The hook checks the verified head and tracked tree when a packet exists. |
 | Log local review | `skills/pr/scripts/check-pr-body.py`, `skills/prove/scripts/review-context/review-brief.ts` | Requires explicit decisions, concrete evidence, and a Reason on every row. |
 | Route multi-repo | judgment | Epic trajectory evals check one Orchestrator and outcome-only wakes. |
-| `swarm_orchestrator`/`lead` | judgment | Run `swarm_worker` up to `max_concurrent` for bounded research, code, tests and disjoint tracks. Reserve `review`/`worker_strong` for cross-family review and hard escalations. |
+| Two-Lane swarm | `skills/swarm/scripts/wave.py`, `hooks/pre-tool-guard.py` | hook + prose. Lane A read-only scour; Lane B `<=4` worktree writers (0 metered), `wave.py` leases/gate/`select`, separate merge model. |
 | Keep cohesive work in one PR | judgment | Group related work and overlap independent steps. |
 | For new repos or packages | judgment | Scope review rules to the repo or package. |
 
@@ -42,7 +42,7 @@ that every row names a valid coverage class and an existing enforcer path.
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.py` | hook + prose | Blocks `watch_pull_request` under child `T3CODE_THREAD_ID` prefixes; prose stays in `babysit-pr`. |
 | Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.py` | hook + prose | Blocks worktree launches with missing/blank `baseRef`; prose stays in `t3-launch-worktrees`. |
 | Codex non-OpenAI delegation and shell `codex -m` bypasses | `hooks/pre-tool-guard.py` | hook | Normalizes direct and lazy `delegate_task` forms and scans shell `codex -m`/`--model`/`-c model=`. Codex/OpenCode lack jstack hooks; final-hop proxy enforcement is required for metered routes. |
-| Wave admission, lease binding, and deterministic gate | `skills/swarm/scripts/wave.py`, `hooks/pre-tool-guard.py` | hook + prose | `wave.py` enforces pace/dollar budgets, cache window IDs, locked leases, reconciliation, and trusted-manifest gating. Hook verifies `JSTACK_WAVE_LEASE` without council exceptions on Claude Code/Antigravity only; metered routes need final-hop proxy enforcement. |
+| Wave admission, lease binding, and deterministic gate | `skills/swarm/scripts/wave.py`, `hooks/pre-tool-guard.py` | hook + prose | `wave.py` enforces profiles, pace/dollar budgets, cache window IDs, locked leases, reconciliation, trusted-manifest gating, and `select` merge routing. Hook verifies `JSTACK_WAVE_LEASE` or coordinator-scoped owner-only wave state without council exceptions on Claude Code/Antigravity; metered routes need final-hop proxy enforcement. |
 | Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.py` | hook + prose | Blocks file-writing tools outside assigned globs when set. |
 | Worker tool and compaction limits | `hooks/pre-tool-guard.py`, `skills/swarm/scripts/worker_guard.py` | hook + prose | T3 child hooks count calls and Claude compactions. Other clients check reported totals before resuming. |
 | Single canonical owner and reference byte ratchet | `scripts/validate_skills.py`, `size-budget.json` | validator | Scans all `skills/**/*.md` for duplicated canonical policy blocks and ratchets `total_reference_bytes`. |

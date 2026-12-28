@@ -47,6 +47,9 @@ from pathlib import Path
 SCHEMA = "jstack.climb/1"
 OK, REJECTED, USAGE, TAMPER, INFRA, GOODHART = 0, 1, 2, 3, 4, 5
 LANES = ("structural", "systems", "simplification", "crossover")
+POOLS = ("gemini", "claude", "metered")
+WAVE_GATES = ("pass", "fail", "skip")
+MAX_WRITER_SLOTS = 4
 OUTCOMES = ("kept", "reverted", "infra_error")
 STALL_LEVELS = ((10, "L3"), (6, "L2"), (3, "L1"))
 COST_REGIMES = ("cheap", "medium", "expensive")
@@ -688,6 +691,10 @@ def cmd_record(args) -> tuple[int, dict]:
     metrics = json_arg(args.metrics, "--metrics") if args.metrics is not None else {}
     if not isinstance(metrics, dict):
         raise ClimbError("--metrics must be a JSON object")
+    if args.pool == "metered":
+        raise ClimbError("metered pool is disallowed for writer rungs")
+    if args.outcome == "kept" and args.wave_gate == "fail":
+        raise ClimbError("cannot keep a rung with --wave-gate fail")
     if args.outcome == "kept" and not all(is_number(metrics.get(n)) for n in charter["objectives"]):
         raise ClimbError("a kept rung needs numeric metrics for every objective: " + ", ".join(charter["objectives"]))
     rung_id = args.rung_id or f"r{len(rung_records(ledger)) + 1:03d}"
@@ -696,7 +703,8 @@ def cmd_record(args) -> tuple[int, dict]:
     record = {
         "kind": "rung", "rung_id": rung_id, "parent_id": args.parent_id, "lane": args.lane, "hypothesis": args.hypothesis,
         "commit_sha": args.commit_sha, "ref": args.ref, "metrics": metrics, "net_loc": args.net_loc, "gate_reached": args.gate_reached,
-        "outcome": args.outcome, "reason": args.reason, "cost_usd": args.cost_usd, "wall_sec": args.wall_sec, "timestamp": now(),
+        "outcome": args.outcome, "reason": args.reason, "cost_usd": args.cost_usd, "wall_sec": args.wall_sec,
+        "pool": args.pool, "lease_id": args.lease_id, "wave_gate": args.wave_gate, "tree_sha": args.tree_sha, "timestamp": now(),
     }
     append_ledger(d, record)
     state["cost_usd"] += args.cost_usd
@@ -717,6 +725,8 @@ def cmd_record(args) -> tuple[int, dict]:
 
 
 def cmd_select(args) -> tuple[int, dict]:
+    if not 1 <= args.count <= MAX_WRITER_SLOTS:
+        raise ClimbError(f"--count must be between 1 and {MAX_WRITER_SLOTS} (Lane B writer cap)")
     d = Path(args.dir)
     _, charter = load_locked(d)
     ledger, state = read_ledger(d), read_state(d)
@@ -1069,6 +1079,11 @@ def _st_ledger(t: SelfTest) -> None:
     t.expect("record r003", t.rec("reverted", "r003", "structural", parent="r001", reason="no gain", hyp="graveyard-idea"), OK)
     t.expect("record infra", t.rec("infra_error", "r004", "systems", reason="INFRA-MARKER", hyp="INFRA-MARKER"), OK)
     t.expect("kept needs metrics", t.rec("kept", "r099"), USAGE)
+    t.code("select-parents rejects count 5", USAGE, "select-parents", "--count", "5")
+    t.code("select-parents rejects count 0", USAGE, "select-parents", "--count", "0")
+    t.code("select-parents allows count 4", OK, "select-parents", "--count", "4")
+    t.code("record rejects metered pool", USAGE, "record", "--outcome", "reverted", "--rung-id", "rm1", "--pool", "metered")
+    t.code("record rejects kept with wave-gate fail", USAGE, "record", "--outcome", "kept", "--rung-id", "rm2", "--metrics", m(1.0, 1.0), "--wave-gate", "fail")
     out = t.climb("status")[1]
     t.expect("infra never counts as a stall", (out["counts"]["infra_error"], out["stall_count"], out["rungs"]), (1, 1, 3))
     t.expect("budget not yet exceeded", out["budget_exceeded"], False)
@@ -1099,6 +1114,7 @@ def _st_ledger(t: SelfTest) -> None:
     t.expect("digest hides infra errors", "INFRA-MARKER" in out["digest"], False)
     t.expect("digest keeps the graveyard", "graveyard-idea" in out["digest"] or "idea" in out["digest"], True)
     t.expect("digest honors a small cap", t.climb("digest", "--max-tokens", "150")[1]["tokens"] < 150, True)
+    t.code("record accepts gemini pass with lease", OK, "record", "--outcome", "reverted", "--rung-id", "rm3", "--pool", "gemini", "--lease-id", "lease-1", "--wave-gate", "pass", "--tree-sha", "a" * 40)
 
 
 def _st_holdout(t: SelfTest) -> None:
@@ -1210,6 +1226,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason", default="")
     sp.add_argument("--cost-usd", type=float, default=0.0)
     sp.add_argument("--wall-sec", type=float, default=0.0)
+    for flag, opts in (("--pool", {"choices": ("", *POOLS)}), ("--lease-id", {}), ("--wave-gate", {"choices": ("", *WAVE_GATES)}), ("--tree-sha", {})):
+        sp.add_argument(flag, default="", **opts)
     sp = add("select-parents", cmd_select, "rank parents and assign lanes")
     sp.add_argument("--count", type=int, default=3)
     sp.add_argument("--exploration", type=float, default=0.5)

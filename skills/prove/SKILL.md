@@ -40,7 +40,8 @@ proof-pack.py verify --markdown
 - `baseline --base <ref>` records the non-test diff before `sol-loop` or `council` starts (run once, never inside `init`). `verify` prints `Review churn` and enforces `--max-review-churn N` until `note --review-growth-justification "<why>"` cites finding ids (e.g. `S1`).
 - `verify --markdown` prints the PR Evidence block (paste it; do not retype it). Pass `--check-test-bar BASE` (with `note --test-justification "<invariant>"` if needed) or `--check-spec-lock BASE` / `--spec-report FILE` for `model-protocol` specs.
 - Use `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` for planted-bug proofs. The Stop hook checks `verified_head_sha` and the tracked tree when a packet exists.
-- After a narrow post-review fix, refresh stale step labels (keeping `review_baseline` and `--guard` replays, not `init --force`); cap workers (`--maxWorkers` / `-n`) alongside swarm workers.
+- `wave.py gate`/`select` ([swarm](../swarm/references/orchestrator.md)) can invoke `proof-pack.py` checks in manifest `gate_ids`.
+- After a post-review fix, refresh stale labels (keep `review_baseline` and `--guard` replays, not `init --force`).
 
 ## Test bar
 
@@ -48,11 +49,7 @@ Default to ephemeral proof; add a permanent test only if it passes all three gat
 
 ## Gate
 
-Before merge or handoff, the Senior or Orchestrator matches `verified_head_sha`
-in `.proof/pack.json` to the integrated PR head and reads at least one real
-artifact. If proof is missing or stale, including after tracked edits, refresh
-the affected steps and require `proof-pack.py verify` to pass. Reuse current
-proof and green CI without repeating worker checks.
+Before merge or handoff, match `verified_head_sha` in `.proof/pack.json` to the integrated PR head and read one real artifact. Refresh missing or stale proof and require `proof-pack.py verify` to pass; reuse current proof and green CI.
 
 ## Refused or avoided
 

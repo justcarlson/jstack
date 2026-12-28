@@ -13,6 +13,6 @@
 - Verify each PR head before stop/merge with `proof-pack.py verify`.
 - Log local review in `## Review ledger` (Reason per finding).
 - Route multi-repo, 3+ parallel threads or 2+ waves via one `epic`.
-- `swarm_orchestrator`/`lead` runs `swarm_worker` up to `max_concurrent` for bounded research, coding, tests and 2+ disjoint tracks. `review`/`worker_strong` only for cross-family review or hard escalation.
+- Two-Lane swarm: Lane A read-only scour; Lane B `<=4` worktree writers (0 metered). Use `wave.py` leases/gate and a separate merge model.
 - Keep cohesive work in one PR. Overlap proof, review, CI and waves.
 - For new repos or packages, put `## Code Review Rules` in the narrowest `AGENTS.md`. Invariants and safe exceptions only.

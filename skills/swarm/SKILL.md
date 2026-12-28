@@ -5,7 +5,7 @@ description: Layer-0 quiet-Main router for parallel model-alias swarms. Triggers
 
 # Swarm
 
-Main holds intent and taste. One `swarm_orchestrator` (or `lead`) fills up to `max_concurrent` slots with `swarm_worker` and verifies the results. Workers gather raw evidence, implement and integrate slices, run tests and repros, find claims to refute or try competing solutions. Reserve `worker_strong` / `review` for cross-family review, independent refutation or judging, or after two `swarm_worker` failures on the same slice.
+Main holds intent and taste. One `swarm_orchestrator` (or `lead`) runs Two-Lane swarms via `wave.py` profiles: Lane A read-only scour/refutation (`shared`), Lane B `<=4` worktree writers (0 metered). Reserve `worker_strong` / `review` for cross-family review, independent refutation, or judging, or after two worker failures on the same slice.
 
 ## Detect the mode
 
@@ -36,7 +36,7 @@ The Orchestrator wakes Main only with one of: `plan_ready`, `needs_user`, `done`
 - `done`: report blockers first, then links, verified synthesis or merged PRs/SHAs. Never settle or archive Main; the user does. Unpin only if this swarm pinned Main.
 - `blocked`: switch routing via step 4 or report the blocker with a recommendation. Unpin only if this swarm pinned Main and work stops.
 
-Stop commands: `pause safely` goes to the Orchestrator and ends in one report. `hard abort` runs `task_cancel` on every active child at once, and writes nothing more.
+Stop commands: `pause safely` ends in one report. `hard abort` runs `task_cancel` on every active child, calls `wave.py close --status cancelled` for open leases, and writes nothing more.
 
 ## Swarm models
 
