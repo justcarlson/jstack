@@ -2,7 +2,7 @@ import { expect } from "@effect/vitest"
 import { readlinkSync, utimesSync } from "node:fs"
 import { hostname } from "node:os"
 import { cli, env, git, ok, repo, root, test, interruptPublish } from "./helpers.mts"
-import { atomic, json, load, parse, proc, read, sha, stat, type Doc } from "../src/cli.mts"
+import { atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
 import { locked } from "../src/lock.mts"
 const wave = "skills/swarm/scripts/wave"
 const when = "2026-12-27T19:24:54Z"
@@ -293,4 +293,55 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
     { liveness: [{ ...report.liveness[0], queue_empty: false }] },
   ])
     expect(check(patch).status).toBe(1)
+})
+test("the spec lock normalizes relative, trailing, backslash and root prefixes", (d) => {
+  repo(d)
+  const tool = "skills/model-protocol/scripts/spec-lock.mjs"
+  const lock = (...a: string[]) => cli(d, tool, ["lock", "--base", "HEAD", ...a])
+  const cfg = "models/Test.cfg",
+    manifest = "models/spec-lock.json"
+  atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
+  atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 2 }] }))
+  atomic(d + "/Root.cfg", "SPECIFICATION Spec\nINVARIANT Alive\n")
+  git(d, "add", "models", "Root.cfg")
+  git(d, "commit", "-m", "models")
+  ok(lock("--spec-dir", "./models"))
+  ok(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json"))
+  ok(lock("--spec-dir", ".\\models\\", "--manifest", ".\\models\\spec-lock.json"))
+  ok(lock("--spec-dir", "."))
+  for (const bad of [
+    ["--spec-dir", "../models"],
+    ["--spec-dir", "/models"],
+    ["--spec-dir", "///"],
+    ["--manifest", "../spec-lock.json"],
+    ["--manifest", "."],
+  ])
+    expect(lock(...bad).status).toBe(2)
+  atomic(d + "/" + cfg, "SPECIFICATION Spec\n")
+  expect(lock("--spec-dir", "./models")).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
+  })
+  expect(lock("--spec-dir", ".\\models\\")).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
+  })
+  atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
+  atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 1 }] }))
+  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("models/Test.cfg below min_states"),
+  })
+  remove(d + "/" + cfg)
+  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("deleted models/Test.cfg"),
+  })
+  atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
+  atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 2 }] }))
+  atomic(d + "/Root.cfg", "SPECIFICATION Spec\n")
+  expect(lock("--spec-dir", ".")).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("Root.cfg dropped INVARIANT Alive"),
+  })
 })

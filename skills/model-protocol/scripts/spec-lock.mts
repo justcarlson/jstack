@@ -1,4 +1,4 @@
-import { join, resolve, basename } from "node:path"
+import { join, resolve, basename, posix } from "node:path"
 import { existsSync } from "node:fs"
 import { args, exec, ensure, read, parse, load, str, docs, report, type Doc } from "../../../src/cli.mts"
 import { pipeline } from "../../../src/pipeline.mts"
@@ -111,6 +111,16 @@ function compare(doc: Doc, required: Doc[], mode: "lock" | "report", strict: boo
   if (mode === "report" && !count) problems.push("empty report")
   return problems
 }
+function normalizeRel(raw: string, label: string) {
+  const slashed = posix.normalize(raw.replace(/\\/g, "/"))
+  ensure(
+    !slashed.startsWith("/") && slashed !== ".." && !slashed.startsWith("../"),
+    "invalid " + label + ": " + raw,
+    2,
+  )
+  const norm = slashed.replace(/^\.\//, "").replace(/\/+$/, "")
+  return norm === "." ? "" : norm
+}
 function evaluate(a: ReturnType<typeof args>) {
   const [cmd, file] = a.pos
   if (cmd === "self-test") {
@@ -126,12 +136,11 @@ function evaluate(a: ReturnType<typeof args>) {
     return []
   }
   const root = resolve(a.get("repo", ".")),
-    dirs = a.all("spec-dir")
+    dirs = a.all("spec-dir").map((d) => normalizeRel(d, "--spec-dir"))
+  const allDirs = !dirs.length || dirs.includes("")
   const git = (...p: string[]) => exec(["git", ...p], root)
   const paths = (p: string) =>
-    p
-      .split("\0")
-      .filter((x) => x && (!dirs.length || dirs.some((d) => x.startsWith(d.replace(/\/$/, "") + "/"))))
+    p.split("\0").filter((x) => x && (allDirs || dirs.some((d) => x.startsWith(d + "/"))))
   const ref = cmd === "lock" ? a.need("base") : a.get("base")
   const base = ref && git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
   const old = base ? paths(git("ls-tree", "-rz", "--name-only", base)) : []
@@ -139,8 +148,10 @@ function evaluate(a: ReturnType<typeof args>) {
   const manifest = (x: string) => basename(x) === "spec-lock.json"
   const problems: string[] = []
   if (cmd === "lock") {
+    const manifestPath = a.has("manifest") ? normalizeRel(a.need("manifest"), "--manifest") : undefined
+    if (manifestPath !== undefined) ensure(manifestPath, "invalid --manifest: " + a.get("manifest"), 2)
     for (const p of old) {
-      const isManifest = a.has("manifest") ? p === a.get("manifest") : manifest(p)
+      const isManifest = manifestPath !== undefined ? p === manifestPath : manifest(p)
       if (!isManifest && !/\.(cfg|tla|qnt)$/.test(p)) continue
       const current = join(root, p)
       if (!existsSync(current)) {
