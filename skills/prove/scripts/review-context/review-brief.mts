@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   existsSync,
+  lstatSync,
   realpathSync,
   statSync,
   mkdirSync,
@@ -134,13 +135,14 @@ const outside = (root: string, path: string) => {
 }
 
 const PROOF_LOCK =
-  /^\.(?:pack|exec|verify|label-[0-9a-f]{12,64}|reader-[a-f0-9-]+)\.lock(?:\.d\/[a-f0-9-]+)?$/
-const PROOF_STAGING = /^(?:\.tmp-\d+-[A-Za-z0-9_-]+\.log|\.pack\.[A-Za-z0-9_-]+\.tmp)$/
+  /^\.(?:pack|exec|verify|label-[0-9a-f]{12,64}|reader-[a-f0-9-]+)\.lock(?:\.(?:d|claim-[A-Za-z0-9_-]+)\/[a-f0-9-]+)?$/
+const PROOF_STAGING =
+  /^(?:\.tmp-\d+-[A-Za-z0-9_-]+\.log|\.pack\.[A-Za-z0-9_-]+\.tmp|(?:logs\/)?\.write-[A-Za-z0-9_-]+\/new)$/
 
 function isPendingProofPath(dir: string, full: string): boolean {
   const rel = relative(dir, full)
   if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return false
-  if (PROOF_STAGING.test(rel)) return true
+  if (PROOF_STAGING.test(rel) || PROOF_LOCK.test(rel)) return true
   const parts = rel.split(sep)
   return (
     parts.length === 2 && parts[0]! === "logs" && parts[1]!.endsWith(".log") && !parts[1]!.startsWith(".")
@@ -188,12 +190,12 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
     if (!row) continue
     const full = resolve(root, row.slice(3))
     const relToDir = allowDir ? relative(dir, full) : ""
-    const isLock = allowDir && PROOF_LOCK.test(relToDir) && existsSync(full) && realpathSync(full) === full
+    const isLock = allowDir && PROOF_LOCK.test(relToDir) && attempt(() => realpathSync(full)) === full
     const pendingInProof =
       allowPendingProof &&
       allowDir &&
       isPendingProofPath(dir, full) &&
-      (!existsSync(full) || realpathSync(full) === full)
+      (attempt(() => realpathSync(full)) === full || !lstatSync(full, { throwIfNoEntry: false }))
     if (!(row.startsWith("?? ") && (allowed.has(full) || isLock || pendingInProof)))
       fail("Uncommitted work. Use the manual brief with untracked paths.")
   }

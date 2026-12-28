@@ -34,19 +34,21 @@ export function resolveSkills(names: string[], deps = true) {
   }
   return [...out].sort()
 }
-const ignore = (name: string) =>
-  ["__pycache__", ".DS_Store", marker].includes(name) || /\.py[cod]$/.test(name)
+const ignore = (name: string, source = true) =>
+  ["__pycache__", ".DS_Store", marker].includes(name) ||
+  /\.py[cod]$/.test(name) ||
+  (source && name.endsWith(".mts"))
 export const real = (path: string): string =>
   attempt(() => fs.realpathSync(path)) ??
   (dirname(path) === path ? path : join(real(dirname(path)), basename(path)))
-export function tree(folder: string, follow = false) {
+export function tree(folder: string, mode: "source" | "copy" | "installed" = "installed") {
   const hash = createHash("sha256")
   function visit(dir: string) {
     for (const name of list(dir)) {
-      if (ignore(name)) continue
+      if (ignore(name, mode !== "installed")) continue
       const file = join(dir, name),
         rel = file.slice(folder.length + 1),
-        s = follow ? fs.statSync(file) : fs.lstatSync(file)
+        s = mode === "copy" ? fs.statSync(file) : fs.lstatSync(file)
       if (s.isSymbolicLink()) hash.update("L" + rel + "\0" + fs.readlinkSync(file) + "\0")
       else if (s.isDirectory()) visit(file)
       else if (s.isFile())
@@ -84,7 +86,7 @@ export function slot(name: string, dir: string, rig: Doc, digest: string) {
   const m = mark(out),
     owned = m.rendered === true && m.skill === name
   const growth = Buffer.byteLength(text) - Buffer.byteLength(stock),
-    source_digest = tree(src)
+    source_digest = tree(src, "source")
   const drift = !owned
     ? "not rendered"
     : m.source_digest !== source_digest
@@ -166,22 +168,23 @@ export function status(entry: string, src: string, mode: string) {
   }
   const m = mark(entry)
   if (modified(entry)) return "modified"
-  if (m.version !== version || !fs.existsSync(src) || m.digest !== tree(src, true)) return "stale"
+  if (m.version !== version || !fs.existsSync(src) || m.digest !== tree(src, "copy")) return "stale"
   return mode === "copy" ? "ok" : "mode"
 }
 export const bundleDirs = [".claude-plugin", "hooks", "rules"]
 export const bundleFiles = ["plugin.json", "hooks.json"]
 export function inputs(rig: string) {
-  const h = createHash("sha256").update("skills\0" + tree(skills))
+  const h = createHash("sha256").update("skills\0" + tree(skills, "source"))
   for (const f of bundleFiles) h.update(f + "\0" + read(join(root, f)) + "\0")
-  for (const f of bundleDirs) h.update(f + "\0" + tree(join(root, f)))
+  for (const f of bundleDirs) h.update(f + "\0" + tree(join(root, f), "source"))
   return h.update("rig\0" + rig).digest("hex")
 }
 const generations = (path: string) => join(dirname(path), "." + basename(path) + ".generations")
 export function bundleMarker(path: string) {
   if (!stat(path)?.isSymbolicLink()) return mark(path)
   const target = real(path)
-  return dirname(target) === generations(path) && stat(generations(path))?.isDirectory() ? mark(target) : {}
+  const dir = generations(path)
+  return stat(dir)?.isDirectory() && dirname(target) === real(dir) ? mark(target) : {}
 }
 export function pointer(path: string, target: string) {
   const parent = dirname(path)

@@ -32,7 +32,21 @@ import { parse as program } from "acorn"
 import { Predicate } from "effect"
 import { initialTransition, transition } from "xstate"
 import { setupEffect } from "@xstate/effect"
-import { attempt, read, parse, proc, record, compact, str, load, using, array, type Doc } from "./cli.mts"
+import {
+  attempt,
+  ensure,
+  read,
+  parse,
+  proc,
+  record,
+  compact,
+  str,
+  load,
+  using,
+  array,
+  stat,
+  type Doc,
+} from "./cli.mts"
 import { reserve } from "./worker.mts"
 
 type Reason = string | undefined
@@ -71,9 +85,17 @@ function literal(v: unknown): unknown {
   }
   return dynamic
 }
-function currentTarget(path: string): string {
-  if (fs.lstatSync(path, { throwIfNoEntry: false }) || dirname(path) === path) return fs.realpathSync(path)
-  return join(currentTarget(dirname(path)), basename(path))
+function currentTarget(path: string) {
+  function follow(file: string, hops: number): string {
+    const entry = stat(file)
+    if (!entry && dirname(file) !== file) return join(follow(dirname(file), hops), basename(file))
+    if (!entry?.isSymbolicLink()) return fs.realpathSync(file)
+    const target = attempt(() => fs.realpathSync(file))
+    if (target) return target
+    ensure(hops < 40, "too many symbolic links")
+    return follow(resolve(fs.realpathSync(dirname(file)), fs.readlinkSync(file)), hops + 1)
+  }
+  return attempt(() => follow(path, 0))
 }
 function glob(p: string) {
   const rx = p
@@ -493,20 +515,16 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       .filter((x) => x.trim())
       .map((g) => glob(g.trim().replaceAll("\\", "/").replace(/^\.\//, "")))
     const base = currentTarget(resolve(cwd))
+    if (!base) return SCOPE_REASON.replace("{path}", cwd)
     const root = proc(["git", "rev-parse", "--show-toplevel"], base, { timeout: 5000 }).stdout.trim() || base
     for (const [k, v] of Object.entries(record(input))) {
       if (!has(norm(k), "filepath path targetfile notebookpath") || !str(v).trim()) continue
-      const rel = relative(
-        root,
-        currentTarget(
-          resolve(
-            base,
-            str(v)
-              .trim()
-              .replace(/^~\//, homedir() + "/"),
-          ),
-        ),
-      )
+      const path = str(v)
+        .trim()
+        .replace(/^~\//, homedir() + "/")
+      const target = currentTarget(resolve(base, path))
+      if (!target) return SCOPE_REASON.replace("{path}", path)
+      const rel = relative(root, target)
       if (/^\.\.(\/|$)/.test(rel) || (!/^\.proof(\/|$)/.test(rel) && !globs.some((g) => g.test(rel))))
         return SCOPE_REASON.replace("{path}", rel)
     }

@@ -43,6 +43,10 @@ test("copy, stale, conflict, retirement and uninstall respect ownership and loca
   for (const flags of [["--check"], [], ["--uninstall"]]) expect(run(...flags).status).toBe(1)
   expect(read(pr + "/local")).toBe("mine")
   remove(pr + "/local")
+  atomic(pr + "/local.mts", "mine")
+  expect(run("--uninstall").status).toBe(1)
+  expect(read(pr + "/local.mts")).toBe("mine")
+  remove(pr + "/local.mts")
   symlinkSync(pr, dir + "/renamed")
   expect(owns(dir + "/renamed")).toBe(false)
   atomic(pr + "/" + marker, json({ ...info, source: "." }))
@@ -131,6 +135,14 @@ test("managed hooks preserve paths and never clobber user hooks", (d) => {
   expect(read(hooks + "/post-merge")).toBe("mine")
   expect(read(hooks + "/post-checkout")).toContain(d + "/my render")
   ok(proc(["sh", hooks + "/post-checkout"], d, { env: env(d) }))
+})
+test("a symlinked home and its real path share the same installed plugin", (d) => {
+  const home = d + "/home",
+    alias = d + "/alias"
+  mkdir(home)
+  symlinkSync(home, alias)
+  ok(install(alias, "--client", "antigravity"))
+  for (const dir of [alias, home]) ok(install(dir, "--client", "antigravity", "--check"))
 })
 test("twin install keeps the previous complete release reachable across an atomic generation switch", (d) => {
   const run = (...args: string[]) =>

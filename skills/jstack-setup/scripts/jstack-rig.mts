@@ -18,6 +18,7 @@ import {
   array,
   output,
   type Doc,
+  type Options,
 } from "../../../src/cli.mts"
 import { pipeline } from "../../../src/pipeline.mts"
 import {
@@ -48,14 +49,7 @@ function probe(port: number) {
       .once("error", () => end(false))
   })
 }
-const a = args(
-  "home path input fallback uploader harness lane endpoint alias role reference",
-  "human no-net no-gh from-discover merge dry-run strict",
-  { usage: "discover | check | write | self-test" },
-)
-const file = a.get("path", join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "jstack/rig.json"))
-const cmd = a.pos[0]
-async function discover() {
+async function discover(a: Options) {
   const home = a.get("home", homedir())
   const harnesses = Object.fromEntries(
     HARNESSES.map(([name, folder, binary]) => [
@@ -72,7 +66,7 @@ async function discover() {
       if (await probe(port)) endpoints[name] = "http://127.0.0.1:" + port
   const installed = which("gh")
   const gh =
-    a.has("no-gh") || cmd !== "discover"
+    a.has("no-gh") || a.pos[0] !== "discover"
       ? null
       : {
           installed,
@@ -120,7 +114,7 @@ function model(spec: string, previous: unknown, aliasAllowed: boolean) {
     ...(variant ? { variant } : {}),
   }
 }
-function edits(rig: Doc) {
+function edits(rig: Doc, a: Options) {
   rig.schema = schema
   if (a.has("fallback")) rig.fallback = model(a.need("fallback"), null, true)
   if (a.has("uploader")) rig.media_uploader = a.need("uploader")
@@ -148,25 +142,38 @@ function edits(rig: Doc) {
       else delete rig[field]
     }
   }
-  return rig
 }
-const found = cmd === "discover" || a.has("from-discover") ? await discover() : undefined
-function collect(): Doc {
-  if (cmd === "check") return decode(file, 1)
-  if (cmd !== "write") return {}
-  const rig = a.has("merge") && existsSync(file) ? decode(file) : {}
-  if (found)
-    for (const [key, v] of Object.entries(found.rig))
-      rig[key] = Predicate.isObject(v) ? { ...record(rig[key]), ...v } : v
-  if (a.has("input")) {
-    const data = decode(a.need("input"))
-    Object.assign(rig, data.rig ?? data)
+async function collect() {
+  const a = args(
+    "home path input fallback uploader harness lane endpoint alias role reference",
+    "human no-net no-gh from-discover merge dry-run strict",
+    { usage: "discover | check | write | self-test" },
+  )
+  const file = a.get(
+    "path",
+    join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "jstack/rig.json"),
+  )
+  const cmd = a.pos[0]
+  const found = cmd === "discover" || a.has("from-discover") ? await discover(a) : undefined
+  let rig: Doc = {}
+  if (cmd === "check") rig = decode(file, 1)
+  if (cmd === "write") {
+    if (a.has("merge") && existsSync(file)) rig = decode(file)
+    if (found)
+      for (const [key, v] of Object.entries(found.rig))
+        rig[key] = Predicate.isObject(v) ? { ...record(rig[key]), ...v } : v
+    if (a.has("input")) {
+      const data = decode(a.need("input"))
+      Object.assign(rig, data.rig ?? data)
+    }
+    edits(rig, a)
   }
-  return edits(rig)
+  return { a, cmd, file, found, rig }
 }
 await pipeline(
   collect,
-  (rig) => {
+  (input) => {
+    const { cmd, file, rig } = input
     if (cmd === "self-test") {
       for (const v of [
         { roles: { swarm_worker: ["@a", "@a"] } },
@@ -189,9 +196,9 @@ await pipeline(
       if (cmd === "check" && statSync(file).mode & 0o077) errors.push("run chmod 600 on the rig file")
       ensure(!errors.length, errors.join("\n"), cmd === "check" ? 1 : 2)
     } else if (cmd !== "discover") fail("expected discover | write | check | self-test", 2)
-    return rig
+    return input
   },
-  (rig) => {
+  ({ a, cmd, file, found, rig }) => {
     if (cmd === "discover" && found) {
       if (!a.has("human")) output(found)
       else {

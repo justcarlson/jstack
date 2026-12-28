@@ -103,7 +103,7 @@ function compare(doc: Doc, required: Doc[], mode: "lock" | "report", strict: boo
           !strict &&
           ["checked", "notChecked", "not-checked"].includes(str(r.status))
         )
-          console.warn("::warning::not-checked: " + key)
+          console.log("::warning::not-checked: " + key)
         else problems.push(key + " incomplete or failed " + group + " search")
       }
     }

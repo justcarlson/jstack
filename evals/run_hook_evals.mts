@@ -2,9 +2,9 @@ import { join } from "node:path"
 import { args, load, run, ensure, report, temporary, proc, type Doc } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 type Case = { id: string; tool: string; args: Doc; expect: string; env?: NodeJS.ProcessEnv }
-const options = args("", "self-test")
 run(() =>
   temporary((folder) => {
+    const options = args("", "self-test")
     const cases = load<{ cases: Case[] }>(join(import.meta.dirname, "scenarios/hooks.json")).cases
     const problems: string[] = []
     ensure(

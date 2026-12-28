@@ -160,6 +160,13 @@ test("mutation restores original bytes and only passing checks verify", (d) => {
   atomic(d + "/" + log, "tamper")
   expect(p("verify").stderr).toContain("log hash")
 })
+test("invalid flags produce a single usage error from the rig and hook grader", (d) => {
+  for (const tool of ["skills/jstack-setup/scripts/jstack-rig.mjs", "evals/run_hook_evals.mjs"]) {
+    const result = cli(d, tool, ["--unknown"])
+    expect(result.status).toBe(2)
+    expect(result.stderr.trim()).toBe("unknown option --unknown")
+  }
+})
 test("rig discovery stays read-only, writes are private and diagnostics never echo values", (d) => {
   const path = d + "/rig.json",
     rig = (...a: string[]) => cli(d, "skills/jstack-setup/scripts/jstack-rig.mjs", [...a, "--path", path])

@@ -3,13 +3,17 @@ import { createEffectActor, createEffectLogic, setupEffect, waitFor } from "@xst
 import { CliFailure, describe } from "./cli.mts"
 
 // Do not publish until both input collection and policy evaluation succeed.
-export async function pipeline<A, B>(read: () => A, decide: (a: A) => B, publish: (b: B) => number | void) {
+export async function pipeline<A, B>(
+  read: () => A | Promise<A>,
+  decide: (a: A) => B,
+  publish: (b: B) => number | void,
+) {
   const problems: CliFailure[] = []
-  const step = <T,>(work: () => T) =>
+  const step = <T,>(work: () => T | Promise<T>) =>
     createEffectLogic({
       effect: () =>
-        Effect.try({
-          try: work,
+        Effect.tryPromise({
+          try: async () => work(),
           catch: (problem) => {
             const failure = problem instanceof CliFailure ? problem : new CliFailure(describe(problem), 2)
             problems.push(failure)
@@ -20,8 +24,8 @@ export async function pipeline<A, B>(read: () => A, decide: (a: A) => B, publish
   let input: A, decision: B
   const machine = setupEffect({
     actors: {
-      collect: step(() => {
-        input = read()
+      collect: step(async () => {
+        input = await read()
       }),
       evaluate: step(() => {
         decision = decide(input)

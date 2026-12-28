@@ -231,6 +231,23 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
   ok(call("eval-sprt", "--baseline", "0", "--candidate", "1"))
   expect(call("eval-sprt", "--baseline", "1", "--candidate", "0").status).not.toBe(0)
 })
+test("gate0 counts a full deletion against the replacement's line budget", (d) => {
+  repo(d)
+  const climb = (...args: string[]) =>
+    cli(d, "skills/hill-climb/scripts/climb.mjs", [...args, "--dir", "state", "--json"])
+  atomic(d + "/app.mts", "a\nb\nc\nd\ne\n")
+  atomic(
+    d + "/charter.toml",
+    'mutable_globs=["*.mts"]\n[evaluator]\ncommand=["node"]\n[objectives]\nx=["max",0,1]\n[guardrails]\nmax_net_loc_per_rung=1\n',
+  )
+  git(d, "add", ".")
+  git(d, "commit", "-m", "original")
+  ok(climb("init", "--charter", "charter.toml"))
+  git(d, "rm", "app.mts")
+  atomic(d + "/replacement.mts", "a\nb\nc\n")
+  git(d, "add", "replacement.mts")
+  expect(parse(ok(climb("gate0")))).toMatchObject({ verdict: "pass", net_loc: -2 })
+})
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
   const tool = "skills/model-protocol/scripts/spec-lock.mjs"
@@ -264,6 +281,10 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
   const check = (patch: Doc) =>
     cli(d, tool, ["check-report", "-", "--strict-liveness"], json({ ...report, ...patch }))
   ok(check({}))
+  const incomplete = { ...report, liveness: [{ ...report.liveness[0], queue_empty: false }] }
+  expect(ok(cli(d, tool, ["check-report", "-"], json(incomplete)))).toContain(
+    "::warning::not-checked: spec/Live.cfg",
+  )
   for (const patch of [
     { safety: [] },
     { safety: [{ config, ...checked, distinct_states: 1 }] },

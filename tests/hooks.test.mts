@@ -1,5 +1,5 @@
 import { expect } from "@effect/vitest"
-import { symlinkSync } from "node:fs"
+import { mkdirSync, symlinkSync } from "node:fs"
 import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
@@ -115,6 +115,21 @@ test("only an active, private, coordinator-bound lease with matching target can 
   symlinkSync(path, d + "/link")
   check(true, { JSTACK_WAVE_STATE: d + "/link" })
   check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
+})
+test("scoped writes through dangling links use the eventual target and deny cycles", (d) => {
+  const check = (path: string) => {
+    const input = json({ toolCall: { name: "Write", args: { path } } })
+    return parse(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, { JSTACK_ALLOWED_GLOBS: "src/**" })))
+  }
+  mkdirSync(d + "/src")
+  symlinkSync("../out", d + "/src/escape")
+  symlinkSync("src/escape", d + "/link")
+  symlinkSync("src/new", d + "/local")
+  symlinkSync("loop", d + "/src/loop")
+  expect(check("src/escape")).toMatchObject({ decision: "deny", reason: expect.stringMatching(/^out\b/) })
+  expect(check("link/file")).toMatchObject({ decision: "deny" })
+  expect(check("local")).toMatchObject({ decision: "allow" })
+  expect(check("src/loop")).toMatchObject({ decision: "deny" })
 })
 test("stop only challenges unverified work once and malformed inputs fail open", (d) => {
   const stop = "hooks/stop-proof-guard.mjs",

@@ -12,7 +12,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const tmp = mkdtempSync(join(tmpdir(), "review-eval-"))
@@ -223,18 +223,28 @@ try {
   rmSync(stray)
   commit()
   assert.match(brief("sol-loop").stderr, /Stale proof/)
-  const pendingTmp = join(repo, ".proof/.tmp-123-pending.log")
-  writeFileSync(pendingTmp, "running")
+  const pending = [
+    ".tmp-123-pending.log",
+    ".write-Xy12_3/new",
+    "logs/.write-AbC-12/new",
+    ".pack.lock.claim-A1B2C3/1234-abcd",
+  ].map((path) => join(repo, ".proof", path))
+  for (const path of pending) {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, "running")
+  }
   const pendingProof = brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2")
-  rmSync(pendingTmp)
+  for (const path of pending) rmSync(path)
   assert.equal(pendingProof.status, 0, pendingProof.stderr)
   const pendingOut = decode(pendingProof.stdout)
   for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.mjs verify before merge"])
     assert(pendingOut.task.includes(word), word)
   assert.equal(pendingOut.metadata.files, 2)
-  writeFileSync(stray, "new work")
-  assert.match(brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2").stderr, /Uncommitted/)
-  rmSync(stray)
+  for (const path of [stray, join(repo, ".proof/logs/.write-AbC-12/unrelated")]) {
+    writeFileSync(path, "new work")
+    assert.match(brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2").stderr, /Uncommitted/)
+    rmSync(path)
+  }
   const fakeLedger = join(tmp, "ledger.md")
   writeFileSync(fakeLedger, "## Review ledger\n")
   assert.match(

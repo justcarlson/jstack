@@ -278,7 +278,7 @@ function execute() {
     if (!stat(path)) return "missing"
     if (!stat(path)?.isSymbolicLink()) return "conflict"
     const dest = resolve(dirname(path), fs.readlinkSync(path))
-    return dest === bundle
+    return real(dest) === real(bundle)
       ? fs.existsSync(path)
         ? "ok"
         : "broken"

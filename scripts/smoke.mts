@@ -32,7 +32,7 @@ globalThis.fetch = denied
   }
   check([join(root, "install.sh"), "--home", home, "--client", "antigravity"])
   const bundle = realpathSync(join(home, ".gemini/config/plugins/jstack"))
-  cpSync(bundle, cache, { recursive: true, filter: (path) => !path.endsWith(".mts") })
+  cpSync(bundle, cache, { recursive: true })
   ensure(
     !globSync(["**/node_modules", "**/*.mts", "**/*.py"], { cwd: cache }).length,
     "cache contains build inputs",

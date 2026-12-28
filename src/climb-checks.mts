@@ -93,6 +93,7 @@ export function gate0(
     return changes.get(p)!
   }
   let file = "",
+    inHunk = false,
     line = 0
   for (const text of diff.split("\n")) {
     const header = text.match(/^diff --git a\/(.+?) b\/(.+)$/),
@@ -101,9 +102,11 @@ export function gate0(
       info(header[1]!)
       file = header[2]!
       info(file)
-      line = 0
-    } else if (hunk) line = Number(hunk[1])
-    else if (file && line) {
+      inHunk = false
+    } else if (hunk) {
+      inHunk = true
+      line = Number(hunk[1])
+    } else if (file && inHunk) {
       if (text.startsWith("+")) info(file).added.push([line++, text.slice(1)])
       else if (text.startsWith("-")) info(file).removed++
       else if (text.startsWith(" ")) line++
