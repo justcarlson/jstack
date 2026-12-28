@@ -4,7 +4,7 @@ Use this only for judgment prose that survived step 3. It is manual and live. Ne
 
 ## Pre-register
 
-Write the prune rule to a file before any run and add it to the proof packet with `proof-pack.py attach`. For example: "Delete the section if arm C scores within one point of arm A on every scenario." Do not change the rule after you see results.
+Write the prune rule to a file before any run and add it to the proof packet with `proof-pack.mjs attach`. For example: "Delete the section if arm C scores within one point of arm A on every scenario." Do not change the rule after you see results.
 
 ## Arms
 
@@ -16,7 +16,7 @@ Run 3 fresh replicates per arm and per scenario. Each replicate starts a new ses
 
 ## Scenarios
 
-Pick tasks where the prose should change the outcome. Reuse `evals/run_epic_evals.py --live` when a scenario there fits. Otherwise write the task, the repo state and the pass criteria before the first run.
+Pick tasks where the prose should change the outcome. Reuse `evals/run_epic_evals.mjs --live` when a scenario there fits. Otherwise write the task, the repo state and the pass criteria before the first run.
 
 ## Audit
 

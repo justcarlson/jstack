@@ -1,0 +1,107 @@
+{
+  "valid": "## Summary\n\nOne sentence.\n\n```text\nsrc/\n└── thing.py\n```\n\n## Evidence\n\n- **Before:** test_x failed\n  **After:** test_x passed\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** tiny\n",
+  "malformed": [
+    [
+      "## Summary\n\nOne sentence.\n\n\n## Evidence\n\n- **Before:** test_x failed\n  **After:** test_x passed\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** tiny\n",
+      "Summary needs a visual"
+    ],
+    [
+      "Hello!\n\n## Summary\n\nOne sentence.\n\n```text\nsrc/\n└── thing.py\n```\n\n## Evidence\n\n- **Before:** test_x failed\n  **After:** test_x passed\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** tiny\n",
+      "no preamble"
+    ],
+    [
+      "## Summary\n\nOne sentence.\n\n```text\nsrc/\n└── thing.py\n```\n\n## Merge Danger\n\n- **Before:** test_x failed\n  **After:** test_x passed\n\n## Evidence\n\n**Door:** two-way\n\n**Blast Radius:** tiny\n",
+      "once each and in that order"
+    ],
+    [
+      "## Summary\n\nOne sentence.\n\n```text\nsrc/\n└── thing.py\n```\n\n## Evidence\n\n- **Before:** test_x failed\n  **After:** test_x passed\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** tiny\n\n<optional: more>\n",
+      "Replace template placeholders"
+    ]
+  ],
+  "ledger": [
+    [
+      "",
+      null
+    ],
+    [
+      "\nReviewed with sol-loop: 1 round\n",
+      "lacks a ## Review ledger"
+    ],
+    [
+      "\n## Council review\n\nRounds: 1\n",
+      "lacks a ## Review ledger"
+    ],
+    [
+      "\n```md\n## Review ledger\n```\n\nReviewed with sol-loop: 1 round\n",
+      "lacks a ## Review ledger"
+    ],
+    [
+      "\nReviewed with sol-loop: 1 round\n\n## Review ledger\n\nNo findings.\n",
+      null
+    ],
+    [
+      "\nReviewed with sol-loop: 2 rounds\n\n## Review ledger\n\nNo findings.\n",
+      "Multi-round"
+    ],
+    [
+      "\n## Council review\n\n| Reviewer | R1 | R2 |\n| --- | --- | --- |\n| claude-opus | 7/10 | 9/10 |\n\n## Review ledger\n\nNo findings.\n",
+      "Multi-round"
+    ],
+    [
+      "\n## Review ledger\n\nAll good.\n",
+      "needs a Markdown table"
+    ],
+    [
+      "\n## Review LEDGER\n\n### Round 1\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted |  |\n",
+      "subheading"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted | fixed in abc123 |\n| R2-1 | opus | 1 | P1 | Fixed | guard added |\n| CX-1 | opus | 1 | should | Fix later | ok |\n| S2 | opus | 1 | low | Declined | style |\n",
+      null
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | nit | Declined | style only |\n| S2 | opus | 1 | minor | Fixed in follow-up | ticket |\n",
+      "minor/nit finding must be declined"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | minor | Accepted | bad |\n",
+      "minor/nit finding must be declined"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | blocker | Deferred | later |\n",
+      "blocker cannot be deferred"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted |  |\n",
+      "needs a Reason"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Declined |  |\n",
+      "needs a Reason"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Deferred |     |\n",
+      "needs a Reason"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | unsure | Accepted |  |\n",
+      "Severity"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Maybe |  |\n",
+      "Decision"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| Looks great | opus | 1 | should | Accepted |  |\n",
+      "not a finding id"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus |\n",
+      "cells"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Decision |\n| --- | --- |\n| S1 | Accepted |\n",
+      "missing: severity"
+    ]
+  ]
+}

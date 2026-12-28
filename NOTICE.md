@@ -40,9 +40,13 @@ The following pull request contributions to `t3dotgg/tstack` (MIT, inbound=outbo
 - Copyright: Copyright (c) David Heinemeier Hansson (`omacom/omarchy`); Copyright (c) 2026 Anton Hvornum (`omacom/omarchy-iso`)
 - Scope: `skills/omarchy-dev/scripts/omarchy-vm` and `skills/omarchy-dev/templates/omarchy-vm.yml` adapt upstream's `test/ci-vm`, `.github/workflows/test.yml`, and `test/vm-image/vm-boot`.
 
+### Executor
+
+The development lint plugin under `scripts/oxlint-plugin-executor` comes from [UsefulSoftwareCo/executor](https://github.com/UsefulSoftwareCo/executor). Copyright (c) 2026 Rhys Sullivan. [MIT license](LICENSE-executor).
+
 ### Methodological references
 
 - `skills/ci-retro/GUIDE.md` summarizes published CI benchmarks from Owen Gretzinger's post *"How I made our CI 20x faster (steal this)"* (Boardy, 2026-10-30) and Linear's *"CI bottleneck reworked"* in original prose.
 - `skills/epic/references/full-auto.md` adapts autonomous-run, hill-climb, fresh-worker, circuit-breaker, pause, and pickup patterns from Lauren Tan's (`poteto`) [cursor/plugins](https://github.com/cursor/plugins) (`pstack`) in original prose.
-- `skills/principles/references/*`, `skills/no-prose/*` and the `proof-pack.py replay` rule adapt patterns from Lauren Tan's [cursor/plugins](https://github.com/cursor/plugins) `pstack` (`principle-*`, `no-prose`, `correct`), MIT, in original prose.
+- `skills/principles/references/*`, `skills/no-prose/*` and the `proof-pack.mjs replay` rule adapt patterns from Lauren Tan's [cursor/plugins](https://github.com/cursor/plugins) `pstack` (`principle-*`, `no-prose`, `correct`), MIT, in original prose.
 - `skills/model-protocol/*` adapts protocol-modeling, three-config safety/liveness/weaker checks, guard flips, twin behavior tests, and `not-checked` epistemic rules from Joel Hooks's [joelhooks/rat-stack](https://github.com/joelhooks/rat-stack) (`model-a-protocol`, `SPEC.md`, MIT) in original prose. It references Aiden Bai's [aidenybai/tla-ts](https://github.com/aidenybai/tla-ts) (MIT), Informal Systems' [quint-co/quint](https://github.com/quint-co/quint) (Apache-2.0), [dearlordylord/quint-connect-ts](https://github.com/dearlordylord/quint-connect-ts) (Apache-2.0), and Matt Carey's [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (MIT).

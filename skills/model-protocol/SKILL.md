@@ -22,7 +22,7 @@ Skip a formal model for a pure fold, a read-only path, or a single atomic write;
 
 ## Tooling
 
-`jstack` stays a pure plugin (skills, rules, hooks, stdlib Python). Model checkers live in the target repository:
+`jstack` stays a pure plugin (skills, rules, hooks, Node). Model checkers live in the target repository:
 
 - **TLA+ with pinned `tla-ts`:** keep specs in plain TLC-compatible TLA+ (`.tla` and `.cfg`). Pin an exact `tla-ts` version in `devDependencies` and run it in a bounded Node child process or CLI (`npx tla-ts -config spec/<Name>.cfg spec/<Name>.tla`).
 - **Quint + `quint-connect-ts`:** for Effect + XState systems, mirror or author the protocol in Quint (`.qnt`) and replay generated traces through typed Effect drivers via `quint-connect-ts` with post-action state comparison enabled.
@@ -40,33 +40,33 @@ See [references/patterns.md](references/patterns.md) for `.cfg` templates, `tla-
    - **Liveness (`.cfg`):** `PROPERTY` under fairness (`WF`/`SF`) and a finite crash/retry budget. Keep every invariant in a safety config too.
    - **Weaker-assumption (`.cfg`):** relax an assumption the store cannot enforce (split writes, commit races). Must **fail** with the exact expected invariant name and a nonempty trace (`trace_len >= 1`). Record the harm and production backstop in `README.md`; for countable work, add a non-blocking balance alarm (`accepted = delivered + pending + erased`).
 5. **Flip every guard.** For every invariant except `TypeOK`, remove or weaken the guard line once (must occur in the spec exactly once) and check that invariant alone to prove it violates by name.
-6. **Pair every flip with a twin test and mutation proof.** Replay the counterexample against real code (for example, pausing two Effect fibers at the read/write seam). Prove the twin catches the bug with `proof-pack.py mutation --file <src> --find <guard> --replace <broken> -- <test cmd>`. Never treat a source-text grep of the guard as proof.
+6. **Pair every flip with a twin test and mutation proof.** Replay the counterexample against real code (for example, pausing two Effect fibers at the read/write seam). Prove the twin catches the bug with `proof-pack.mjs mutation --file <src> --find <guard> --replace <broken> -- <test cmd>`. Never treat a source-text grep of the guard as proof.
 
 ## Anti-verification-theater rules
 
 Classify every checker run as `checked` (`queue_empty: true`, `distinct_states >= min_states` for safety or `>= 1` for liveness), `counterexample` (nonempty trace), or `not-checked` (timeout, cap, error, incomplete).
 
-- **`not-checked` is never a pass** (`scripts/spec-lock.py` fails safety `not-checked`, warns liveness `not-checked` unless `--strict-liveness`, and fails any counterexample).
+- **`not-checked` is never a pass** (`scripts/spec-lock.mjs` fails safety `not-checked`, warns liveness `not-checked` unless `--strict-liveness`, and fails any counterexample).
 - **Bound every claim.** Write "checked at these bounds", never "proved".
-- **Lock specs against `origin/main`.** Run `spec-lock.py` in CI (base-branch policy evaluation).
+- **Lock specs against `origin/main`.** Run `spec-lock.mjs` in CI (base-branch policy evaluation).
 
 ## Base-branch spec lock and CI gate
 
-Run `scripts/spec-lock.py` (stdlib Python) locally and alongside `ci-ok`:
+Run `scripts/spec-lock.mjs` locally and alongside `ci-ok`:
 
 ```sh
-python3 scripts/spec-lock.py lock --base origin/main
-python3 scripts/spec-lock.py check-report spec-report.json --base origin/main
+node scripts/spec-lock.mjs lock --base origin/main
+node scripts/spec-lock.mjs check-report spec-report.json --base origin/main
 ```
 
-Wire it into [prove](../prove/SKILL.md) with `proof-pack.py verify --check-spec-lock origin/main --spec-report spec-report.json`, and install [templates/spec-gate.yml](templates/spec-gate.yml) beside `ci-ok` so CI executes the base branch's own `spec-lock.py`.
+Wire it into [prove](../prove/SKILL.md) with `proof-pack.mjs verify --check-spec-lock origin/main --spec-report spec-report.json`, and install [templates/spec-gate.yml](templates/spec-gate.yml) beside `ci-ok` so CI executes the base branch's own `spec-lock.mjs`.
 
 ## Layer-2 worker
 
-Under an `epic` Orchestrator, model flagged protocols before coding waves (or update specs, twins, and `spec-lock.json` inside your file scope) without starting subagents. Return checked bounds, counterexamples, `spec-lock.py` output, and a verified `proof-pack.py` packet with `mutation` proofs.
+Under an `epic` Orchestrator, model flagged protocols before coding waves (or update specs, twins, and `spec-lock.json` inside your file scope) without starting subagents. Return checked bounds, counterexamples, `spec-lock.mjs` output, and a verified `proof-pack.mjs` packet with `mutation` proofs.
 
 ## Files
 
 - [references/patterns.md](references/patterns.md): `.cfg` shapes, `tla-ts` report schema, `spec-lock.json`, Quint + `quint-connect-ts`, `everystate`, and `mutation` recipes.
 - [templates/spec-gate.yml](templates/spec-gate.yml): reusable base-branch CI gate beside `ci-ok`.
-- `scripts/spec-lock.py`: stdlib Python CLI (`lock`, `check-report`, `self-test`).
+- `scripts/spec-lock.mjs`: Node CLI (`lock`, `check-report`, `self-test`).

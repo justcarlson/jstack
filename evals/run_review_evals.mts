@@ -1,21 +1,41 @@
+import { parse, fail, type Doc } from "../src/cli.mts"
+const decode = (input: string) =>
+  parse<{
+    metadata: Doc
+    target: { model: string; providerInstanceId: string; options: Doc }
+    task: string
+    findings: Doc[]
+    markdown: string
+  }>(input)
 // Run both review contracts from clean, dependency-free copies of the installed skills.
-import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
-const tmp = mkdtempSync(join(tmpdir(), "review-eval-"));
-const repo = join(tmp, "repo");
-const invoke = (cmd: string, ...args: string[]) =>
-  execFileSync(cmd, args, { cwd: repo, encoding: "utf8" });
-const catalog = join(tmp, "catalog.json");
+const tmp = mkdtempSync(join(tmpdir(), "review-eval-"))
+const repo = join(tmp, "repo")
+const invoke = (cmd: string, ...args: string[]) => execFileSync(cmd, args, { cwd: repo, encoding: "utf8" })
+const catalog = join(tmp, "catalog.json")
 const authors: [string, string, string, string[], { id: string; values: unknown[] }[]][] = [
-  ["codex", "gpt-example", "reasoningEffort", ["low", "medium", "high", "xhigh"], [{ id: "serviceTier", values: ["default", "priority"] }]],
-  ["agent", "claude-example", "effort", ["low", "medium", "high"], [{ id: "fastMode", values: [false, true] }]],
+  [
+    "codex",
+    "gpt-example",
+    "reasoningEffort",
+    ["low", "medium", "high", "xhigh"],
+    [{ id: "serviceTier", values: ["default", "priority"] }],
+  ],
+  [
+    "agent",
+    "claude-example",
+    "effort",
+    ["low", "medium", "high"],
+    [{ id: "fastMode", values: [false, true] }],
+  ],
   ["other", "gemini-example", "thought_level", ["low", "medium", "high", "xhigh"], []],
-];
+]
 // Extra models: slashes in IDs, `variant` reasoning and the open-weight families.
 const opencode = {
   providerInstanceId: "opencode",
@@ -34,21 +54,21 @@ const opencode = {
     .map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] }))
     // Live catalogs may omit `options` for a model with nothing to configure.
     .concat([{ id: "vendor/glm-bare" } as never]),
-};
+}
 const providers = [
   ...authors.map(([providerInstanceId, id, key, values, extra]) => ({
     providerInstanceId,
     models: [{ id, options: [{ id: key, values }, ...extra] }],
   })),
   opencode,
-];
+]
 
-type CliResult = { status: number | null; stdout: string; stderr: string };
-type CliRunner = (args: string[], stdinText?: string) => CliResult;
-const runners = new Map<string, CliRunner>();
+type CliResult = { status: number | null; stdout: string; stderr: string }
+type CliRunner = (args: string[], stdinText?: string) => CliResult
+const runners = new Map<string, CliRunner>()
 
 function briefArgs(mode: string, ...extra: string[]) {
-  const reviewer = mode === "sol-loop" ? "codex/gpt-example" : "agent/claude-example";
+  const reviewer = mode === "sol-loop" ? "codex/gpt-example" : "agent/claude-example"
   return [
     "--mode",
     mode,
@@ -69,30 +89,31 @@ function briefArgs(mode: string, ...extra: string[]) {
     "--catalog",
     catalog,
     ...extra,
-  ];
+  ]
 }
 
 function briefSubprocess(mode: string, ...extra: string[]) {
-  const home = join(tmp, mode);
-  const script = join(home, ".codex/skills/prove/scripts/review-context/review-brief.ts");
-  return spawnSync(process.execPath, [script, ...briefArgs(mode, ...extra)], { cwd: repo, encoding: "utf8" });
+  const home = join(tmp, mode)
+  const script = join(home, ".codex/skills/prove/scripts/review-context/review-brief.mjs")
+  return spawnSync(process.execPath, [script, ...briefArgs(mode, ...extra)], { cwd: repo, encoding: "utf8" })
 }
 
 function brief(mode: string, ...extra: string[]) {
-  const run = runners.get(mode);
-  if (!run) throw Error(`Missing runner for ${mode}`);
-  return run(briefArgs(mode, ...extra));
+  const run = runners.get(mode)
+  if (!run) fail(`Missing runner for ${mode}`)
+  return run(briefArgs(mode, ...extra))
 }
 
-const origCwd = process.cwd();
-const pack = resolve("skills/prove/scripts/proof-pack.py");
-const installScript = resolve("scripts/install.py");
-const checkBodyScript = resolve("skills/pr/scripts/check-pr-body.py");
+const origCwd = process.cwd()
+const pack = resolve("skills/prove/scripts/proof-pack.mjs")
+const installScript = resolve("scripts/install.mjs")
+const checkBodyScript = resolve("skills/pr/scripts/check-pr-body.mjs")
 
+// oxlint-disable-next-line executor/no-try-catch-or-throw -- restore cwd and remove synthetic repositories on assertion failure
 try {
-  mkdirSync(repo);
-  writeFileSync(catalog, JSON.stringify({ providers }));
-  invoke("git", "init", "-q", "-b", "main");
+  mkdirSync(repo)
+  writeFileSync(catalog, JSON.stringify({ providers }))
+  invoke("git", "init", "-q", "-b", "main")
   const commit = () =>
     invoke(
       "git",
@@ -104,28 +125,16 @@ try {
       "-qm",
       "demo",
       "--allow-empty",
-    );
-  commit();
-  for (const path of ["one file", "two"]) writeFileSync(join(repo, path), "change\n");
-  invoke("git", "add", "-A");
-  commit();
-  invoke("python3", pack, "init", "--level", "L1", "--task", "demo");
-  invoke(
-    "python3",
-    pack,
-    "run",
-    "--level",
-    "L1",
-    "--label",
-    "demo",
-    "--",
-    "git",
-    "status",
-    "--short",
-  );
+    )
+  commit()
+  for (const path of ["one file", "two"]) writeFileSync(join(repo, path), "change\n")
+  invoke("git", "add", "-A")
+  commit()
+  invoke(process.execPath, pack, "init", "--visibility", "public", "--level", "L1", "--task", "demo")
+  invoke(process.execPath, pack, "run", "--level", "L1", "--label", "demo", "--", "git", "status", "--short")
   for (const mode of ["sol-loop", "council"]) {
     invoke(
-      "python3",
+      process.execPath,
       installScript,
       "--home",
       join(tmp, mode),
@@ -135,38 +144,38 @@ try {
       mode,
       "--client",
       "codex",
-    );
-    const installed = join(tmp, mode, ".codex/skills/prove/scripts/review-context/review-brief.ts");
-    const mod = await import(pathToFileURL(installed).href);
-    runners.set(mode, mod.runCli);
+    )
+    const installed = join(tmp, mode, ".codex/skills/prove/scripts/review-context/review-brief.mjs")
+    const mod = await import(pathToFileURL(installed).href)
+    runners.set(mode, mod.runCli)
     // Real subprocess CLI smoke on each isolated install.
-    const result = briefSubprocess(mode, "--paths", "one file");
-    assert.equal(result.status, 0, result.stderr);
-    const { task, target, metadata } = JSON.parse(result.stdout);
-    assert.equal(metadata.files, 1);
-    assert.equal(target.options[mode === "sol-loop" ? "reasoningEffort" : "effort"], "high");
-    if (mode === "sol-loop") assert.equal(target.options.serviceTier, "default");
-    if (mode === "council") assert.equal(target.options.fastMode, false);
-    const rules = mode === "council" ? ["6/10", "7/10"] : ["VERDICT:", "S1"];
+    const result = briefSubprocess(mode, "--paths", "one file")
+    assert.equal(result.status, 0, result.stderr)
+    const { task, target, metadata } = decode(result.stdout)
+    assert.equal(metadata.files, 1)
+    assert.equal(target.options[mode === "sol-loop" ? "reasoningEffort" : "effort"], "high")
+    if (mode === "sol-loop") assert.equal(target.options.serviceTier, "default")
+    if (mode === "council") assert.equal(target.options.fastMode, false)
+    const rules = mode === "council" ? ["6/10", "7/10"] : ["VERDICT:", "S1"]
     for (const word of [...rules, "test-bar.md", "Scratch:", "Out of scope: UI", "-- 'one file'"])
-      assert(task.includes(word), word);
-    process.chdir(repo);
-    assert.equal(JSON.parse(brief(mode, "--paths", "one file").stdout).metadata.hit, true);
+      assert(task.includes(word), word)
+    process.chdir(repo)
+    assert.equal(decode(brief(mode, "--paths", "one file").stdout).metadata.hit, true)
   }
-  const full = JSON.parse(brief("sol-loop").stdout);
-  assert.equal(full.metadata.hit, false);
-  assert.equal(full.metadata.files, 2);
+  const full = decode(brief("sol-loop").stdout)
+  assert.equal(full.metadata.hit, false)
+  assert.equal(full.metadata.files, 2)
   const pair = (reviewer: string, author: string) =>
-    brief("sol-loop", "--reviewer", reviewer, "--author", author);
-  const deepseek = "opencode/vendor/deepseek-v4-1-flash";
-  const ok = pair(deepseek, "agent/claude-example");
-  assert.equal(ok.status, 0, ok.stderr);
-  const picked = JSON.parse(ok.stdout).target;
+    brief("sol-loop", "--reviewer", reviewer, "--author", author)
+  const deepseek = "opencode/vendor/deepseek-v4-1-flash"
+  const ok = pair(deepseek, "agent/claude-example")
+  assert.equal(ok.status, 0, ok.stderr)
+  const picked = decode(ok.stdout).target
   assert.deepEqual(
     [picked.providerInstanceId, picked.model, picked.options.variant],
     ["opencode", "vendor/deepseek-v4-1-flash", "high"],
-  );
-  assert.equal(pair("agent/claude-example", deepseek).status, 0);
+  )
+  assert.equal(pair("agent/claude-example", deepseek).status, 0)
   for (const id of [
     "opencode/z-ai-glm-5",
     "opencode/vendor/kimi-k2",
@@ -175,107 +184,142 @@ try {
     "opencode/vendor/llama-4",
     "opencode/mistral-large",
   ])
-    assert.equal(pair(id, "agent/claude-example").status, 0, id);
+    assert.equal(pair(id, "agent/claude-example").status, 0, id)
   const rejects: [string, string][] = [
     [deepseek, "opencode/deepseek-v4-pro"],
     ["opencode/z-ai-glm-5", "opencode/zai-org-glm-5"],
     ["opencode/vendor/kimi-k2", "opencode/moonshot-v1"],
     ["opencode/moonshot-v1", "opencode/vendor/kimi-k2"],
     ["opencode/vendor/unknown-model", "agent/claude-example"],
-  ];
+  ]
   for (const [r, a] of rejects) {
-    const bad = pair(r, a);
-    assert.notEqual(bad.status, 0, r + " vs " + a);
-    assert.match(bad.stderr, /different, known model family/);
+    const bad = pair(r, a)
+    assert.notEqual(bad.status, 0, r + " vs " + a)
+    assert.match(bad.stderr, /different, known model family/)
   }
   assert.match(
     pair("opencode/vendor/glm-bare", "agent/claude-example").stderr,
     /does not offer high reasoning/,
-  );
+  )
   // Configurable --effort / --variant levels and unsupported-tier rejection.
   for (const flag of ["--effort", "--variant"]) {
-    const xh = brief("sol-loop", flag, "xhigh");
-    assert.equal(xh.status, 0, xh.stderr);
-    const xhTarget = JSON.parse(xh.stdout).target;
-    assert.equal(xhTarget.options.reasoningEffort, "xhigh");
-    assert.equal(xhTarget.options.serviceTier, "default");
+    const xh = brief("sol-loop", flag, "xhigh")
+    assert.equal(xh.status, 0, xh.stderr)
+    const xhTarget = decode(xh.stdout).target
+    assert.equal(xhTarget.options.reasoningEffort, "xhigh")
+    assert.equal(xhTarget.options.serviceTier, "default")
   }
-  const unsupported = brief("council", "--effort", "xhigh");
-  assert.notEqual(unsupported.status, 0);
-  assert.match(unsupported.stderr, /does not offer xhigh reasoning \(supported: low, medium, high\)/);
-  const conflict = brief("sol-loop", "--effort", "high", "--variant", "xhigh");
-  assert.notEqual(conflict.status, 0);
-  assert.match(conflict.stderr, /conflicting/);
-  assert.notEqual(brief("sol-loop", "--effort", "").status, 0);
-  assert.match(pair("opencode/missing", "agent/claude-example").stderr, /unavailable/);
-  const stray = join(repo, ".proof/unrelated");
-  writeFileSync(stray, "new work");
-  assert.match(brief("sol-loop").stderr, /Uncommitted/);
-  rmSync(stray);
-  commit();
-  assert.match(brief("sol-loop").stderr, /Stale proof/);
-  const pendingTmp = join(repo, ".proof/.tmp-123-pending.log");
-  writeFileSync(pendingTmp, "running");
-  const pendingProof = brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2");
-  rmSync(pendingTmp);
-  assert.equal(pendingProof.status, 0, pendingProof.stderr);
-  const pendingOut = JSON.parse(pendingProof.stdout);
-  for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.py verify before merge"])
-    assert(pendingOut.task.includes(word), word);
-  assert.equal(pendingOut.metadata.files, 2);
-  writeFileSync(stray, "new work");
-  assert.match(brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2").stderr, /Uncommitted/);
-  rmSync(stray);
-  const fakeLedger = join(tmp, "ledger.md");
-  writeFileSync(fakeLedger, "## Review ledger\n");
+  const unsupported = brief("council", "--effort", "xhigh")
+  assert.notEqual(unsupported.status, 0)
+  assert.match(unsupported.stderr, /does not offer xhigh reasoning \(supported: low, medium, high\)/)
+  const conflict = brief("sol-loop", "--effort", "high", "--variant", "xhigh")
+  assert.notEqual(conflict.status, 0)
+  assert.match(conflict.stderr, /conflicting/)
+  assert.notEqual(brief("sol-loop", "--effort", "").status, 0)
+  assert.match(pair("opencode/missing", "agent/claude-example").stderr, /unavailable/)
+  const stray = join(repo, ".proof/unrelated")
+  writeFileSync(stray, "new work")
+  assert.match(brief("sol-loop").stderr, /Uncommitted/)
+  rmSync(stray)
+  commit()
+  assert.match(brief("sol-loop").stderr, /Stale proof/)
+  const pendingTmp = join(repo, ".proof/.tmp-123-pending.log")
+  writeFileSync(pendingTmp, "running")
+  const pendingProof = brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2")
+  rmSync(pendingTmp)
+  assert.equal(pendingProof.status, 0, pendingProof.stderr)
+  const pendingOut = decode(pendingProof.stdout)
+  for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.mjs verify before merge"])
+    assert(pendingOut.task.includes(word), word)
+  assert.equal(pendingOut.metadata.files, 2)
+  writeFileSync(stray, "new work")
+  assert.match(brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2").stderr, /Uncommitted/)
+  rmSync(stray)
+  const fakeLedger = join(tmp, "ledger.md")
+  writeFileSync(fakeLedger, "## Review ledger\n")
   assert.match(
-    brief("sol-loop", "--allow-pending-proof", "--base", "HEAD~2", "--previous", "HEAD~1", "--ledger", fakeLedger).stderr,
+    brief(
+      "sol-loop",
+      "--allow-pending-proof",
+      "--base",
+      "HEAD~2",
+      "--previous",
+      "HEAD~1",
+      "--ledger",
+      fakeLedger,
+    ).stderr,
     /Round 1/,
-  );
+  )
 
   // --parse-review: validate reviewer output against the diff and emit a checkable ledger.
-  mkdirSync(join(repo, "src"));
-  writeFileSync(join(repo, "src/gone.py"), Array.from({ length: 30 }, (_, i) => `old ${i + 1}\n`).join(""));
-  invoke("git", "add", "src");
-  commit();
-  invoke("git", "branch", "-f", "fixture-base", "HEAD");
-  rmSync(join(repo, "src/gone.py"));
-  writeFileSync(join(repo, "src/app.py"), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(""));
-  writeFileSync(join(repo, "src/other.py"), "x\n");
-  invoke("git", "add", "-A", "src");
-  commit();
-  const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.ts");
-  const solRun = runners.get("sol-loop")!;
+  mkdirSync(join(repo, "src"))
+  writeFileSync(join(repo, "src/gone.py"), Array.from({ length: 30 }, (_, i) => `old ${i + 1}\n`).join(""))
+  invoke("git", "add", "src")
+  commit()
+  invoke("git", "branch", "-f", "fixture-base", "HEAD")
+  rmSync(join(repo, "src/gone.py"))
+  writeFileSync(join(repo, "src/app.py"), Array.from({ length: 40 }, (_, i) => `line ${i + 1}\n`).join(""))
+  writeFileSync(join(repo, "src/other.py"), "x\n")
+  invoke("git", "add", "-A", "src")
+  commit()
+  const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.mjs")
+  const solRun = runners.get("sol-loop")!
   const parseSubprocess = (text: string, ...extra: string[]) =>
     spawnSync(
       process.execPath,
-      [script, "--parse-review", "--review-file", "-", "--base", "fixture-base", "--reviewer", "opus", "--round", "1", ...extra],
+      [
+        script,
+        "--parse-review",
+        "--review-file",
+        "-",
+        "--base",
+        "fixture-base",
+        "--reviewer",
+        "opus",
+        "--round",
+        "1",
+        ...extra,
+      ],
       { cwd: repo, encoding: "utf8", input: text },
-    );
+    )
   const parse = (text: string, ...extra: string[]) =>
-    solRun(["--parse-review", "--review-file", "-", "--base", "fixture-base", "--reviewer", "opus", "--round", "1", ...extra], text);
+    solRun(
+      [
+        "--parse-review",
+        "--review-file",
+        "-",
+        "--base",
+        "fixture-base",
+        "--reviewer",
+        "opus",
+        "--round",
+        "1",
+        ...extra,
+      ],
+      text,
+    )
   const bodyCheck = (ledger: string) =>
-    spawnSync("python3", [checkBodyScript, "-"], {
+    spawnSync(process.execPath, [checkBodyScript, "-"], {
       encoding: "utf8",
       input:
         "## Summary\n\nFix.\n\n```\nx\n```\n\n## Evidence\n\n**Before:** a\n\n**After:** b\n\n" +
         "## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** none\n\n" +
         ledger,
-    });
+    })
   // Real subprocess CLI smoke for --parse-review stdin/stdout.
-  const clean = parseSubprocess("All good.\nVERDICT: APPROVE\n");
-  assert.equal(clean.status, 0, clean.stderr);
-  assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/);
-  assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout);
+  const clean = parseSubprocess("All good.\nVERDICT: APPROVE\n")
+  assert.equal(clean.status, 0, clean.stderr)
+  assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/)
+  assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout)
   const found = parseSubprocess(
     "S1 [should] src/app.py:12, claim a | b, fix, repro: pytest -k x -> fail\nVERDICT: CHANGES\n",
     "--decision",
     "S1=Accepted:fixed a | b in abc1234",
-  );
-  assert.equal(found.status, 0, found.stderr);
-  assert.match(found.stdout, /\| S1 \| opus \| 1 \| should \| Accepted \| fixed a \/ b in abc1234 \|/);
-  const checked = bodyCheck(found.stdout);
-  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  )
+  assert.equal(found.status, 0, found.stderr)
+  assert.match(found.stdout, /\| S1 \| opus \| 1 \| should \| Accepted \| fixed a \/ b in abc1234 \|/)
+  const checked = bodyCheck(found.stdout)
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr)
   const linked = parse(
     `S1 [blocker] [app.py:12](${repo}/src/app.py:12), claim, repro: pytest -k s1\n` +
       `F2 [major] [other.py:1](file://${repo}/src/other.py#L1), claim, static-proof: src/other.py:1\n` +
@@ -288,27 +332,35 @@ try {
     "F2=Declined:out of scope",
     "--decision",
     "R3-1=Accepted:patched parser",
-  );
-  assert.equal(linked.status, 0, linked.stderr);
-  const out = JSON.parse(linked.stdout);
+  )
+  assert.equal(linked.status, 0, linked.stderr)
+  const out = decode(linked.stdout)
   assert.deepEqual(
-    out.findings.map((f: any) => [f.id, f.file, f.line, f.decision]),
-    [["S1", "src/app.py", 12, "Accepted"], ["F2", "src/other.py", 1, "Declined"], ["R3-1", "src/app.py", 20, "Accepted"]],
-  );
-  assert.equal(bodyCheck(out.markdown).status, 0, bodyCheck(out.markdown).stdout);
+    out.findings.map((f) => [f.id, f.file, f.line, f.decision]),
+    [
+      ["S1", "src/app.py", 12, "Accepted"],
+      ["F2", "src/other.py", 1, "Declined"],
+      ["R3-1", "src/app.py", 20, "Accepted"],
+    ],
+  )
+  assert.equal(bodyCheck(out.markdown).status, 0, bodyCheck(out.markdown).stdout)
   assert.equal(
-    parse("S1 [should] src/app.py:4, near the hunk, repro: pytest\nVERDICT: CHANGES\n", "--decision", "S1=Accepted:fixed").status,
+    parse(
+      "S1 [should] src/app.py:4, near the hunk, repro: pytest\nVERDICT: CHANGES\n",
+      "--decision",
+      "S1=Accepted:fixed",
+    ).status,
     0,
-  );
+  )
   const refuse = (text: string, pattern: RegExp, ...extra: string[]) => {
-    const r = parse(text, ...extra);
-    assert.equal(r.status, 1, text);
-    assert.match(r.stderr, pattern, text);
-  };
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\n", /Missing a final VERDICT/);
-  refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/);
-  refuse("S1 [nit] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/);
-  refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/);
+    const r = parse(text, ...extra)
+    assert.equal(r.status, 1, text)
+    assert.match(r.stderr, pattern, text)
+  }
+  refuse("S1 [should] src/app.py:12, claim, repro: pytest\n", /Missing a final VERDICT/)
+  refuse("VERDICT: APPROVE\nVERDICT: CHANGES\n", /Conflicting/)
+  refuse("S1 [nit] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[nit\] findings are not allowed/)
+  refuse("S1 [minor] src/app.py:12, style, repro: x\nVERDICT: CHANGES\n", /\[minor\]/)
   for (const badEvidence of [
     "repro: none",
     "repro none",
@@ -342,7 +394,12 @@ try {
     "repro: pytest pending",
     "repro: did not run pytest",
   ]) {
-    refuse(`S1 [should] src/app.py:12, claim, ${badEvidence}\nVERDICT: CHANGES\n`, /repro: none is not allowed/, "--decision", "S1=Accepted:x");
+    refuse(
+      `S1 [should] src/app.py:12, claim, ${badEvidence}\nVERDICT: CHANGES\n`,
+      /repro: none is not allowed/,
+      "--decision",
+      "S1=Accepted:x",
+    )
   }
   for (const okEvidence of [
     "repro: python3 src/app.py -> None (missing key)",
@@ -350,37 +407,93 @@ try {
     "static-proof: `src/app.py:10`",
     "static-proof: `src/app.py:10`.",
   ]) {
-    const okRes = parse(`S1 [should] src/app.py:12, claim, ${okEvidence}\nVERDICT: CHANGES\n`, "--decision", "S1=Accepted:fixed");
-    assert.equal(okRes.status, 0, `${okEvidence}: ${okRes.stderr}`);
+    const okRes = parse(
+      `S1 [should] src/app.py:12, claim, ${okEvidence}\nVERDICT: CHANGES\n`,
+      "--decision",
+      "S1=Accepted:fixed",
+    )
+    assert.equal(okRes.status, 0, `${okEvidence}: ${okRes.stderr}`)
   }
-  refuse("S1 [should] src/app.py:12, claim, static-proof: <file:line>\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, static-proof: <file:line>.\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, no evidence was provided\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n", /missing concrete evidence/, "--decision", "S1=Accepted:x");
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/);
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Accepted");
+  refuse(
+    "S1 [should] src/app.py:12, claim, static-proof: <file:line>\nVERDICT: CHANGES\n",
+    /missing concrete evidence/,
+    "--decision",
+    "S1=Accepted:x",
+  )
+  refuse(
+    "S1 [should] src/app.py:12, claim, static-proof: <file:line>.\nVERDICT: CHANGES\n",
+    /missing concrete evidence/,
+    "--decision",
+    "S1=Accepted:x",
+  )
+  refuse(
+    "S1 [should] src/app.py:12, no evidence was provided\nVERDICT: CHANGES\n",
+    /missing concrete evidence/,
+    "--decision",
+    "S1=Accepted:x",
+  )
+  refuse(
+    "S1 [should] src/app.py:12, claim without evidence\nVERDICT: CHANGES\n",
+    /missing concrete evidence/,
+    "--decision",
+    "S1=Accepted:x",
+  )
+  refuse(
+    "S1 [should] src/app.py:12, claim, static-proof: none\nVERDICT: CHANGES\n",
+    /missing concrete evidence/,
+    "--decision",
+    "S1=Accepted:x",
+  )
+  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /missing explicit decision/)
+  refuse(
+    "S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n",
+    /needs a reason/,
+    "--decision",
+    "S1=Accepted",
+  )
   // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
-  refuse("S1 [should] wrong/dir/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] /etc/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] README.md:1, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/);
-  refuse("S1 [should] src/app.py:99, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:0, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/);
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: APPROVE\n", /APPROVE cannot carry findings/);
-  refuse("VERDICT: CHANGES\n", /needs at least one finding/);
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /unknown finding/, "--decision", "S9=Declined:x");
-  refuse("S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n", /needs a reason/, "--decision", "S1=Declined");
+  refuse("S1 [should] wrong/dir/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/)
+  refuse("S1 [should] /etc/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/)
+  refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/)
+  refuse("S1 [should] README.md:1, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/)
+  refuse("S1 [should] src/app.py:99, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/)
+  refuse("S1 [should] src/app.py:0, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/)
+  refuse(
+    "S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: APPROVE\n",
+    /APPROVE cannot carry findings/,
+  )
+  refuse("VERDICT: CHANGES\n", /needs at least one finding/)
+  refuse(
+    "S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n",
+    /unknown finding/,
+    "--decision",
+    "S9=Declined:x",
+  )
+  refuse(
+    "S1 [should] src/app.py:12, claim, repro: pytest\nVERDICT: CHANGES\n",
+    /needs a reason/,
+    "--decision",
+    "S1=Declined",
+  )
   // A deleted file is grounded in its old lines, not the first few.
-  assert.equal(parse("D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n", "--decision", "D1=Accepted:fixed").status, 0);
+  assert.equal(
+    parse(
+      "D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n",
+      "--decision",
+      "D1=Accepted:fixed",
+    ).status,
+    0,
+  )
   // Quoted examples in code fences are not verdicts or findings.
-  const fenced = parse("Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n");
-  assert.equal(fenced.status, 0, fenced.stderr);
-  assert.match(fenced.stdout, /No findings\./);
+  const fenced = parse(
+    "Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n",
+  )
+  assert.equal(fenced.status, 0, fenced.stderr)
+  assert.match(fenced.stdout, /No findings\./)
   console.log(
     "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files, stale proof and review ledger parsing",
-  );
+  )
 } finally {
-  process.chdir(origCwd);
-  rmSync(tmp, { recursive: true, force: true });
+  process.chdir(origCwd)
+  rmSync(tmp, { recursive: true, force: true })
 }

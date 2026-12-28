@@ -1,7 +1,8 @@
 {
-  "_comment": "Ceilings only ratchet down: delete tests, then run scripts/test-budget.py --write.",
+  "_comment": "Ceilings only ratchet down: delete tests, then run scripts/test-budget.mjs --write.",
   "max_test_source_ratio": 0.28,
   "max_test_loc": 2150,
+  "exclude": ["scripts/oxlint-plugin-executor", "scripts/oxlint-plugin-executor.js"],
   "banned": {
     "source_read": 0,
     "minimum_floor": 0,

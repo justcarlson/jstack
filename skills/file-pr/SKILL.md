@@ -44,7 +44,7 @@ Before submission, check the title, description, quotes, and attachments for
 secrets and private details.
 
 Before filing or editing, including ledger updates, save the body and run
-`pr`'s `scripts/check-pr-body.py <file>` (add `--require-new-tests` for new
+`pr`'s `scripts/check-pr-body.mjs <file>` (add `--require-new-tests` for new
 tests). Fix failures first. CI does not rerun on edits.
 
 If GraphQL quota blocks `gh pr create`, use `gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>` (add `-F draft=true` for drafts). Continue with `babysit-pr` when requested.

@@ -1,6 +1,6 @@
 # Verification surfaces
 
-Recipes for L2 to L4 evidence. Use the rig's lane for a surface first, then the stock tool named here. Attach each result with `proof-pack.py attach --surface NAME`. Surface names match rig lane names: `web`, `auth`, `native_gui`, `vnc`, `video`, `audio`, `vm`, `ssh`.
+Recipes for L2 to L4 evidence. Use the rig's lane for a surface first, then the stock tool named here. Attach each result with `proof-pack.mjs attach --surface NAME`. Surface names match rig lane names: `web`, `auth`, `native_gui`, `vnc`, `video`, `audio`, `vm`, `ssh`.
 
 Every recipe has the same shape: drive the real thing, capture what a user would see or hear, open the capture, then attach it. Do not keep a screenshot you did not look at.
 
@@ -62,20 +62,20 @@ Attach the audio and the transcript, both `--surface audio`.
 ## SSH, remote hosts and VMs (`ssh`, `vm`)
 
 1. Name the target by role. Never put a hostname, tailnet name or address in a packet.
-2. Run the real command on the remote side. Keep argv and output with `proof-pack.py run -- ssh ROLE ...`.
+2. Run the real command on the remote side. Keep argv and output with `proof-pack.mjs run -- ssh ROLE ...`.
 3. For a VM, start from a clean snapshot or image, install the change, run it, and keep the log. Destroy or revert the VM afterward.
 4. Check the exit code and the output. A connection that opens proves nothing about the change.
 5. Do not add keys, edit `known_hosts` or change firewall rules to get in. If access is denied, record `block --class access-denied` and stop.
 
 ## Stateful cores and protocols (`tear`)
 
-Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks. For crash-between-writes, retry, sweep, alarm, or concurrent-writer protocols, follow `model-protocol` first and pair guard flips with twin `proof-pack.py mutation` proofs.
+Use for a stateful core, a protocol or a runtime. Drive it with deterministic simulation, not mocks. For crash-between-writes, retry, sweep, alarm, or concurrent-writer protocols, follow `model-protocol` first and pair guard flips with twin `proof-pack.mjs mutation` proofs.
 
 1. Fake only the network boundary. Keep the clock, scheduler and RNG seeded and under test control. Mock nothing inside the core.
 2. Write the model: a small, obviously correct reference. Generate command sequences and compare the core to the model after each step (property-based and model-based).
 3. On failure, shrink to the smallest failing sequence. Keep the replay token (`tpbt1_...`) from the output.
 4. Re-run with the token and confirm the same failure. Then fix, and re-run it green.
-5. Plant a bug with `proof-pack.py mutation` to prove the suite goes red.
+5. Plant a bug with `proof-pack.mjs mutation` to prove the suite goes red.
 
 Attach: the failing and passing logs as `run` steps, with the token in the label.
 
@@ -86,7 +86,7 @@ A performance claim needs paired measurements. Refuse a PR that states a speedup
 1. Build the base and the head. Alternate fresh launches: base, head, base, head. Never run one side in a batch.
 2. Use the same machine, inputs and load. Warm up first and drop the warm-up runs.
 3. Gate on a paired verdict: Wilcoxon signed-rank on the pairs, plus a confidence interval of the difference. Say "no change" when the interval spans zero.
-4. Record the raw pairs and the verdict with `proof-pack.py run -- <strobe command>`.
+4. Record the raw pairs and the verdict with `proof-pack.mjs run -- <strobe command>`.
 
 ## Local trace debugging (`motel`)
 
@@ -111,4 +111,4 @@ Before you record `block --human-only --class physical`:
 2. Try each one. Log what happened with `--tried LANE=EVIDENCE`.
 3. If the rig has no lane for the surface, log at least two different methods.
 
-`proof-pack.py block` and `verify` enforce lane exhaustion. Non-physical blocks (`captcha`, `anti-bot`, `2fa`, `access-denied`, `approval`) follow `prove`'s stop rules and are never handed to a fallback model.
+`proof-pack.mjs block` and `verify` enforce lane exhaustion. Non-physical blocks (`captcha`, `anti-bot`, `2fa`, `access-denied`, `approval`) follow `prove`'s stop rules and are never handed to a fallback model.

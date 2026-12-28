@@ -15,13 +15,13 @@ When a metric becomes the target, workers learn to game it. The cascade assumes 
 
 ## Gate 0: mechanical rules (~1 s)
 
-`climb.py gate0` runs on the diff before any eval (exit 3 on charter/pin/test tamper or cheat-scanner hits; exit 1 on scope escape or `max_net_loc_per_rung`). The scanner reads added lines only: it is a tripwire, not a proof. Gate 3 backs it up.
+`climb.mjs gate0` runs on the diff before any eval (exit 3 on charter/pin/test tamper or cheat-scanner hits; exit 1 on scope escape or `max_net_loc_per_rung`). The scanner reads added lines only: it is a tripwire, not a proof. Gate 3 backs it up.
 
 ## Gate 3: sealed holdout
 
-The holdout oracle is a second evaluator that workers never see, with files kept uncommitted outside worker worktrees (enforced by `climb.py preflight`).
+The holdout oracle is a second evaluator that workers never see, with files kept uncommitted outside worker worktrees (enforced by `climb.mjs preflight`).
 
-- Run `climb.py holdout --run --dev-delta <d>` every `cadence_keeps` kept rungs and on every graduation candidate (see [charter.md](charter.md) for the holdout command contract). Without a command, pass `--holdout-delta`.
+- Run `climb.mjs holdout --run --dev-delta <d>` every `cadence_keeps` kept rungs and on every graduation candidate (see [charter.md](charter.md) for the holdout command contract). Without a command, pass `--holdout-delta`.
 - On `goodhart_alert` (exit 5), the Orchestrator halts promotion, checkpoints, and wakes Main with `goodhart_alert`.
 
 ## Cross-family critic
@@ -37,4 +37,4 @@ Reply: VERDICT: PASS or FAIL, then up to 5 bullets of verified evidence.
 Report only problems you confirmed in this diff. No style notes.
 ```
 
-A `FAIL` blocks graduation. Run `proof-pack.py verify` last, on the final head.
+A `FAIL` blocks graduation. Run `proof-pack.mjs verify` last, on the final head.

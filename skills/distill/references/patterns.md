@@ -62,7 +62,7 @@ Splitting one 400-line file into twenty 20-line helper files does not simplify a
 - Agents spend extra reads chasing single-use indirection across files.
 - Dead parameters and redundant guards hide at each file boundary.
 
-Cohesive modules where an entire feature flow reads top-to-bottom in one or two files beat micro-file sprawl. Run `scripts/distill-metrics.py compare --fail-on-shell-game` after each pass; if `files` or `tiny_files` rose while `branches` barely fell, inline the helpers back and cut the underlying branches instead.
+Cohesive modules where an entire feature flow reads top-to-bottom in one or two files beat micro-file sprawl. Run `scripts/distill-metrics.mjs compare --fail-on-shell-game` after each pass; if `files` or `tiny_files` rose while `branches` barely fell, inline the helpers back and cut the underlying branches instead.
 
 ## 6. Cutting order
 

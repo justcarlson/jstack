@@ -1,2 +1,6 @@
 * text=auto eol=lf
 *.png binary
+*.mjs linguist-generated=true
+skills/babysit-pr/scripts/pr-wait linguist-generated=true
+skills/ci-retro/scripts/ci-timings linguist-generated=true
+skills/hindsight/scripts/hindsight-discover linguist-generated=true

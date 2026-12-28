@@ -7,7 +7,7 @@ maintenance forever. Default to proof. Add a permanent test only when it
 passes all three gates below.
 
 A red-first repro is proof, not a test. Record it with
-`proof-pack.py run --expect-fail -- <repro>` before the fix, keep the packet,
+`proof-pack.mjs run --expect-fail -- <repro>` before the fix, keep the packet,
 and add nothing to git unless the gates pass.
 
 ## The three gates
@@ -47,9 +47,9 @@ A permanent test must pass every gate.
 - `--minimum` count ratchets: a JUnit or test-count floor. It rewards adding
   tests and blocks deleting dead ones.
 
-`proof-pack.py verify --check-test-bar <base-ref>` flags `--minimum` floors > 1,
+`proof-pack.mjs verify --check-test-bar <base-ref>` flags `--minimum` floors > 1,
 repo-file greps in added test lines, and > 40 net test lines without
-`--test-justification`; `scripts/test-budget.py` also bans `source_read`,
+`--test-justification`; `scripts/test-budget.mjs` also bans `source_read`,
 `minimum_floor`, and `mock_count_only` in `tests/`.
 
 ## Surface bifurcation
@@ -63,7 +63,7 @@ Pick the bar by what the code is.
   (`strobe`).
 - **Stateful cores, protocols and runtimes.** A silent break here costs data or
   a wire contract. Use zero internal mocks and deterministic simulation
-  (`tear`), a planted-bug mutation proof (`proof-pack.py mutation`) so the check
+  (`tear`), a planted-bug mutation proof (`proof-pack.mjs mutation`) so the check
   is shown red on a real fault, and wire conformance cassettes that replay
   recorded protocol traffic.
 
@@ -82,7 +82,7 @@ packet. Never prune on count or ratio alone.
 When a diff adds more than 40 net test lines, record why:
 
 ```sh
-proof-pack.py init --task "..." --test-justification "rejects expired tokens: silent auth bypass"
+proof-pack.mjs init --task "..." --test-justification "rejects expired tokens: silent auth bypass"
 ```
 
 Name the invariant and the gate. `verify --markdown` prints it for review.

@@ -1,0 +1,174 @@
+import { expect } from "@effect/vitest"
+import { symlinkSync } from "node:fs"
+import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
+import { atomic, json, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
+import { response } from "../src/guard.mts"
+import { treeHash } from "../src/tree.mts"
+type Case = [Doc, string, NodeJS.ProcessEnv | null]
+const { block, allow, denySettle, allowSettle, calls } = fixture<{
+  block: string[]
+  allow: string[]
+  denySettle: Case[]
+  allowSettle: Case[]
+  calls: Record<string, [string, Doc]>
+}>("guards")
+function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
+  const cc = response({ tool_name: tool, tool_input: args, cwd: e.HOME }, e)
+  const ag = response({ toolCall: { name: tool === "Bash" ? "run_command" : tool, args }, cwd: e.HOME }, e)
+  expect([Boolean(cc), ag?.decision === "deny"], json([tool, args])).toEqual([deny, deny])
+}
+function fill(x: unknown, a: Doc): unknown {
+  if (typeof x === "string") return x.replace('{"args": "REPLACE"}', JSON.stringify(a))
+  if (Array.isArray(x)) return x.map((v) => fill(v, a))
+  if (typeof x !== "object" || !x) return x
+  return record(x).args === "REPLACE"
+    ? a
+    : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(v, a)]))
+}
+test("both contracts recognize shell wrappers, input files and the actual branch", (d) => {
+  for (const [deny, commands] of [
+    [true, block],
+    [false, allow],
+  ] as const)
+    for (const command of commands) both(deny, env(d), "Bash", { command })
+  for (const [deny, value] of [
+    [true, [{ path: "github.update_repository_ruleset", input: {} }]],
+    [false, { body: "gh api -X POST rulesets" }],
+  ] as const) {
+    atomic(d + "/in", json(value))
+    for (const flag of ["--input-file", "--file"])
+      for (const sep of ["=", " "])
+        both(deny, env(d), "Bash", { command: "executor call " + flag + sep + d + "/in" })
+  }
+  repo(d)
+  both(false, env(d), "Bash", { command: "git push" })
+  git(d, "checkout", "-b", "main")
+  both(true, env(d), "Bash", { command: "git push" })
+})
+test("thread ownership survives every organize wrapper while quoted text is inert", (d) => {
+  for (const [deny, scenarios] of [
+    [true, denySettle],
+    [false, allowSettle],
+  ] as const)
+    for (const [a, thread, vars] of scenarios) {
+      const e = env(d, { T3CODE_THREAD_ID: thread, ...vars })
+      for (const [tool, input] of Object.values(calls)) both(deny, e, tool, record(fill(input, a)))
+    }
+  const content = 'Never call t3_thread_organize with {"action":"settle"}'
+  both(false, env(d), "Write", { file_path: "n.md", content })
+  both(false, env(d), "Bash", { command: "echo acp-mcp-call t3_thread_organize '" + content + "'" })
+})
+test("only an active, private, coordinator-bound lease with matching target can authorize delegation", (d) => {
+  const id = "coordinator",
+    target = {
+      providerInstanceId: "opencode",
+      model: "venice-gateway/swarm-fast",
+      options: { variant: "low" },
+    }
+  const path = d + "/jstack/wave/state.json",
+    vars = { JSTACK_WAVE_STATE: path, T3CODE_THREAD_ID: id }
+  const check = (deny = true, extra: NodeJS.ProcessEnv = {}) =>
+    both(deny, env(d, { ...vars, ...extra }), "mcp__t3-code__delegate_task", { task: "x", target })
+  const write = (mods: Doc, mode = 0o600) =>
+    atomic(
+      path,
+      json({
+        schema: "jstack.wave-state/1",
+        leases: {
+          l1: {
+            schema: "jstack.wave-lease/1",
+            lease_id: "l1",
+            run_id: "r1",
+            wave_id: "w1",
+            seat_id: "s1",
+            task_id: "t1",
+            nonce: "n1",
+            coordinator_id: id,
+            target,
+            status: "active",
+            fenced: false,
+            expires_at: "2099-01-01T00:00:00Z",
+            ...mods,
+          },
+        },
+      }),
+      mode,
+    )
+  check()
+  for (const change of [
+    { fenced: true },
+    { status: "closed" },
+    { coordinator_id: "other" },
+    { expires_at: "2020-01-01T00:00:00Z" },
+    { target: { ...target, model: "other" } },
+    { target: { ...target, options: { variant: "high" } } },
+  ]) {
+    write(change)
+    check()
+  }
+  write({}, 0o644)
+  check()
+  write({})
+  check(false)
+  check(false, { XDG_STATE_HOME: d, JSTACK_WAVE_STATE: undefined })
+  for (const T3CODE_THREAD_ID of [undefined, " "]) check(true, { T3CODE_THREAD_ID })
+  symlinkSync(path, d + "/link")
+  check(true, { JSTACK_WAVE_STATE: d + "/link" })
+  check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
+})
+test("stop only challenges unverified work once and malformed inputs fail open", (d) => {
+  const stop = "hooks/stop-proof-guard.mjs",
+    pre = "hooks/pre-tool-guard.mjs"
+  for (const raw of ["", "not json", "[]", "null", '{"toolCall":5}'])
+    for (const hook of [pre, stop]) expect(ok(cli(d, hook, [], raw))).not.toMatch(/deny|block/)
+  expect(
+    ok(cli(d, pre, [], json({ tool_name: "Bash", tool_input: { command: "gh auth token" } }))),
+  ).toContain("deny")
+  repo(d)
+  const file = d + "/.proof/pack.json",
+    ag = { workspacePaths: [d], conversationId: "c" },
+    cc = { cwd: d, session_id: "s" }
+  const verdict = (p: Doc, extra: NodeJS.ProcessEnv = {}) =>
+    str(record(parse(ok(cli(d, stop, [], json(p), extra)) || "{}")).decision)
+  expect(verdict(cc)).toBe("")
+  for (const data of ["{", json({ verified_head_sha: "0".repeat(40) })]) {
+    atomic(file, data)
+    expect(verdict(ag)).toBe("continue")
+    expect(verdict(cc)).toBe("block")
+  }
+  expect(verdict({ ...cc, stop_hook_active: true })).toBe("")
+  expect(verdict({ ...ag, terminationReason: "MAX_TURNS" })).toBe("allow")
+  expect(verdict(ag, { JSTACK_HUMAN_BREAK_GLASS: "1" })).toBe("allow")
+  atomic(file, json({ verified_head_sha: git(d, "rev-parse", "HEAD"), verified_tree_hash: treeHash(d) }))
+  expect(verdict(ag)).toBe("allow")
+  atomic(d + "/app.mts", "changed")
+  expect(verdict(cc)).toBe("block")
+  for (const branch of ["main", "master"]) {
+    git(d, "checkout", "-b", branch)
+    expect(verdict(ag)).toBe("allow")
+  }
+})
+test("competing hook processes spend the final worker reservation once", (d) => {
+  const worker = "thread:delegated-task:race",
+    path = d + "/.cache/jstack/worker-guard/" + sha(worker)
+  atomic(path, "T".repeat(299))
+  const payload = json({ tool_name: "Bash", tool_input: { command: "echo hi" } })
+  atomic(d + "/event", payload)
+  ok(
+    proc(
+      [
+        "sh",
+        "-ec",
+        'for i in 1 2 3 4; do "$@" <event >"out$i" & done; wait',
+        "test",
+        process.execPath,
+        root + "/hooks/pre-tool-guard.mjs",
+      ],
+      d,
+      { env: env(d, { T3CODE_THREAD_ID: worker }) },
+    ),
+  )
+  const replies = [1, 2, 3, 4].map((i) => read(d + "/out" + i))
+  expect(replies.filter((s) => s.includes("Worker limit reached"))).toHaveLength(3)
+  expect(read(path)).toBe("T".repeat(300))
+})

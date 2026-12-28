@@ -34,7 +34,7 @@ Use this template for writing the PR body:
 
 ## Files
 
-- `scripts/check-pr-body.py`: canonical body and `## Review ledger` check (`check-pr-body.py <file>` or `-` / `$PR_BODY`; add `--require-new-tests` when adding net test lines).
+- `scripts/check-pr-body.mjs`: canonical body and `## Review ledger` check (`check-pr-body.mjs <file>` or `-` / `$PR_BODY`; add `--require-new-tests` when adding net test lines).
 - `templates/pr-body.yml`: optional CI workflow for `.github/workflows/pr-body.yml`.
 
 ## Sections
@@ -166,7 +166,7 @@ Concrete evidence that the change works. Show a before and after.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
-When a `prove` packet exists, upload attached screenshots or media with the rig's configured media uploader, link them under `**Before:**` / `**After:**`, then paste `proof-pack.py verify --markdown` below them (`### Proof packet` nests inside `## Evidence`). Keep the three level-2 headings above exactly; `scripts/check-pr-body.py` checks them.
+When a `prove` packet exists, upload attached screenshots or media with the rig's configured media uploader, link them under `**Before:**` / `**After:**`, then paste `proof-pack.mjs verify --markdown` below them (`### Proof packet` nests inside `## Evidence`). Keep the three level-2 headings above exactly; `scripts/check-pr-body.mjs` checks them.
 
 Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
 
@@ -178,7 +178,7 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 ### Review ledger
 
-Optional on low-risk PRs that skip local model review. Required after `sol-loop` or `council` (validated by `scripts/check-pr-body.py`): add `## Review ledger` after Merge Danger with no `###` inside it, one row per finding (or `No findings.` for a clean single-round review):
+Optional on low-risk PRs that skip local model review. Required after `sol-loop` or `council` (validated by `scripts/check-pr-body.mjs`): add `## Review ledger` after Merge Danger with no `###` inside it, one row per finding (or `No findings.` for a clean single-round review):
 
 ```markdown
 ## Review ledger
@@ -189,5 +189,5 @@ Optional on low-risk PRs that skip local model review. Required after `sol-loop`
 | S2 | reviewer | 1 | nit | Declined | style only, no bug |
 ```
 
-- `Severity` is yours after verifying the finding (`blocker`, `major`, `should`, `minor`, `nit`). Follow `sol-loop` triage; `check-pr-body.py` enforces columns, `Reason` on every row, `minor`/`nit` decline, and single-round `No findings.`.
+- `Severity` is yours after verifying the finding (`blocker`, `major`, `should`, `minor`, `nit`). Follow `sol-loop` triage; `check-pr-body.mjs` enforces columns, `Reason` on every row, `minor`/`nit` decline, and single-round `No findings.`.
 - Add a domain-invariant checklist to the body when the repo keeps one.

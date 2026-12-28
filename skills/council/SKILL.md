@@ -15,7 +15,7 @@ Give each reviewer the same task and independent checkout access using the [brie
 
 For code review, ask each delegate for a `/10` score and verified `[blocker]`/`[should]` bugs only (the brief builder injects evidence rules and score caps: `<= 6/10` for missing/stale/mocked proof, `<= 7/10` for test-bar failures; no findings is valid). Each fresh pass is one round with new delegates and no prior findings attached.
 
-Follow `sol-loop`'s canonical decline-by-default triage and ledger rules (cap: 3 rounds; run `check-pr-body.py` before any `gh pr edit`).
+Follow `sol-loop`'s canonical decline-by-default triage and ledger rules (cap: 3 rounds; run `check-pr-body.mjs` before any `gh pr edit`).
 
 If the work ends in a PR, place this section before the closing model line (edit the PR body; never post a comment). With no PR, include it in the final reply only:
 

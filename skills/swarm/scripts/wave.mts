@@ -1,0 +1,338 @@
+import { Result, Match } from "effect"
+import { homedir } from "node:os"
+import { randomBytes } from "node:crypto"
+import { join } from "node:path"
+import {
+  args,
+  atomic,
+  compact,
+  describe,
+  ensure,
+  json,
+  load,
+  output,
+  parse,
+  run,
+  stat,
+  str,
+  temporary,
+  type Options,
+  type Doc,
+} from "../../../src/cli.mts"
+import { locked } from "../../../src/lock.mts"
+import { profiles, trip } from "../../../src/wave-policy.mts"
+import { amount, day, dec, time, iso, usd } from "../../../src/money.mts"
+import { policy, quota, reserve, totals, type State, type Pool, type Lease } from "../../../src/quota.mts"
+import { gate } from "../../../src/gate.mts"
+const pools: Pool[] = ["metered", "gemini", "claude"]
+const stateSchema = "jstack.wave-state/1"
+const breaker = () => ({
+  circuit_open: false,
+  circuit_reason: null,
+  circuit_opened_at: null,
+  transient_errors: [],
+})
+const fresh = (): State => ({
+  schema: stateSchema,
+  leases: {},
+  idempotency: {},
+  ledger: [],
+  claude_starts: [],
+  breakers: { claude: breaker(), gemini: breaker(), metered: breaker() },
+})
+type Reply = { ok: boolean; code?: number; lease?: Lease } & Doc
+type Action = { _tag: "Status" } | { _tag: "Close" } | { _tag: "Admit" }
+function update(a: Options, state: State, now: bigint, action: Action): Reply {
+  const stamp = iso(now),
+    fenced: string[] = [],
+    leases = Object.values(state.leases)
+  for (const l of leases)
+    if (l.status === "active" && time(l.expires_at) <= now) {
+      Object.assign(l, { status: "expired", fenced: true, fenced_at: stamp })
+      fenced.push(l.lease_id)
+    }
+  const status = (): Reply => {
+    const counts: Record<string, number> = Object.create(null)
+    for (const l of leases) counts[l.status] = (counts[l.status] ?? 0) + 1
+    const pool = pools.find((p) => state.breakers[p].circuit_open)
+    return {
+      ok: true,
+      fenced,
+      counts,
+      metered_24h_committed_usd: usd(totals(state, now, "").daily),
+      claude_24h_starts: state.claude_starts.filter((x) => time(x.started_at) > now - day).length,
+      breakers: state.breakers,
+      circuit_open: !!pool,
+      circuit_reason: pool ? pool + ": " + state.breakers[pool].circuit_reason : null,
+    }
+  }
+  function close(): Reply {
+    const id = a.need("lease-id"),
+      lease = state.leases[id],
+      status = a.get("status", "closed")
+    ensure(Object.hasOwn(state.leases, id) && lease, "unknown lease " + id, 2)
+    ensure(["failed", "timeout", "cancelled", "closed"].includes(status), "invalid status", 2)
+    if (!["active", "expired"].includes(lease.status))
+      return { ok: true, fenced, lease, already_closed: true }
+    const measured = a.has("measured-usd") ? dec(a.need("measured-usd")) : undefined
+    ensure(!measured || measured.n >= 0n, "measured-usd cannot be negative", 2)
+    const cold = BigInt(lease.cold_reserve_micro_cents),
+      charge = measured?.ceil() ?? cold,
+      retain = !measured || (status === "timeout" && charge < cold)
+    const settled = retain ? cold : charge,
+      pool = lease.pool,
+      b = state.breakers[pool]
+    Object.assign(lease, {
+      status,
+      fenced: true,
+      closed_at: stamp,
+      settled_micro_cents: amount(settled),
+      settled_usd: usd(settled),
+    })
+    for (const e of state.ledger)
+      if (e.lease_id === id)
+        Object.assign(e, {
+          amount_mc: amount(settled),
+          settled: true,
+          reconciled_at: stamp,
+          closed_at: stamp,
+        })
+    const error = a.get("error-class")
+    ensure(!error || trip.includes(error) || error === "transient", "invalid error class", 2)
+    let reason = charge > cold ? "spend_overrun" : ""
+    if (trip.includes(error)) reason = error
+    if (error === "transient") {
+      b.transient_errors = [...b.transient_errors.filter((t) => time(t) > now - 30000000n), stamp]
+      if (b.transient_errors.length >= 3) reason = "3_transient_in_30s"
+    }
+    if (reason) Object.assign(b, { circuit_open: true, circuit_reason: reason, circuit_opened_at: stamp })
+    return {
+      ok: true,
+      fenced,
+      lease,
+      pool,
+      retained_cold_ceiling: retain && cold > 0n,
+      circuit_open: b.circuit_open,
+      circuit_reason: b.circuit_reason,
+    }
+  }
+  function admit(): Reply {
+    const profile = a.get("profile") || null,
+      pool = a.need("pool") as Pool
+    ensure(
+      pools.includes(pool) && (!profile || Object.hasOwn(profiles, profile)),
+      "invalid pool or profile",
+      2,
+    )
+    const preset = profile ? profiles[profile as keyof typeof profiles] : undefined
+    if (preset && !preset.allowed_pools.includes(pool))
+      return { ok: false, reason: `pool ${pool} is disallowed for profile ${profile}`, profile, pool }
+    const p = policy(a),
+      coordinator_id = a.get("coordinator-id", process.env.T3CODE_THREAD_ID).trim(),
+      options = parse(a.get("options", "{}"))
+    ensure(coordinator_id, "--coordinator-id or T3CODE_THREAD_ID is required", 2)
+    ensure(
+      options && typeof options === "object" && !Array.isArray(options),
+      "--options must be a JSON object",
+      2,
+    )
+    const kind = a.get("kind", preset?.kind ?? "reader"),
+      isolation = a.get("isolation", preset?.isolation ?? "shared")
+    ensure(
+      !preset || (kind === preset.kind && isolation === preset.isolation),
+      "kind or isolation conflicts with profile " + profile,
+      2,
+    )
+    ensure(
+      ["writer", "reader", "judge"].includes(kind) && ["shared", "worktree"].includes(isolation),
+      "invalid kind or isolation",
+      2,
+    )
+    const ttl_seconds = a.num("ttl-seconds", preset?.ttl_seconds ?? p.metered.default_lease_ttl_seconds),
+      max_requests = a.num("max-requests", preset?.max_requests ?? p.metered.default_max_requests)
+    ensure(
+      [ttl_seconds, max_requests].every((x) => Number.isSafeInteger(x) && x > 0),
+      "--ttl-seconds and --max-requests must be positive",
+      2,
+    )
+    const run_id = a.need("run-id"),
+      lane = preset?.lane ?? null,
+      key = a.get("idempotency-key")
+    const target = { providerInstanceId: a.need("provider"), model: a.need("model"), options }
+    const price =
+        pool === "metered" || a.has("cold-reserve-usd") ? reserve(a, p.metered, max_requests) : null,
+      cold = pool === "metered" ? price! : 0n
+    const common = {
+      pool,
+      kind,
+      run_id,
+      wave_id: a.need("wave-id"),
+      coordinator_id,
+      task_id: a.need("task-id"),
+      target,
+      isolation,
+      max_requests,
+    }
+    const sig = {
+      ...common,
+      seat_id: a.get("seat-id") || null,
+      ttl_seconds,
+      cold_reserve_usd: price ? usd(price) : null,
+      uncertainty_usd: pool === "metered" ? usd(dec(p.metered.uncertainty_usd).ceil()) : null,
+      ...(profile ? { profile, lane } : {}),
+    }
+    const existing = key && Object.hasOwn(state.idempotency, key) && state.idempotency[key]
+    if (existing) {
+      if (compact(existing.sig) !== compact(sig))
+        return {
+          ok: false,
+          code: 2,
+          error: "idempotency key reused with different request parameters",
+          fenced,
+        }
+      const lease = state.leases[existing.lease_id]
+      if (!lease || lease.status !== "active" || lease.fenced)
+        return { ok: false, error: "idempotency key refers to inactive lease", fenced }
+      return { ok: true, idempotent_replay: true, fenced, lease }
+    }
+    const active = leases.filter((x) => x.status === "active")
+    if (active.length >= p.max_live_total) return { ok: false, reason: "max_live_total reached", fenced }
+    if (kind === "writer") {
+      if (isolation !== "worktree") return { ok: false, reason: "writers require worktree isolation", fenced }
+      if (pool === "metered") return { ok: false, reason: "metered writers are disallowed", fenced }
+      const cap = Math.min(
+        p.max_live_writers,
+        preset && "max_writers" in preset ? Number(preset.max_writers) : Infinity,
+      )
+      if (active.filter((x) => x.kind === "writer").length >= cap)
+        return { ok: false, reason: "max_live_writers reached", fenced }
+    }
+    const verdict = Result.try(() =>
+      quota(a, state, p, pool, now, active.filter((x) => x.pool === pool).length, cold),
+    )
+    if (Result.isFailure(verdict)) return { ok: false, reason: describe(verdict.failure), pool, fenced }
+    const detail = verdict.success
+    if (detail.reason) return { ok: false, ...detail, pool, fenced }
+    const lease_id = "lease-" + randomBytes(8).toString("hex"),
+      snapshot = detail.snapshot_observed_at ? { snapshot_observed_at: str(detail.snapshot_observed_at) } : {}
+    const lease: Lease = {
+      ...common,
+      schema: "jstack.wave-lease/1",
+      lease_id,
+      seat_id: sig.seat_id ?? "seat-" + (leases.length + 1),
+      profile,
+      lane,
+      cold_reserve_usd: usd(cold),
+      cold_reserve_micro_cents: amount(cold),
+      issued_at: stamp,
+      expires_at: iso(now + BigInt(ttl_seconds) * 1000000n),
+      nonce: randomBytes(12).toString("hex"),
+      idempotency_key: key || null,
+      status: "active",
+      fenced: false,
+      ...snapshot,
+    }
+    state.leases[lease_id] = lease
+    if (key) Object.defineProperty(state.idempotency, key, { value: { lease_id, sig }, enumerable: true })
+    if (pool === "metered")
+      state.ledger.push({
+        lease_id,
+        run_id,
+        pool,
+        committed_at: stamp,
+        issued_at: stamp,
+        amount_mc: amount(cold),
+        settled: false,
+        ...snapshot,
+      })
+    if (pool === "claude") state.claude_starts.push({ lease_id, run_id, started_at: stamp })
+    return { ok: true, pool, fenced, lease, ...detail }
+  }
+  return Match.value(action).pipe(
+    Match.tag("Status", status),
+    Match.tag("Close", close),
+    Match.tag("Admit", admit),
+    Match.exhaustive,
+  )
+}
+function main(argv: string[]): Reply {
+  const a = args(
+    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees",
+    "allow-claude disjoint help",
+    argv,
+  )
+  const cmd = a.pos[0],
+    statePath = a.get(
+      "state",
+      process.env.JSTACK_WAVE_STATE?.trim() ||
+        join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "jstack/wave/state.json"),
+    )
+  if (a.has("help"))
+    return { ok: true, commands: ["profiles", "admit", "close", "status", "gate", "select", "self-test"] }
+  if (cmd === "profiles") return { ok: true, profiles }
+  if (cmd === "gate" || cmd === "select")
+    return gate(
+      a,
+      a.has("state") || process.env.JSTACK_WAVE_STATE || (cmd === "select" && stat(statePath))
+        ? statePath
+        : "",
+    )
+  if (cmd === "self-test")
+    return temporary((tmp) => {
+      const common = ["--state", join(tmp, "state"), "--now", "2026-03-01T00:00:00Z"]
+      const params = [
+        "admit",
+        ...common,
+        "--pool",
+        "claude",
+        "--allow-claude",
+        "--profile",
+        "epic-code",
+        "--coordinator-id",
+        "a",
+        "--task-id",
+        "t",
+        "--run-id",
+        "r",
+        "--wave-id",
+        "w",
+        "--provider",
+        "p",
+        "--model",
+        "m",
+        "--idempotency-key",
+        "k",
+      ]
+      const first = main(params)
+      ensure(first.lease && main(params).idempotent_replay, "idempotency failed")
+      const closed = main(["close", ...common, "--lease-id", first.lease.lease_id, "--error-class", "429"])
+      ensure(closed.circuit_open && !main(params).ok, "fencing failed")
+      return { ok: true }
+    })
+  ensure(cmd === "status" || cmd === "admit" || cmd === "close", "invalid command", 2)
+  const reply = locked(statePath + ".lock", () => {
+    const state = stat(statePath) ? load<State>(statePath) : fresh()
+    ensure(state.schema === stateSchema, "state file has unexpected schema", 2)
+    if (!state.breakers) {
+      state.breakers = fresh().breakers
+      const legacy = load(statePath)
+      for (const k of Object.keys(breaker()))
+        if (k in legacy) Object.assign(state.breakers.metered, { [k]: legacy[k] })
+    }
+    const reply = update(a, state, time(a.get("now", new Date().toISOString())), {
+      _tag: cmd === "status" ? "Status" : cmd === "close" ? "Close" : "Admit",
+    })
+    atomic(statePath, json(state))
+    return reply
+  })
+  if (reply.lease && a.has("ticket-out")) atomic(a.need("ticket-out"), json(reply.lease))
+  return reply
+}
+run(() => {
+  const result = Result.try(() => main(process.argv.slice(2)))
+  const reply: Reply = Result.isSuccess(result)
+    ? result.success
+    : { ok: false, code: 2, error: describe(result.failure) }
+  output(reply)
+  return reply.ok ? 0 : (reply.code ?? 3)
+})

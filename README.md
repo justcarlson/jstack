@@ -38,7 +38,7 @@ The installer stages one rendered bundle (skills with your rig filled in, manife
 | `codex` | Skill links in `$CODEX_HOME/skills` (default `~/.codex/skills`) | `$CODEX_HOME` or `~/.codex` |
 | `opencode` | Skill links in `$XDG_CONFIG_HOME/opencode/skills` (default `~/.config/opencode/skills`) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
 
-Installing the plugin removes the old per-skill links jstack made in `~/.claude/skills` and `~/.gemini/config/skills`, so no skill loads twice. A skill folder jstack did not make is left alone and `--check` names it as a conflict. `--only`, `--no-deps` and `--mode copy` apply to Codex and OpenCode: `--only` adds the sibling skills a skill calls, so `--only full-send` also installs `prove`, `sol-loop`, `file-pr`, `babysit-pr`, `leaving-pr-comments` and `pr`. The installer needs only Python 3 and puts nothing on your `$PATH`.
+Installing the plugin removes the old per-skill links jstack made in `~/.claude/skills` and `~/.gemini/config/skills`, so no skill loads twice. A skill folder jstack did not make is left alone and `--check` names it as a conflict. `--only`, `--no-deps` and `--mode copy` apply to Codex and OpenCode: `--only` adds the sibling skills a skill calls, so `--only full-send` also installs `prove`, `sol-loop`, `file-pr`, `babysit-pr`, `leaving-pr-comments` and `pr`. The installer needs Node 24.22+ and puts nothing on your `$PATH`.
 
 As a plugin:
 
@@ -57,10 +57,10 @@ codex plugin add jstack@jstack
 
 ## Guard hooks
 
-The plugin ships two stdlib Python hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error. jstack is a pure plugin: skills, rules, hooks and Python scripts. There is no app, server, TUI or Bun workspace.
+The plugin ships two Node hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error. jstack is a pure plugin: skills, rules, hooks and Node scripts. There is no app, server, TUI or Bun workspace.
 
-- `hooks/pre-tool-guard.py` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.py verify`, `check-pr-body.py`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
-- `hooks/stop-proof-guard.py` blocks a stop on a feature branch when `.proof/pack.json` records a `head_sha` that is not `HEAD`. Run `proof-pack.py verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
+- `hooks/pre-tool-guard.mjs` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.mjs verify`, `check-pr-body.mjs`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
+- `hooks/stop-proof-guard.mjs` blocks a stop on a feature branch when the packet lacks a verified stamp for the current head or the tracked tree has changed since verification. Run `proof-pack.mjs verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
 
 For T3 delegates and subagents, the plugin denies the next tool after 300 allowed calls. Claude Code also stops tools after the third `PostCompact` event. Each child thread has its own counter under `$XDG_CACHE_HOME/jstack/worker-guard` (default `~/.cache/jstack/worker-guard`). The cache stores only event markers under a hashed thread ID. For clients without hooks, use the [swarm check](skills/swarm/references/orchestrator.md#wave-admission-leases-and-deterministic-gate-wavepy) with reported totals.
 
@@ -68,7 +68,7 @@ For T3 delegates and subagents, the plugin denies the next tool after 300 allowe
 
 ## Skills
 
-Main holds intent and taste. In `epic`, `swarm` and `hill-climb`, one `swarm_orchestrator` (fallback `lead`) runs Two-Lane swarms via `wave.py`: Lane A read-only scour/refutation and Lane B `<=4` isolated worktree writers (0 metered), verified by deterministic gates and a separate merge model.
+Main holds intent and taste. In `epic`, `swarm` and `hill-climb`, one `swarm_orchestrator` (fallback `lead`) runs Two-Lane swarms via `wave.mjs`: Lane A read-only scour/refutation and Lane B `<=4` isolated worktree writers (0 metered), verified by deterministic gates and a separate merge model.
 
 ### Layer 0: Main (intent and taste)
 
@@ -143,30 +143,37 @@ Paste this into your agent to do it all:
 ```text
 Install jstack from github.com/justcarlson/jstack with ./install.sh.
 Run the jstack-setup skill: inventory my tools, show the table, ask once, write ~/.config/jstack/rig.json.
-Run ./install.sh --reconcile, then ./install.sh --check and jstack-rig.py check until both pass.
+Run ./install.sh --reconcile, then ./install.sh --check and jstack-rig.mjs check until both pass.
 Then run hindsight-setup. Keep secrets and private hostnames out of any repo.
 ```
 
 ## Development
 
+Edit the Effect TypeScript entry points (`.mts`) and shared modules in `src/`. Run `pnpm run build` and commit the regenerated executables alongside the source. Rolldown embeds runtime dependencies into each command. The three existing names `pr-wait`, `ci-timings` and `hindsight-discover` remain directly executable. Installed skills, hooks and the [installer API](docs/installer.md) need only Node 24.22+ and the tools used by each command. Development uses the pinned pnpm toolchain. See the [protocol checks](spec/README.md) for model bounds and mutation tests.
+
 ```sh
-python3 scripts/validate_skills.py        # frontmatter, links, manifests, size budget
-python3 scripts/check_privacy.py --all    # secret files and private markers in tree and history
-python3 scripts/test-budget.py            # test lines, test:source ratio and banned test patterns
-python3 scripts/ci-benchmark.py --repos . # CI and test scorecard
-python3 evals/run_epic_evals.py --self-test  # offline epic behavior evals
-python3 evals/run_hill_climb_evals.py --self-test  # offline check of the 8 hill-climb behavior evals
-python3 skills/hill-climb/scripts/climb.py self-test  # black-box check of the climb engine
-python3 skills/distill/scripts/distill-metrics.py self-test  # black-box check of distill metrics
-python3 skills/model-protocol/scripts/spec-lock.py self-test  # base-branch spec lock and report checks
-uv run --with pytest --with pyyaml pytest -q tests/
+pnpm install --frozen-lockfile
+pnpm run build:check
+pnpm run check
+pnpm run spec
+pnpm run smoke
+node scripts/validate-skills.mjs        # frontmatter, links, manifests, size budget
+node scripts/check-privacy.mjs --all    # secret files and private markers in tree and history
+node scripts/test-budget.mjs            # test lines, test:source ratio and banned test patterns
+node scripts/ci-benchmark.mjs --repos . # CI and test scorecard
+node evals/run_epic_evals.mjs --self-test  # offline epic behavior evals
+node evals/run_hill_climb_evals.mjs --self-test  # offline check of the 8 hill-climb behavior evals
+node skills/hill-climb/scripts/climb.mjs self-test  # black-box check of the climb engine
+node skills/distill/scripts/distill-metrics.mjs self-test  # black-box check of distill metrics
+node skills/model-protocol/scripts/spec-lock.mjs self-test  # base-branch spec lock and report checks
+pnpm test
 ```
 
 The [epic behavioral evals](evals/README.md) grade the `epic` layers by tool-call trajectory. CI runs only their offline self-test.
 
-`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. `caps.total_description_bytes` ratchets the sum of all descriptions the same way, since every client loads them. After you shrink one, run `python3 scripts/validate_skills.py --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `python3 scripts/test-budget.py --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
+`size-budget.json` caps each skill at 250 bytes of description and 6,144 bytes of body. Skills already over a cap keep their current size as a ceiling that can only go down. `caps.total_description_bytes` ratchets the sum of all descriptions the same way, since every client loads them. After you shrink one, run `node scripts/validate-skills.mjs --write-budget`. `test-budget.json` caps test lines, the test:source ratio and banned test patterns the same way: delete tests, then run `node scripts/test-budget.mjs --write`. `prove`'s `references/test-bar.md` says which tests earn a place.
 
-CI runs these checks with gitleaks, shellcheck, actionlint, ruff and the skills CLI. One `ci-ok` job gates the merge. A weekly job checks links.
+CI runs these checks with gitleaks, shellcheck, actionlint, tsrs, oxlint, oxfmt and the skills CLI. One `ci-ok` job gates the merge. A weekly job checks links.
 
 ## Related public skill repos
 

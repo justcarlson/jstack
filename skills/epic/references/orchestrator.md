@@ -15,7 +15,7 @@ As `swarm_orchestrator` (fallback `lead`), use [Roles](../SKILL.md#roles) first,
 
 ## State and merges
 
-Keep tasks, decisions and progress in the living plan (Stage 2 layout). For a single wave it suffices; multi-wave parallel work uses `skills/epic/scripts/epic-state.py` (`add-task`, `checkpoint`, `check-ready`) with `.epic/state.json` to prevent collisions and gate merges.
+Keep tasks, decisions and progress in the living plan (Stage 2 layout). For a single wave it suffices; multi-wave parallel work uses `skills/epic/scripts/epic-state.mjs` (`add-task`, `checkpoint`, `check-ready`) with `.epic/state.json` to prevent collisions and gate merges.
 
 Export `JSTACK_ALLOWED_GLOBS` (comma-separated) to enforce each worker's scope. Workers return targeted results and artifacts. A worker delivering the integrated PR can supply its verified packet.
 
@@ -39,7 +39,7 @@ Never wake Main on progress, a worker exit or a pending check.
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Fan out read-only Lane A scouts via `wave.py admit --profile epic-scout`, then run `refutation` on load-bearing claims per [swarm](../../swarm/references/orchestrator.md). No worktrees in Stage 1. Run `council` only on explicit request.
+2. Fan out read-only Lane A scouts via `wave.mjs admit --profile epic-scout`, then run `refutation` on load-bearing claims per [swarm](../../swarm/references/orchestrator.md). No worktrees in Stage 1. Run `council` only on explicit request.
 3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Flag stateful or concurrent protocols for `model-protocol` before coding waves begin.
 
 ## Stage 2: Living plan
@@ -67,9 +67,9 @@ Skip for plan-only or `delegate_task`-only waves. Before the first `t3_thread_la
    - Same-repo work, read-only reviews and remote linked-machine work (`target.environmentId`): `delegate_task` (`isolation: "worktree"` for writes, `"shared"` for reads, `mode: "async"`). A local `delegate_task` runs only in your own project, so it never takes another local `target.projectId`.
    - Only a top-level Orchestrator launches workers in other local repos. Use `t3_thread_launch` with `projectId`, a verified worktree base and `notifyOnCompletion: true`. A callback covers the first run only. Verify final state with `t3_thread_read` and arrange later handoff to Layer 1 when needed. Never link the worker's PR.
    - Use fresh workers per wave, after a failed attempt and for review. Reuse a worker within a wave only for a related fix in the same scope with no pending verdict or drift on `main`.
-   - Admit Lane B writers via `wave.py admit --profile epic-code` (default 1 writer, `<=4` disjoint or discriminating shards, 0 metered). Record `--lease-id`, `--wave-gate`, and `--gate-tree-sha` in `epic-state.py checkpoint`. Follow [swarm](../../swarm/references/orchestrator.md) for leaf rules, `wave.py select`, and the Dedicated Merge Model on 2–4 passing competitors (1 or disjoint integrates directly).
+   - Admit Lane B writers via `wave.mjs admit --profile epic-code` (default 1 writer, `<=4` disjoint or discriminating shards, 0 metered). Record `--lease-id`, `--wave-gate`, and `--gate-tree-sha` in `epic-state.mjs checkpoint`. Follow [swarm](../../swarm/references/orchestrator.md) for leaf rules, `wave.mjs select`, and the Dedicated Merge Model on 2–4 passing competitors (1 or disjoint integrates directly).
 3. Apply [full-send](../../full-send/SKILL.md)'s merge gate (`pr`, `file-pr`, `babysit-pr`, `pr-image` for images, cross-family `sol-loop` on high-risk diffs, `council` only on request).
-4. Apply [prove](../../prove/SKILL.md)'s Gate once per integrated PR head. For modeled protocols, add `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.py mutation` proofs.
+4. Apply [prove](../../prove/SKILL.md)'s Gate once per integrated PR head. For modeled protocols, add `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.mjs mutation` proofs.
 5. Open authorized PRs after targeted checks, keeping dependent PRs in draft until integrated. Overlap CI, proof and independent work from the verified base. Use `watch_pull_request` for PRs you own or `pr-wait` as a delegated child.
 6. Repeatable pipelines can use T3 Durable Workflows (`~/.t3/workflows/*.ts`; `T3.ask(...)` for the 4 `full-send` gates only).
 7. Stay unattended under `full-send`'s four-gate rule.

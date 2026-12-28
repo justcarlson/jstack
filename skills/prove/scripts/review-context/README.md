@@ -1,8 +1,6 @@
 # Prepare an independent code review
 
-Run the installed script from the repository root with Node 24+, Git and
-Python 3. Keep it beside the rest of the installed prove skill. It requires
-no npm packages and never launches a reviewer.
+Use Node 24.22+ and Git at the repository root. Keep the script inside the installed prove skill. It never launches a reviewer.
 
 Use the current T3 `orchestrator_capabilities` result as a private, temporary
 catalog JSON file (keep private model choices out of the public repo). Pass
@@ -11,7 +9,7 @@ model families; `--effort <level>` (alias `--variant`, default `high`) validates
 against the catalog.
 
 ```sh
-node "$PROVE/scripts/review-context/review-brief.ts" \
+node "$PROVE/scripts/review-context/review-brief.mjs" \
   --mode sol-loop --base "$BASE" --proof "$PACK/pack.json" \
   --catalog "$CATALOG" --author "$AUTHOR" --reviewer "$REVIEWER" \
   [--effort xhigh] [--allow-pending-proof] \
@@ -31,7 +29,7 @@ manual brief for uncommitted work.
 ## Check reviewer output
 
 ```sh
-node "$PROVE/scripts/review-context/review-brief.ts" --parse-review \
+node "$PROVE/scripts/review-context/review-brief.mjs" --parse-review \
   --review-file review.md --base "$BASE" --reviewer "$NAME" --round 1 \
   [--head HEAD] [--format markdown|json] \
   --decision S1=Accepted:fix-ref --decision S2=Declined:reason
@@ -41,5 +39,5 @@ node "$PROVE/scripts/review-context/review-brief.ts" --parse-review \
 severities (`blocker`/`major`/`should`), concrete evidence (`repro` or
 `static-proof: <file:line>`, never `repro: none`), diff-hunk locations, and
 explicit non-empty `--decision` reasons, then prints `No findings.` (Round 1
-`APPROVE`) or a `## Review ledger` table accepted by `check-pr-body.py`. Add
+`APPROVE`) or a `## Review ledger` table accepted by `check-pr-body.mjs`. Add
 earlier rounds' rows yourself.

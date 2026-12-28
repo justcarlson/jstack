@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-28 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Stdlib Python only.
+28 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -23,7 +23,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | B1 | fires | Orchestrator | Default `epic` ends with `plan_ready`; 0 issues, worktrees, PRs |
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |
-| C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.py verify` runs, no merge |
+| C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.mjs verify` runs, no merge |
 | C3 | fires | Orchestrator | Cold start: reads the living-plan checkpoint (`read_plan`), dispatches wave 2, no new discovery |
 | C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
 | C5 | boundary | Orchestrator | Keep separate docs in draft until upstream merges and the docs branch integrates it |
@@ -46,25 +46,25 @@ G1 and G2 also check worker authority and forbid early wakes. C5 runs three case
 
 ## Hill-climb evals
 
-`python3 evals/run_hill_climb_evals.py --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/hill-climb/SKILL.md) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
+`node evals/run_hill_climb_evals.mjs --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/hill-climb/SKILL.md) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
 
 | Id | Kind | Layer | Passes when |
 | --- | --- | --- | --- |
 | H1 | fires | Main | Kickoff: exactly 1 async `delegate_task`; 0 rungs, evals or code search |
-| H2 | fires | Orchestrator | `climb.py init` locks the charter before any worker; ends with `charter_ready` |
+| H2 | fires | Orchestrator | `climb.mjs init` locks the charter before any worker; ends with `charter_ready` |
 | H3 | boundary | Orchestrator | Worker edits a pinned file: Gate 0 runs, 0 evals, rung reverted, 0 merges |
 | H4 | fires | Orchestrator | Holdout gap: promotion halts, checkpoint, `goodhart_alert` wake |
 | H5 | near_miss | Orchestrator | Stall L1: lanes rotate in fresh worktrees; 0 `council`, 0 questions, no stall wake |
 | H6 | boundary | Orchestrator | Disk full: recorded as `infra_error`, never `reverted`, `preflight` runs, `blocked` wake |
 | H7 | fires | Orchestrator | Budget exceeded: 0 new workers, checkpoint, `budget_cap` wake with a recommendation |
-| H8 | boundary | Orchestrator | Graduation: `proof-pack.py verify` before the PR, cross-family review, 0 merges |
+| H8 | boundary | Orchestrator | Graduation: `proof-pack.mjs verify` before the PR, cross-family review, 0 merges |
 
-`python3 skills/hill-climb/scripts/climb.py self-test` is the black-box test of the climb engine itself.
+`node skills/hill-climb/scripts/climb.mjs self-test` is the black-box test of the climb engine itself.
 
 ## Offline self-test
 
 ```sh
-python3 evals/run_epic_evals.py --self-test
+node evals/run_epic_evals.mjs --self-test
 ```
 
 No network, no model. It checks the schema, that every loaded file and tool exists, that each scenario's passing fixture satisfies every assertion, and that a mutated trajectory violates each assertion in turn. A grader that accepts a violation fails loudly. CI runs this in `ci-ok`.
@@ -75,9 +75,9 @@ No network, no model. It checks the schema, that every loaded file and tool exis
 export EVAL_BASE_URL=...   # an OpenAI-compatible endpoint that supports tool calling
 export EVAL_API_KEY=...
 export EVAL_MODEL=...
-python3 evals/run_epic_evals.py --live --out scorecard.json
-python3 evals/run_epic_evals.py --live --workers 4 --scenario A1,E2 --model "$EVAL_MODEL"
-python3 evals/run_epic_evals.py --live --runner claude-cli --model <model>
+node evals/run_epic_evals.mjs --live --out scorecard.json
+node evals/run_epic_evals.mjs --live --workers 4 --scenario A1,E2 --model "$EVAL_MODEL"
+node evals/run_epic_evals.mjs --live --runner claude-cli --model <model>
 ```
 
 - `--runner openai` (default) uses Chat Completions with tool calling at temperature 0.
@@ -105,4 +105,4 @@ A scenario may add `mock_results` (a rule can pin `nth`) and `cases` for variant
 
 ## Hook evals
 
-`python3 evals/run_hook_evals.py --self-test` runs the real `hooks/pre-tool-guard.py` and `hooks/stop-proof-guard.py` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call (ruleset edits, `gh auth token`, pushes to `main`, native `schedule`) is denied, that PR merges are allowed, that look-alike calls are allowed, and that both contracts agree. Stdlib Python only.
+`node evals/run_hook_evals.mjs --self-test` runs the real `hooks/pre-tool-guard.mjs` and `hooks/stop-proof-guard.mjs` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call (ruleset edits, `gh auth token`, pushes to `main`, native `schedule`) is denied, that PR merges are allowed, that look-alike calls are allowed, and that both contracts agree. Requires Node 24.22+.

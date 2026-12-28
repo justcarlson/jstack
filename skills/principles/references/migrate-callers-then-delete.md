@@ -7,7 +7,7 @@ Apply when: a new API, helper or path replaces an old one.
 - Search for callers with a syntax-aware tool, not only a text search.
 - A shim needs an owner and a removal date, or it stays forever.
 
-Check: `distill-metrics.py compare` shows files and LOC drop when the old path
+Check: `distill-metrics.mjs compare` shows files and LOC drop when the old path
 goes; judgment for the caller search.
 
 Counter-signal: callers outside this repo. Publish a deprecation with a date,

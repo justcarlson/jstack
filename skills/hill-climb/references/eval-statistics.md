@@ -1,6 +1,6 @@
 # Eval statistics
 
-Use `climb.py eval-sprt` (`--mode deterministic|stochastic`) to turn two metric runs into one decision.
+Use `climb.mjs eval-sprt` (`--mode deterministic|stochastic`) to turn two metric runs into one decision.
 
 ## Deterministic comparison and Simplicity Criterion
 

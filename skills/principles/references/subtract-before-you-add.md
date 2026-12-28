@@ -9,7 +9,7 @@ Apply when: a change adds a layer, flag, helper, rule, workflow or file.
 - Delete those in the same change, before the new code goes in.
 - A net-positive diff needs a reason naming the behavior it adds.
 
-Check: `distill-metrics.py compare --fail-on-shell-game` and `size-budget.json`
+Check: `distill-metrics.mjs compare --fail-on-shell-game` and `size-budget.json`
 ratchets show LOC, branches and prose did not grow without new behavior.
 
 Counter-signal: a public API with outside users. Deprecate on a dated path.

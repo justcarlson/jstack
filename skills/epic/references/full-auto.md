@@ -20,7 +20,7 @@ Runs inside Layer 1; Main does not wake. Full-auto skips the human pause, never 
 
 ## Vertical slices
 
-1. Keep cohesive work in one PR. Use the living plan for a single wave and `epic-state.py` to prevent collisions across parallel work in multi-wave builds. Follow Stage 3 for optional issue tracking.
+1. Keep cohesive work in one PR. Use the living plan for a single wave and `epic-state.mjs` to prevent collisions across parallel work in multi-wave builds. Follow Stage 3 for optional issue tracking.
 2. Overlap CI, review and proof; launch disjoint work and downstream repos once contracts lock. Add waves only for dependencies or collisions.
 3. Follow Stage 5 for cutover. Only live multi-user production services need uptime and rollback planning. Check live behavior once after a deploy or live change unless the next wave needs it sooner.
 4. Fold milestone news into the next wake message. Send no extra wakes for them. Never stall the loop waiting for replies.
@@ -50,7 +50,7 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 If 2 attempts sharing one premise fail the same gate, stop patching symptoms.
 
 1. Write down the hidden premise and test it directly via Lane A `refutation` ([swarm](../../swarm/references/orchestrator.md)) on the real system (`council` only if requested).
-2. If still stuck, run Lane B `hard-bug-bon` (`<=4` writers, 0 metered) with `wave.py select` and the Dedicated Merge Model.
+2. If still stuck, run Lane B `hard-bug-bon` (`<=4` writers, 0 metered) with `wave.mjs select` and the Dedicated Merge Model.
 3. Log the premise and test in the living plan. Do not wake Main.
 
 ## Strict autonomy boundary
@@ -68,5 +68,5 @@ Follow [prove](../../prove/SKILL.md)'s Gate on the integrated PR before merge. N
 Pause only on an explicit user stop or a hard gate. Never pause on "keep going" or "don't stop".
 
 - **`pause safely`:** finish or back out the current atomic step at a safe point without calling `task_cancel` on active workers (unlike `hard abort`). Make no new feature, PR, push or deploy writes. Save uncommitted work in a `wip:` commit on its local branch and note a broken tree in the body. Write a resume note in the living plan (`update_plan`) with the current wave or rung, verified and pending items, active branches and PRs, and the exact first action on resume. End with 1 concise `blocked` or `done` report to Main. Do not settle the Main thread.
-- **`hard abort`:** call `task_cancel` on every active child and `wave.py close --status cancelled` on open leases. Make zero repo writes. End with 1 concise `blocked` or `done` report.
+- **`hard abort`:** call `task_cancel` on every active child and `wave.mjs close --status cancelled` on open leases. Make zero repo writes. End with 1 concise `blocked` or `done` report.
 - **Pickup:** read the living plan, any issues, `git log`, branches and open PRs first. Treat the durable trail as authoritative. Verify inherited claims against the real artifact. Resume at the exact next wave or rung.
