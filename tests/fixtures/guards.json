@@ -1,0 +1,470 @@
+{
+  "block": [
+    "gh api -X PUT repos/acme/api/rulesets/5 -f enforcement=disabled",
+    "gh api -X DELETE repos/acme/api/branches/main/protection",
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push origin HEAD:fix/queue +fix/queue:refs/heads/master",
+    "git push --all origin",
+    "git push origin --branches",
+    "git push --mirror origin",
+    "git push origin +:",
+    "git push origin 'refs/heads/*:refs/heads/m*'",
+    "executor call github.update_repository_ruleset '{}'",
+    "ELECTRON_RUN_AS_NODE=1 $T3_ACP_MCP_NODE /x/acp-mcp-call.js schedule '{}'",
+    "if true; then /usr/bin/gh api -X DELETE repos/acme/api/rulesets/1; fi",
+    "echo 1 | xargs -I {} gh api -X DELETE repos/acme/api/rulesets/{}",
+    "mise x gh@latest -- gh api -X DELETE repos/acme/api/rulesets/1",
+    "sc-remote remote-box 'gh api -X DELETE repos/acme/api/rulesets/1'",
+    "sc-remote run remote-box -- gh api -X DELETE repos/acme/api/rulesets/1",
+    "/usr/bin/gh api -X DELETE repos/acme/api/rulesets/1",
+    "gh auth token",
+    "gh auth status --show-token",
+    "gh api graphql -f query='mutation { deleteRepositoryRuleset(input:{}) { clientMutationId } }'",
+    "gh api -X POST repos/a/b/rulesets -f name=x",
+    "gh api -X PUT repos/a/b/branches/main/protection --input p.json",
+    "gh api -X DELETE repos/a/b/rulesets/7",
+    "gh api graphql -f query='mutation { updateRepositoryRuleset(input:{}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createBranchProtectionRule(input:{}) { clientMutationId } }'",
+    "curl -X PUT https://api.github.com/repos/a/b/branches/main/protection -d '{}'",
+    "bash -c 'gh api -X POST repos/a/b/rulesets'",
+    "ssh host gh api -X DELETE repos/a/b/rulesets/1",
+    "git push -f origin master",
+    "git push --force-with-lease origin HEAD:refs/heads/main",
+    "git push origin feat/x:main",
+    "git push --repo=origin HEAD:main",
+    "git push -o ci.skip origin main",
+    "acp-mcp-call schedule '{\"prompt\":\"poll\"}'",
+    "executor call --input='[{\"path\":\"github.update_repository_ruleset\",\"input\":{}}]'",
+    "ELECTRON_RUN_AS_NODE=1 node /x/acp-mcp-call.js t3_thread_organize '{\"action\":\"settle\"}'",
+    "echo '{\"action\":\"settle\"}' | ELECTRON_RUN_AS_NODE=1 \"$T3_ACP_MCP_NODE\" acp-mcp-call t3_thread_organize -",
+    "printf '%s' '{\"action\":\"settle\"}' | acp-mcp-call t3_thread_organize -",
+    "ELECTRON_RUN_AS_NODE=1 \"$T3_ACP_MCP_NODE\" acp-mcp-call t3_thread_organize - <<'EOF'\n{\"action\":\"settle\"}\nEOF",
+    "acp-mcp-call t3_thread_organize - <<< '{\"action\":\"archive\"}'",
+    "cat <<'EOF' | acp-mcp-call t3_thread_organize -\n{\"action\":\"settle\"}\nEOF",
+    "echo '{\"name\":\"t3_thread_organize\",\"arguments\":{\"action\":\"settle\"}}' | acp-mcp-call tool_call -",
+    "echo '{\"calls\":{\"path\":\"tools.t3code.t3_thread_organize\",\"input\":{\"action\":\"settle\"}}}' | executor call --input -",
+    "executor execute - <<'EOF'\nreturn await tools.t3code.t3_thread_organize({ action: \"settle\" });\nEOF",
+    "echo '[{\"path\":\"tools.t3code.t3_thread_organize\",\"input\":{\"action\":\"settle\"}}]' | executor call --input-file -",
+    "echo 'return await tools.t3code.t3_thread_organize({ action: \"settle\" });' | executor execute --file=-",
+    "JSTACK_HUMAN_BREAK_GLASS=1 git push origin main",
+    "export JSTACK_HUMAN_BREAK_GLASS=1",
+    "gh pr merge 12 --squash --admin",
+    "env GH_TOKEN=x gh -R acme/api pr merge 12 --admin",
+    "acp-mcp-call t3_thread_group '{\"action\":\"move\",\"threadId\":\"mcp:launch:aa11\"}'",
+    "codex exec -m deepseek-v4-1-flash-1214 'hi'",
+    "codex -m claude-sonnet-5-6",
+    "env FOO=1 codex --model=qwen4-abliterated",
+    "codex exec -c model=\"deepseek-v4-1-flash-1214\"",
+    "gh auth token",
+    "gh auth token -h github.com",
+    "gh auth -h github.com token",
+    "gh auth status --show-token",
+    "gh auth status -t",
+    "gh auth status -at",
+    "gh auth status --show-token=true",
+    "gh auth -t status",
+    "sh -c 'gh auth token'",
+    "sh -c 'gh auth token -h github.com'",
+    "sh -c 'gh auth -h github.com token'",
+    "sh -c 'gh auth status --show-token'",
+    "sh -c 'gh auth status -t'",
+    "sh -c 'gh auth status -at'",
+    "sh -c 'gh auth status --show-token=true'",
+    "sh -c 'gh auth -t status'",
+    "env gh auth token",
+    "env gh auth token -h github.com",
+    "env gh auth -h github.com token",
+    "env gh auth status --show-token",
+    "env gh auth status -t",
+    "env gh auth status -at",
+    "env gh auth status --show-token=true",
+    "env gh auth -t status",
+    "sc-remote run host gh auth token",
+    "sc-remote run host gh auth token -h github.com",
+    "sc-remote run host gh auth -h github.com token",
+    "sc-remote run host gh auth status --show-token",
+    "sc-remote run host gh auth status -t",
+    "sc-remote run host gh auth status -at",
+    "sc-remote run host gh auth status --show-token=true",
+    "sc-remote run host gh auth -t status",
+    "ssh host gh auth token",
+    "ssh host gh auth token -h github.com",
+    "ssh host gh auth -h github.com token",
+    "ssh host gh auth status --show-token",
+    "ssh host gh auth status -t",
+    "ssh host gh auth status -at",
+    "ssh host gh auth status --show-token=true",
+    "ssh host gh auth -t status",
+    "mise x -- gh auth token",
+    "mise x -- gh auth token -h github.com",
+    "mise x -- gh auth -h github.com token",
+    "mise x -- gh auth status --show-token",
+    "mise x -- gh auth status -t",
+    "mise x -- gh auth status -at",
+    "mise x -- gh auth status --show-token=true",
+    "mise x -- gh auth -t status",
+    "echo x | xargs -I% gh auth token",
+    "echo x | xargs -I% gh auth token -h github.com",
+    "echo x | xargs -I% gh auth -h github.com token",
+    "echo x | xargs -I% gh auth status --show-token",
+    "echo x | xargs -I% gh auth status -t",
+    "echo x | xargs -I% gh auth status -at",
+    "echo x | xargs -I% gh auth status --show-token=true",
+    "echo x | xargs -I% gh auth -t status"
+  ],
+  "allow": [
+    "gh auth status",
+    "gh auth status -h github.com",
+    "gh auth status --show-token=false",
+    "gh auth git-credential",
+    "echo gh auth token",
+    "gh pr merge 12 --squash",
+    "env GH_TOKEN=x gh -R acme/api pr merge 12",
+    "bash -c 'gh pr merge 12'",
+    "gh api -X PUT repos/acme/api/pulls/12/merge",
+    "curl -X PUT https://api.github.com/repos/acme/api/pulls/12/merge",
+    "git push -u origin main:refs/heads/fix/queue",
+    "git push --force-with-lease origin HEAD:refs/heads/fix/main",
+    "git push origin 'refs/heads/*:refs/heads/feat/*'",
+    "git push -o --all origin HEAD:fix/queue",
+    "gh pr view 12",
+    "gh pr checks 12 --watch",
+    "git push origin feat/v1.0.0-plugin",
+    "git push origin feat/main-menu",
+    "grep -rn 'gh pr merge' docs",
+    "echo gh pr merge is blocked",
+    "gh api repos/acme/api/rulesets",
+    "for x in 1; do gh pr merge 1; done",
+    "while true; do gh pr merge 1; done",
+    "until false; do gh pr merge 1; done",
+    "if false; then echo no; elif true; then gh pr merge 1; fi",
+    "if false; then echo no; else gh pr merge 1; fi",
+    "{ gh pr merge 1; }",
+    "! gh pr merge 1",
+    "case x in x) gh pr merge 1;; esac",
+    "echo 1 | xargs gh pr merge",
+    "printf '%s\\0' 1 | xargs -0 -r -n1 gh pr merge",
+    "echo 1 | xargs -n1 -P4 gh pr merge",
+    "mise exec -- gh pr merge 1",
+    "mise exec -c 'gh pr merge 1'",
+    "mosh host -- gh pr merge 1",
+    "f() { gh pr merge 1; }; f",
+    "function f { gh pr merge 1; }; f",
+    "coproc gh pr merge 1",
+    "coproc NAME { gh pr merge 1; }",
+    "mise -C /tmp exec -- gh pr merge 1",
+    "mise --cd /tmp x -- gh pr merge 1",
+    "mise -E prod exec -- gh pr merge 1",
+    "echo 1 | xargs -J % gh pr merge %",
+    "if true; then echo gh pr merge; fi",
+    "for x in 1; do gh pr view $x; done",
+    "{ gh pr view 1; }",
+    "! gh pr view 1",
+    "echo 1 | xargs gh pr view",
+    "echo 1 | xargs -n1 echo gh pr merge",
+    "mise exec -- gh pr view 1",
+    "mise x node@22 -- node -v",
+    "sc-remote status",
+    "sc-remote run remote-box -- gh api repos/acme/api/rulesets",
+    "mosh host -- ls",
+    "git commit -m \"mentions gh pr merge\"",
+    "gh pr merge 12 --squash",
+    "git push origin feat/x",
+    "git push -u origin feat/v1.0.0-plugin",
+    "git push origin HEAD:feat/x",
+    "gh pr create --title t --body b",
+    "gh pr list --state open",
+    "gh pr checks 12",
+    "gh pr merge --auto --rebase",
+    "cd repo && gh pr merge 3",
+    "gh api -X PUT repos/a/b/pulls/9/merge -f merge_method=squash",
+    "ssh host gh pr merge 12",
+    "gh api repos/a/b/pulls/9",
+    "git log --oneline -5 main",
+    "git checkout main",
+    "cat docs/merge.md",
+    "node scripts/validate-skills.mjs",
+    "executor call tools.docs.lint '{\"body\": \"Never run gh api rulesets\"}'",
+    "acp-mcp-call delegate_task '{\"task\": \"Check pull_request_merge\"}'",
+    "executor call tools.docs.lint --input='{\"body\":\"Never run gh api rulesets\"}'",
+    "echo acp-mcp-call pull_request_merge",
+    "echo '{\"action\":\"pin\"}' | acp-mcp-call t3_thread_organize -",
+    "echo '{\"action\":\"settle\",\"threadId\":\"mcp:launch:deadbeef\"}' | acp-mcp-call t3_thread_organize -",
+    "echo '{\"name\":\"t3_thread_organize\",\"arguments\":{\"action\":\"pin\"}}' | acp-mcp-call tool_call -",
+    "echo '[{\"path\":\"tools.t3code.t3_thread_organize\",\"input\":{\"action\":\"pin\"}}]' | executor call --input-file=-",
+    "gh pr merge 12 --squash --admin=false",
+    "codex exec -m gpt-6.3-astra 'hi'",
+    "codex exec -- -m deepseek-v4-1-flash-1214",
+    "echo codex exec -m deepseek-v4-1-flash-1214"
+  ],
+  "denySettle": [
+    [
+      {
+        "action": "settle"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "SETTLE",
+        "threadId": ""
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "archive",
+        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "threadId": "mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "archive",
+        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "environmentId": "env-2"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "threadId": "thread:delegated-task:command:mcp:c47f:delegate-task:epic-1"
+      },
+      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "threadId": "thread:project:p1"
+      },
+      "thread:subagent:s1",
+      null
+    ],
+    [
+      {
+        "action": "archive",
+        "threadId": "user-thread-uuid"
+      },
+      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
+      null
+    ]
+  ],
+  "allowSettle": [
+    [
+      {
+        "action": "settle",
+        "threadId": "mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      },
+      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
+      null
+    ],
+    [
+      {
+        "action": "archive",
+        "threadId": "mcp:3f2c1d3e-0000-4000-8000-000000000000"
+      },
+      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "threadId": "mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "settle",
+        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "environmentId": "env-2"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "pin"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "unpin"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "unsettle"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "snooze"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "unsnooze"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "mark_unread"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      null
+    ],
+    [
+      {
+        "action": "settle"
+      },
+      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      {
+        "JSTACK_HUMAN_BREAK_GLASS": "1"
+      }
+    ]
+  ],
+  "calls": {
+    "mcp-code": [
+      "mcp__t3-code__t3_thread_organize",
+      {
+        "args": "REPLACE"
+      }
+    ],
+    "mcp-omarchy": [
+      "mcp__t3-omarchy__t3_thread_organize",
+      {
+        "args": "REPLACE"
+      }
+    ],
+    "mcp-underscore": [
+      "mcp_t3-code_t3_thread_organize",
+      {
+        "args": "REPLACE"
+      }
+    ],
+    "bare": [
+      "t3_thread_organize",
+      {
+        "args": "REPLACE"
+      }
+    ],
+    "tool_call": [
+      "mcp__t3-code__tool_call",
+      {
+        "name": "t3_thread_organize",
+        "arguments": {
+          "args": "REPLACE"
+        }
+      }
+    ],
+    "tool_call-str": [
+      "mcp_t3-code_tool_call",
+      {
+        "tool": "t3_thread_organize",
+        "arguments": "{\"args\": \"REPLACE\"}"
+      }
+    ],
+    "call_mcp_tool": [
+      "call_mcp_tool",
+      {
+        "ToolName": "t3_thread_organize",
+        "Arguments": "{\"args\": \"REPLACE\"}"
+      }
+    ],
+    "call_mcp_tool-camel": [
+      "call_mcp_tool",
+      {
+        "toolName": "t3_thread_organize",
+        "arguments": {
+          "args": "REPLACE"
+        }
+      }
+    ],
+    "exec-call": [
+      "mcp__executor-v2__call",
+      {
+        "calls": {
+          "path": "tools.t3code.t3_thread_organize",
+          "input": {
+            "args": "REPLACE"
+          }
+        }
+      }
+    ],
+    "exec-call-list": [
+      "call",
+      {
+        "calls": [
+          {
+            "path": "tools.gmail.search_threads",
+            "input": {}
+          },
+          {
+            "path": "t3_thread_organize",
+            "input": {
+              "args": "REPLACE"
+            }
+          }
+        ]
+      }
+    ],
+    "exec-execute": [
+      "mcp__executor-v2__execute",
+      {
+        "code": "return await tools.t3code.t3_thread_organize({\"args\": \"REPLACE\"});"
+      }
+    ],
+    "bash-acp": [
+      "Bash",
+      {
+        "command": "acp-mcp-call t3_thread_organize '{\"args\": \"REPLACE\"}'"
+      }
+    ],
+    "bash-node": [
+      "Bash",
+      {
+        "command": "ELECTRON_RUN_AS_NODE=1 node /x/acp-mcp-call.js t3_thread_organize '{\"args\": \"REPLACE\"}'"
+      }
+    ],
+    "bash-t3": [
+      "Bash",
+      {
+        "command": "t3 acp-mcp-call t3_thread_organize --input='{\"args\": \"REPLACE\"}'"
+      }
+    ]
+  }
+}

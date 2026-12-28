@@ -1,0 +1,577 @@
+const AUTH_TOKEN_REASON =
+  "Printing a gh credential is blocked by the jstack guard. Use gh auth status to check a login; agents may not read the host token."
+const RULESET_REASON =
+  "Ruleset and branch-protection edits are blocked by the jstack guard. A human changes them in the GitHub settings."
+const PUSH_REASON =
+  "This push can update main or master. For an authorized PR, target only its feature branch."
+const SCHEDULE_REASON =
+  "The native schedule tool keeps the turn running. Use T3 schedule_task for a long wait or watch_pull_request for PR monitoring."
+const SELF_SETTLE_REASON =
+  "Settle and archive are user actions for this thread. Leave it open for the user to settle in T3."
+const CHILD_SETTLE_REASON =
+  "A delegated child may settle only mcp: worker threads it launched, never a parent or user thread."
+const ADMIN_MERGE_REASON =
+  "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
+const UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
+const CHILD_WATCH_REASON =
+  "Delegated children may not call watch_pull_request; use skills/babysit-pr/scripts/pr-wait instead."
+const WORKTREE_BASE_REF_REASON = "Worktree t3_thread_launch requires a non-empty workspaceStrategy.baseRef."
+const CODEX_MODEL_REASON =
+  "Codex may target only OpenAI models (gpt-*, o1*, o3*, o4*, codex-*). Non-OpenAI models on codex bypass metered routing guards."
+const LEASE_REASON =
+  "Metered swarm delegation requires a valid, unexpired, target-matching wave lease (JSTACK_WAVE_LEASE or coordinator-scoped wave state file) with no council exception."
+const BREAK_GLASS_REASON =
+  "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
+const SCOPE_REASON =
+  "{path} is outside this worker's file scope (JSTACK_ALLOWED_GLOBS). Edit only the files in your brief."
+
+import * as fs from "node:fs"
+import { basename, dirname, join, resolve, relative } from "node:path"
+import { homedir } from "node:os"
+import { parse as program } from "acorn"
+import { Predicate } from "effect"
+import { initialTransition, transition } from "xstate"
+import { setupEffect } from "@xstate/effect"
+import {
+  attempt,
+  ensure,
+  read,
+  parse,
+  proc,
+  record,
+  compact,
+  str,
+  load,
+  using,
+  array,
+  stat,
+  type Doc,
+} from "./cli.mts"
+import { reserve } from "./worker.mts"
+
+type Reason = string | undefined
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
+const tail = (s: string) =>
+  norm(
+    s
+      .toLowerCase()
+      .split(/[.:/]|__/)
+      .at(-1)!
+      .replace(/^mcp_[a-z0-9-]+_/, ""),
+  )
+const object = (v: unknown) => record(typeof v === "string" ? attempt(() => parse(v)) : v)
+const flat = (v: unknown) => Object.fromEntries(Object.entries(object(v)).map(([k, x]) => [norm(k), x]))
+const decoded = (v: unknown) => (attempt(() => decodeURIComponent(str(v))) ?? str(v)).trim()
+const openai = /^(?:openai\/)?(?:gpt-|o[134](?:$|[-.])|codex-)/i
+const mutation = /(?:create|update|delete)(?:RepositoryRuleset|BranchProtectionRule)/i
+const endpoint = /\/(?:rulesets?|branches\/[^/\s'"]+\/protection)(?:[/?\s'"]|$)/i
+const has = (value: string, words: string) => words.split(" ").includes(value)
+const dynamic = Symbol("computed")
+function literal(v: unknown): unknown {
+  const n = record(v)
+  if (n.type === "Literal") return n.value
+  if (n.type === "Identifier" && n.name === "undefined") return undefined
+  if (n.type === "TemplateLiteral" && !array(n.expressions).length)
+    return record(record(array(n.quasis)[0]).value).cooked
+  if (n.type === "ObjectExpression") {
+    const out: Doc = {}
+    for (const item of array(n.properties)) {
+      const prop = record(item),
+        key = record(prop.key)
+      const name = prop.computed ? literal(key) : (key.name ?? key.value)
+      if (typeof name === "string" && name !== "__proto__") out[name] = literal(prop.value)
+    }
+    return out
+  }
+  return dynamic
+}
+function currentTarget(path: string) {
+  function follow(file: string, hops: number): string {
+    const entry = stat(file)
+    if (!entry && dirname(file) !== file) return join(follow(dirname(file), hops), basename(file))
+    if (!entry?.isSymbolicLink()) return fs.realpathSync(file)
+    const target = attempt(() => fs.realpathSync(file))
+    if (target) return target
+    ensure(hops < 40, "too many symbolic links")
+    return follow(resolve(fs.realpathSync(dirname(file)), fs.readlinkSync(file)), hops + 1)
+  }
+  return attempt(() => follow(path, 0))
+}
+function glob(p: string) {
+  const rx = p
+    .match(/\/\*\*$|\*\*\/|\*\*|./g)
+    ?.map((t) =>
+      t === "/**"
+        ? "(?:/.*)?"
+        : t === "**/"
+          ? "(?:.*/)?"
+          : t === "**"
+            ? ".*"
+            : t === "*"
+              ? "[^/]*"
+              : t === "?"
+                ? "[^/]"
+                : t.replace(/[.+^$(){}|[\]\\]/g, "\\$&"),
+    )
+    .join("")
+  return new RegExp("^" + rx + "$", "s")
+}
+function leaseValid(env: NodeJS.ProcessEnv, self: string, provider: string, model: string, options: Doc) {
+  const state = env.JSTACK_WAVE_STATE?.trim()
+  function valid(v: unknown) {
+    const l = record(v),
+      t = object(l.target)
+    return (
+      l.schema === "jstack.wave-lease/1" &&
+      l.status === "active" &&
+      !l.fenced &&
+      "lease_id run_id wave_id seat_id coordinator_id task_id nonce expires_at"
+        .split(" ")
+        .every((k) => str(l[k]).trim()) &&
+      Date.parse(str(l.expires_at)) > Date.now() &&
+      provider &&
+      model &&
+      provider ===
+        str(t.providerInstanceId || t.provider)
+          .trim()
+          .toLowerCase() &&
+      model === str(t.model).trim() &&
+      compact(options) === compact(object(t.options))
+    )
+  }
+  if (env.JSTACK_WAVE_LEASE !== undefined) {
+    const raw = env.JSTACK_WAVE_LEASE.trim(),
+      lease = raw.startsWith("{") ? parse<Doc>(raw) : load(raw)
+    if (!valid(lease)) return false
+    if (!state) return true
+    const live = record(record(load(state).leases)[str(lease.lease_id)])
+    return (
+      live.status === "active" &&
+      !live.fenced &&
+      live.nonce === lease.nonce &&
+      Date.parse(str(live.expires_at)) > Date.now()
+    )
+  }
+  if (!self) return false
+  const file =
+    state || join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local/state"), "jstack/wave/state.json")
+  const privateFile = (s: fs.Stats) => s.isFile() && s.uid === process.getuid?.() && (s.mode & 0o077) === 0
+  if (!privateFile(fs.lstatSync(file))) return false
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+  return using(
+    () => {
+      if (!privateFile(fs.fstatSync(fd))) return false
+      const data = parse<Doc>(read(fd))
+      return (
+        data.schema === "jstack.wave-state/1" &&
+        Object.values(record(data.leases)).some((v) => valid(v) && decoded(record(v).coordinator_id) === self)
+      )
+    },
+    () => fs.closeSync(fd),
+  )
+}
+function github(name: string, args: string[]): Reason {
+  const joined = args.join(" ")
+  let write = false,
+    method = ""
+  if (name === "gh") {
+    const words: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      const x = args[i]!
+      if (has(x, "-R --repo --hostname -h")) i++
+      else if (!x.startsWith("-")) words.push(x)
+    }
+    const [group, verb] = words,
+      flags = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length)
+    if (
+      group === "auth" &&
+      (verb === "token" ||
+        (verb === "status" &&
+          flags.some(
+            (f) => /^--show-token($|=)|^-[^-]\w*t|^-t/.test(f) && f.toLowerCase() !== "--show-token=false",
+          )))
+    )
+      return AUTH_TOKEN_REASON
+    if (
+      group === "pr" &&
+      verb === "merge" &&
+      flags.some((f) => /^--admin($|=)/.test(f) && f.toLowerCase() !== "--admin=false")
+    )
+      return ADMIN_MERGE_REASON
+    if (group !== "api") return
+  }
+  for (const [i, x] of args.entries()) {
+    if (has(x, "-X --method --request")) method = args[i + 1] ?? ""
+    if (/^(-X.|--(method|request)=)/.test(x)) method = x.replace(/^(-X|--(method|request)=)/, "")
+    if (
+      (name === "gh"
+        ? /^(-[fF]|--(field|raw-field|input))($|=)/
+        : /^(-d|--(data(-raw|-binary)?|json|post-data|body-data))($|=)/
+      ).test(x)
+    )
+      write = true
+  }
+  if (mutation.test(joined) || (endpoint.test(joined) && (method ? !/^(get|head)$/i.test(method) : write)))
+    return RULESET_REASON
+}
+function push(argv: string[], base: string): Reason {
+  const args = [...argv]
+  while (args[0]?.startsWith("-")) {
+    const x = args.shift()!
+    if (x === "-C") base = resolve(base, args.shift() ?? ".")
+    else if (has(x, "-c --git-dir --work-tree --namespace")) args.shift()
+  }
+  if (args.shift() !== "push") return
+  const refs: string[] = []
+  let remote = "positional"
+  while (args.length) {
+    const x = args.shift()!
+    if (has(x, "--all --branches --mirror")) return PUSH_REASON
+    if (has(x, "-o --push-option --receive-pack --exec")) args.shift()
+    else if (/^--repo($|=)/.test(x)) {
+      if (x === "--repo") args.shift()
+      remote = "flag"
+    } else if (!x.startsWith("-")) refs.push(x)
+  }
+  if (remote === "positional") refs.shift()
+  const defaults = ["main", "master"]
+  if (!refs.length && !argv.includes("--tags")) refs.push("HEAD")
+  for (const ref of refs) {
+    const name = ref.replace(/^\+/, "")
+    const dest = name.split(":").at(-1)!
+    if (
+      name === ":" ||
+      (dest === "HEAD" && defaults.includes(proc(["git", "branch", "--show-current"], base).stdout.trim()))
+    )
+      return PUSH_REASON
+    const re = glob(dest.startsWith("refs/") ? dest : "refs/heads/" + dest)
+    if (defaults.some((d) => re.test("refs/heads/" + d))) return PUSH_REASON
+  }
+}
+
+export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
+  const ag = record(p.toolCall),
+    name = str(ag.name || p.tool_name),
+    input = ag.args ?? p.tool_input
+  const cwd = str(p.cwd) || str(array(p.workspacePaths)[0]) || process.cwd()
+  const self = decoded(env.T3CODE_THREAD_ID),
+    child = /^thread:(delegated-task|subagent):/.test(self)
+  if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
+  function tool(id: string, params: unknown): Reason {
+    const key = tail(id),
+      v = flat(params),
+      action = str(v.action).trim().toLowerCase()
+    if (id === "schedule") return SCHEDULE_REASON
+    if (
+      /ruleset|branchprotection/.test(norm(id)) &&
+      !/^(get|list|read|view|check|fetch|search|describe|show)/.test(key)
+    )
+      return RULESET_REASON
+    if (key === "watchpullrequest" && child) return CHILD_WATCH_REASON
+    if (key === "t3threadgroup" && has(action, "ungroup remove move")) return UNGROUP_REASON
+    if (key === "t3threadorganize" && has(action, "settle archive")) {
+      if (v.threadid === dynamic) return
+      const target = decoded(v.threadid)
+      if (!target || (target === self && !v.environmentid)) return SELF_SETTLE_REASON
+      if (child && !target.startsWith("mcp:")) return CHILD_SETTLE_REASON
+    }
+    if (key === "t3threadlaunch") {
+      const ws = flat(v.workspacestrategy)
+      if (
+        str(ws.type).trim().toLowerCase() === "worktree" &&
+        ws.baseref !== dynamic &&
+        !str(ws.baseref).trim()
+      )
+        return WORKTREE_BASE_REF_REASON
+    }
+    if (key === "delegatetask" || (key.endsWith("delegatetask") && /^(mcp_|tools\.)/i.test(id))) {
+      const t = flat(v.target),
+        provider = str(t.providerinstanceid || t.provider)
+          .trim()
+          .toLowerCase(),
+        driver = str(t.driverkind).trim().toLowerCase(),
+        model = str(t.model).trim()
+      if ((/^codex($|[-_:])/.test(provider) || driver === "codex") && model && !openai.test(model))
+        return CODEX_MODEL_REASON
+      if (
+        /venice-gateway\/swarm-/i.test(model) ||
+        ((provider.startsWith("opencode") || driver === "opencode") && /^swarm-/i.test(model)) ||
+        "JSTACK_WAVE_LEASE" in env ||
+        env.JSTACK_WAVE_ENFORCE === "1"
+      ) {
+        if (!attempt(() => leaseValid(env, self, provider || driver, model, object(t.options))))
+          return LEASE_REASON
+      }
+    }
+  }
+  function code(text: string): Reason {
+    if (
+      /\btools[\w.\-[\]"'\s]*?(?:create|update|delete|set|put|edit)_?\w*?(?:ruleset|branch_?protection)/i.test(
+        text,
+      ) ||
+      mutation.test(text) ||
+      (endpoint.test(text) && /\b(POST|PUT|PATCH|DELETE)\b/i.test(text))
+    )
+      return RULESET_REASON
+    function visit(node: unknown): Reason {
+      if (!Predicate.isObjectOrArray(node)) return
+      const n = record(node)
+      if (n.type === "CallExpression") {
+        const callee = record(n.callee),
+          prop = record(callee.property)
+        const id = str(callee.name ?? prop.name ?? prop.value)
+        if (/^(t3_thread_(organize|launch|group)|watch_pull_request)$/.test(id)) {
+          const why = tool(id, literal(array(n.arguments)[0]))
+          if (why) return why
+        }
+      }
+      for (const v of Object.values(node)) {
+        const why = visit(v)
+        if (why) return why
+      }
+    }
+    if (/t3_thread_|watch_pull_request/.test(text))
+      return visit(
+        attempt(() =>
+          program(text, {
+            ecmaVersion: "latest",
+            allowAwaitOutsideFunction: true,
+            allowReturnOutsideFunction: true,
+          }),
+        ),
+      )
+  }
+  function wrapped(words: string[], stdin: string[], depth: number): Reason {
+    const id =
+      words.find((w) => /^(t3thread(organize|launch|group)|watchpullrequest|delegatetask)$/.test(tail(w))) ??
+      ""
+    const items = words.some((w) => w === "-" || w.endsWith("=-")) ? [...words, ...stdin] : words
+    for (let i = 0; i < items.length; i++) {
+      let text = items[i]!
+      const match = /^(--input-file|--file|-f|--input)(?:=(.*))?$/.exec(text)
+      if (match) {
+        const raw = match[2] ?? items[++i] ?? ""
+        text = match[1] === "--input" ? raw : (attempt(() => read(resolve(cwd, raw)).slice(0, 1e6)) ?? "")
+      }
+      const data = attempt(() => parse(text))
+      const why =
+        data === undefined
+          ? (!text.startsWith("-") ? tool(text, {}) : undefined) || code(text)
+          : tool(id, data) || walk(data, depth + 1)
+      if (why) return why
+    }
+  }
+  function shell(text: string, depth = 0): Reason {
+    if (depth > 12) return
+    if (text.includes("JSTACK_HUMAN_BREAK_GLASS")) return BREAK_GLASS_REASON
+    const stdin: string[] = []
+    const source = text
+      .replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$/gms, (all, _quote, _name, head, body) => {
+        if (/\b(?:ba|z|da|k)?sh\b/.test(head)) return all
+        stdin.push(body)
+        return head
+      })
+      .replace(/\x60|\$\(/g, " ; ")
+    const segments: string[][] = [[]]
+    const tokens =
+      source.match(/(?:[^\s\\"'();|&#]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|[();|&\n]+/g) ?? []
+    for (const token of tokens) {
+      if (token.startsWith("#")) continue
+      if (/^[();|&\n]+$/.test(token)) {
+        segments.push([])
+        continue
+      }
+      const word = token.replace(
+        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
+        (_, a, b, c) => a ?? b?.replace(/\\(["\\])/g, "$1") ?? c,
+      )
+      segments.at(-1)!.push(word)
+      stdin.push(word)
+    }
+    for (const segment of segments) {
+      const why = command(segment, depth, stdin)
+      if (why) return why
+    }
+  }
+  function command(words: string[], depth: number, stdin: string[]): Reason {
+    if (depth > 12) return
+    let cmd = basename(words[0] ?? ""),
+      args = words.slice(1)
+    if (!cmd) return
+    if (
+      /^[A-Za-z_]\w*=/.test(words[0]!) ||
+      has(cmd, "if then elif else fi do done while until { } ! function coproc")
+    ) {
+      if (cmd === "function" || (cmd === "coproc" && args[1] === "{")) args.shift()
+      return command(args, depth, stdin)
+    }
+    if (has(cmd, "env command exec sudo nohup time nice builtin doas timeout stdbuf xargs")) {
+      while (args.length && /^(-|[a-z_]\w*=)/i.test(args[0]!)) {
+        if (
+          has(
+            args.shift()!,
+            cmd === "xargs"
+              ? "-I -J -L -n -P -d -E -s -a -R -S --max-args --max-procs --max-lines --delimiter --arg-file --max-chars --process-slot-var"
+              : "-u --unset -C --chdir -g -n -p -s -k",
+          )
+        )
+          args.shift()
+      }
+      if (cmd === "timeout") args.shift()
+      return command(args, depth, stdin)
+    }
+    if (cmd === "mise") {
+      while (args[0]?.startsWith("-"))
+        if (has(args.shift()!, "-C --cd -E --env --profile -j --jobs")) args.shift()
+      if (!has(args.shift() ?? "", "exec x")) return
+      for (const [i, v] of args.entries()) {
+        if (v === "--") return command(args.slice(i + 1), depth, stdin)
+        if (has(v, "-c --command") || v.startsWith("--command="))
+          return shell(v.split("=")[1] ?? args[i + 1] ?? "", depth + 1)
+      }
+      while (args[0]?.includes("@") || args[0]?.startsWith("-")) args.shift()
+      return command(args, depth, stdin)
+    }
+    if (has(cmd, "sh bash zsh dash ksh eval ssh su sc-remote mosh")) {
+      for (const [i, v] of args.entries()) {
+        const why =
+          (v.includes(" ") ? shell(v, depth + 1) : undefined) || command(args.slice(i), depth + 1, stdin)
+        if (why) return why
+      }
+    }
+    if (cmd === "git") return push(args, cwd)
+    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args)
+    if (cmd === "codex") {
+      for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+        const flag = args[i]!
+        const value = has(flag, "-m --model -c --config")
+          ? args[++i]
+          : flag.replace(/^(-m=?|--model=|-c=|--config=)/, "")
+        if (!value || value === flag) continue
+        const m = /^(-c|--config)/.test(flag) ? value.match(/^model=['"]?([^"']+)/)?.[1] : value
+        if (m?.trim() && !openai.test(m.trim())) return CODEX_MODEL_REASON
+      }
+    }
+    if (has(cmd, "node nodejs npx bunx pnpx uvx bun pnpm yarn deno tsx electron t3") || cmd.startsWith("$")) {
+      const index = args.findIndex((v) => /^(executor|acp-mcp-call)(\.[cm]?[jt]s)?$/.test(basename(v)))
+      if (index >= 0) {
+        cmd = "executor"
+        args = args.slice(index + 1)
+      }
+    }
+    if (has(cmd, "executor acp-mcp-call")) return wrapped(args, stdin, depth)
+  }
+  function walk(v: unknown, depth: number): Reason {
+    if (depth > 12) return
+    const entries = Object.entries(record(v))
+    const params = entries.find(([k]) =>
+      has(norm(k), "arguments args input params parameters toolinput toolargs toolarguments"),
+    )?.[1]
+    for (const [key, item] of entries) {
+      const k = key.toLowerCase(),
+        s = str(item)
+      if (
+        has(
+          k,
+          "content contents text body new_string old_string file_text codecontent replacementcontent targetcontent message description prompt comment title",
+        )
+      )
+        continue
+      let why: Reason
+      if (
+        has(norm(k), "name tool toolname function toolpath") ||
+        (k === "path" && (params !== undefined || /^tools[.[]/.test(s)))
+      )
+        why = tool(s, params)
+      else if (has(k, "command commandline cmd script shell_command bash")) why = shell(s, depth)
+      else if (has(k, "code program source"))
+        why = code(s) || (!s.trim().includes("\n") ? shell(s, depth) : undefined)
+      else if (has(k, "query mutation") && mutation.test(s)) why = RULESET_REASON
+      if (why) return why
+      const nested = /^\s*[[{]/.test(s) ? attempt(() => parse(s)) : item
+      if (Predicate.isObjectOrArray(nested)) {
+        const found = walk(nested, depth + 1)
+        if (found) return found
+      }
+    }
+    if (Array.isArray(v))
+      for (const item of v) {
+        const why = walk(item, depth + 1)
+        if (why) return why
+      }
+  }
+  function scope(): Reason {
+    const raw = env.JSTACK_ALLOWED_GLOBS?.trim()
+    if (
+      !raw ||
+      !has(
+        norm(name),
+        "write edit multiedit notebookedit writefile editfile writetofile replacefilecontent multireplacefilecontent deletefile",
+      )
+    )
+      return
+    const globs = raw
+      .split(",")
+      .filter((x) => x.trim())
+      .map((g) => glob(g.trim().replaceAll("\\", "/").replace(/^\.\//, "")))
+    const base = currentTarget(resolve(cwd))
+    if (!base) return SCOPE_REASON.replace("{path}", cwd)
+    const root = proc(["git", "rev-parse", "--show-toplevel"], base, { timeout: 5000 }).stdout.trim() || base
+    for (const [k, v] of Object.entries(record(input))) {
+      if (!has(norm(k), "filepath path targetfile notebookpath") || !str(v).trim()) continue
+      const path = str(v)
+        .trim()
+        .replace(/^~\//, homedir() + "/")
+      const target = currentTarget(resolve(base, path))
+      if (!target) return SCOPE_REASON.replace("{path}", path)
+      const rel = relative(root, target)
+      if (/^\.\.(\/|$)/.test(rel) || (!/^\.proof(\/|$)/.test(rel) && !globs.some((g) => g.test(rel))))
+        return SCOPE_REASON.replace("{path}", rel)
+    }
+  }
+  const deny =
+    tool(name, input) ||
+    scope() ||
+    (typeof input === "string" && has(name.toLowerCase(), "bash run_command shell exec_command")
+      ? shell(input)
+      : walk(input, 0))
+  if (deny || !child) return deny
+  if (!name && p.hook_event_name === "PostCompact") attempt(() => reserve(self, true, env))
+  else if (name) return attempt(() => reserve(self, false, env))
+}
+// The two clients use different deny envelopes. Only Claude requires silence
+// on allow. Keep reservations outside transitions so replay cannot double bill.
+const contract = setupEffect().createMachine({
+  initial: "reading",
+  states: {
+    reading: { on: { Claude: { target: "claude" }, Antigravity: { target: "antigravity" } } },
+    claude: { on: { Allow: { target: "silent" }, Deny: { target: "block" } } },
+    antigravity: { on: { Allow: { target: "allow" }, Deny: { target: "deny" } } },
+    allow: { type: "final" },
+    deny: { type: "final" },
+    silent: { type: "final" },
+    block: { type: "final" },
+  },
+})
+export function response(p: Doc, env: NodeJS.ProcessEnv) {
+  const antigravity =
+    Predicate.isObject(p.toolCall) ||
+    (!p.tool_name &&
+      ["toolCall", "conversationId", "hookEventName", "workspacePaths", "continuationActive"].some(
+        (k) => k in p,
+      ))
+  const [start] = initialTransition(contract)
+  const [client] = transition(contract, start, { type: antigravity ? "Antigravity" : "Claude" })
+  const reason = evaluate(p, env)
+  const [reply] = transition(contract, client, { type: reason ? "Deny" : "Allow" })
+  if (reply.matches("silent")) return
+  if (reply.matches("allow")) return { decision: "allow" }
+  if (reply.matches("deny")) return { decision: "deny", reason }
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  }
+}

@@ -8,7 +8,7 @@ Apply when: you write, review or keep a permanent test.
 - Keep one-time proof in the packet, not in the test suite.
 
 Check: `prove`'s `references/test-bar.md` and
-`proof-pack.py verify --check-test-bar <base>`.
+`proof-pack.mjs verify --check-test-bar <base>`.
 
 Counter-signal: a timing, ordering or locking contract. There the steps are
 the behavior.

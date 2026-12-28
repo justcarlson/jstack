@@ -1,0 +1,306 @@
+[
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"in_progress\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [],
+    "code": 1,
+    "needle": "stopped after 2 polls"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"0000000000000000000000000000000000000000\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [],
+    "code": 1,
+    "needle": "comment '@codex review' to re-run"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [],
+    "code": 0,
+    "needle": "ready on aaaaaaa"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":true}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [],
+    "code": 1,
+    "needle": "blocked by codex unresolved findings"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":true}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [
+      {
+        "isResolved": true,
+        "path": "a.py",
+        "line": 1,
+        "comments": {
+          "nodes": [
+            {
+              "id": "t1",
+              "url": "https://github.com/o/r/pull/7#t1",
+              "body": "bug",
+              "author": {
+                "login": "chatgpt-codex-connector",
+                "__typename": "Bot"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "code": 0,
+    "needle": "ready on aaaaaaa"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":true}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [
+      {
+        "isResolved": true,
+        "path": "a.py",
+        "line": 1,
+        "comments": {
+          "nodes": [
+            {
+              "id": "t1",
+              "url": "https://github.com/o/r/pull/7#t1",
+              "body": "bug",
+              "author": {
+                "login": "chatgpt-codex-connector",
+                "__typename": "Bot"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "isResolved": false,
+        "path": "a.py",
+        "line": 1,
+        "comments": {
+          "nodes": [
+            {
+              "id": "t2",
+              "url": "https://github.com/o/r/pull/7#t2",
+              "body": "bug",
+              "author": {
+                "login": "chatgpt-codex-connector",
+                "__typename": "Bot"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "code": 1,
+    "needle": "blocked by 1 unresolved threads"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":true}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [
+      {
+        "isResolved": true,
+        "path": "a.py",
+        "line": 1,
+        "comments": {
+          "nodes": [
+            {
+              "id": "t1",
+              "url": "https://github.com/o/r/pull/7#t1",
+              "body": "bug",
+              "author": {
+                "login": "alice",
+                "__typename": "Bot"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "code": 1,
+    "needle": "blocked by codex unresolved findings"
+  },
+  {
+    "comments": [
+      {
+        "id": "c1",
+        "url": "https://github.com/o/r/pull/7#c1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "reviews": [],
+    "threads": [
+      {
+        "isResolved": false,
+        "path": "a.py",
+        "line": 1,
+        "comments": {
+          "nodes": [
+            {
+              "id": "t1",
+              "url": "https://github.com/o/r/pull/7#t1",
+              "body": "bug",
+              "author": {
+                "login": "chatgpt-codex-connector",
+                "__typename": "Bot"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "code": 1,
+    "needle": "blocked by 1 unresolved threads"
+  },
+  {
+    "comments": [
+      {
+        "id": "c2",
+        "url": "https://github.com/o/r/pull/7#c2",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"in_progress\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:05:00Z"
+      }
+    ],
+    "reviews": [
+      {
+        "id": "r1",
+        "url": "https://github.com/o/r/pull/7#r1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "state": "COMMENTED",
+        "submittedAt": "2026-01-01T00:01:00Z",
+        "commit": {
+          "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "threads": [],
+    "code": 1,
+    "needle": "stopped after 2 polls"
+  },
+  {
+    "comments": [
+      {
+        "id": "c2",
+        "url": "https://github.com/o/r/pull/7#c2",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":false}} -->",
+        "updatedAt": "2026-01-01T00:05:00Z"
+      }
+    ],
+    "reviews": [
+      {
+        "id": "r1",
+        "url": "https://github.com/o/r/pull/7#r1",
+        "author": {
+          "login": "chatgpt-codex-connector",
+          "__typename": "Bot"
+        },
+        "body": "Codex review\n<!-- codex-review-state:v1 {\"code_review\":{\"status\":\"completed\",\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_unresolved_findings\":true}} -->",
+        "state": "COMMENTED",
+        "submittedAt": "2026-01-01T00:01:00Z",
+        "commit": {
+          "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "threads": [],
+    "code": 0,
+    "needle": "ready on aaaaaaa"
+  }
+]

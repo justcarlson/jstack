@@ -18,10 +18,10 @@
 | `11-default-decline-feedback-and-trim-guidance.patch` | decline non-material review feedback | upstream adopts it |
 | `12-test-bar-and-zero-ci.patch` | 0-CI `pr-wait` fix, local PR-body check in `file-pr`, test-bar gates in `full-send`, `sol-loop`, `council` | upstream adopts equivalent behavior |
 | `13-layered-orchestration.patch` | Layer-2 worker boundary lines in `babysit-pr`, `full-send`, `council`, `sol-loop`, and `sol-loop` wording trims to fit the body cap | upstream adopts equivalent behavior |
-| `14-review-scope-hygiene.patch` | stop-on-`APPROVE`, blocker/should-only reviewer briefs, `proof-pack.py baseline` and `check-pr-body.py` review-ledger gates in `sol-loop`, `council`, `file-pr`, `full-send`, `pr`, and `sol-loop` wording trims to fit the body cap | upstream adopts equivalent behavior |
-| `15-no-self-settle.patch` | no-self-settle rule in `babysit-pr`, `full-send`, `full-stop` (an agent never settles or archives its own thread; `hooks/pre-tool-guard.py` enforces it); replaces the settle rules from patch 09 | upstream adopts equivalent behavior |
+| `14-review-scope-hygiene.patch` | stop-on-`APPROVE`, blocker/should-only reviewer briefs, `proof-pack.mjs baseline` and `check-pr-body.mjs` review-ledger gates in `sol-loop`, `council`, `file-pr`, `full-send`, `pr`, and `sol-loop` wording trims to fit the body cap | upstream adopts equivalent behavior |
+| `15-no-self-settle.patch` | no-self-settle rule in `babysit-pr`, `full-send`, `full-stop` (an agent never settles or archives its own thread; `hooks/pre-tool-guard.mjs` enforces it); replaces the settle rules from patch 09 | upstream adopts equivalent behavior |
 | `16-merge-authority-and-layer2-trim.patch` | `babysit-pr` merges only on explicit request and keeps non-merging callers; `sol-loop`, `council`, `full-send` defer Layer-2 and no-self-settle rules to `rules/AGENTS.md`; no Engram workstream references | upstream adopts equivalent behavior |
-| `mattpocock-skills/01-pr-review-ledger-and-proof.patch` | on `mattpocock/skills` `pr`: `## Review ledger` section, proof-packet embedding, file list (`scripts/check-pr-body.py` and `templates/pr-body.yml` are local additions) | upstream adopts equivalent behavior |
+| `mattpocock-skills/01-pr-review-ledger-and-proof.patch` | on `mattpocock/skills` `pr`: `## Review ledger` section, proof-packet embedding, file list (`scripts/check-pr-body.mjs` and `templates/pr-body.yml` are local additions) | upstream adopts equivalent behavior |
 
 ## Sync policy
 

@@ -82,14 +82,14 @@ Keep one short `README.md` beside the `.tla` or `.qnt` files:
 ## Guard flips and twins
 | Flip | Invariant | Twin test | Last mutation check |
 | --- | --- | --- | --- |
-| `same-key-guard` | `SameIdempotencyKey` | `test/intake-race.test.ts` ("reuses key after retry") | 2026-12-15 (`proof-pack.py mutation`) |
+| `same-key-guard` | `SameIdempotencyKey` | `test/intake-race.test.ts` ("reuses key after retry") | 2026-12-15 (`proof-pack.mjs mutation`) |
 ```
 
 ## 3. Runner wrapper (`tla-ts`) and JSON report schema
 
 Pin `tla-ts` to an exact version in `package.json` (`"tla-ts": "0.0.10"` or your vetted exact version). Run each check in a bounded Node child process so a state explosion or hang hits the timeout and reports `not-checked` instead of stalling or passing silently.
 
-Emit a JSON report matching `scripts/spec-lock.py check-report`:
+Emit a JSON report matching `scripts/spec-lock.mjs check-report`:
 
 ```json
 {
@@ -139,7 +139,7 @@ Result classification rules in your runner:
 
 ## 4. `spec-lock.json` manifest
 
-Place `spec-lock.json` beside the specs (or at repo root) and track it in Git (`scripts/spec-lock.py` evaluates against `origin/main`):
+Place `spec-lock.json` beside the specs (or at repo root) and track it in Git (`scripts/spec-lock.mjs` evaluates against `origin/main`):
 
 ```json
 {
@@ -173,14 +173,14 @@ When XState owns the lifecycle state machine and Effect owns I/O, retries, error
 3. **Runtime trace conformance (`everystate`):**
    - Emit structured state-transition logs from tests or staging runs and feed them to `everystate` against the `.tla` model to verify observed execution histories stay inside the modeled state space.
 
-## 6. Guard flips and `proof-pack.py mutation`
+## 6. Guard flips and `proof-pack.mjs mutation`
 
 For each invariant other than `TypeOK`:
 1. In the spec test runner, assert the guard line occurs in the `.tla` file **exactly once** (`guard_occurrences === 1`), replace it with the unguarded expression, and run the checker against that invariant alone. Require `violated_invariant === expected_invariant` and `trace_len >= 1`.
-2. Prove the real-code twin test catches the matching code bug with `proof-pack.py mutation`:
+2. Prove the real-code twin test catches the matching code bug with `proof-pack.mjs mutation`:
 
 ```sh
-proof-pack.py mutation \
+proof-pack.mjs mutation \
   --file src/intake.ts \
   --find "if (existing.erasedAt) return existing;" \
   --replace "/* guard removed */" \
@@ -191,5 +191,5 @@ proof-pack.py mutation \
 Then stamp the packet with base-branch spec lock verification:
 
 ```sh
-proof-pack.py verify --markdown --check-spec-lock origin/main --spec-report spec-report.json
+proof-pack.mjs verify --markdown --check-spec-lock origin/main --spec-report spec-report.json
 ```

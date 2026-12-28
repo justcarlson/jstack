@@ -12,7 +12,7 @@ Each candidate lives on a git ref: `refs/climb/<run>/<cand-id>`. Kept candidates
 
 ### Four lanes
 
-As `swarm_orchestrator` (fallback `lead`), run `wave.py admit --profile hill-climb-rung` (`<=4` writers, 0 metered) across the four lanes (one lane per worker). Gate candidates with `wave.py select` before holdout; run the Dedicated Merge Model only when 2–4 passing crossover candidates compete. Reserve `worker_strong` / `review` for Gate 3 critics, Stall L2/L3 diagnostics, Simplification rungs, and escalations.
+As `swarm_orchestrator` (fallback `lead`), run `wave.mjs admit --profile hill-climb-rung` (`<=4` writers, 0 metered) across the four lanes (one lane per worker). Gate candidates with `wave.mjs select` before holdout; run the Dedicated Merge Model only when 2–4 passing crossover candidates compete. Reserve `worker_strong` / `review` for Gate 3 critics, Stall L2/L3 diagnostics, Simplification rungs, and escalations.
 
 1. **Structural/Algorithmic.** Change the algorithm or data layout.
 2. **Systems/Execution.** Change caching, I/O, concurrency or batching.
@@ -21,7 +21,7 @@ As `swarm_orchestrator` (fallback `lead`), run `wave.py admit --profile hill-cli
 
 ### Parent selection
 
-Run `climb.py select-parents` to rank frontier parents (UCB with `--exploration`, default `0.5`) and assign orthogonal lanes (forces a `simplification` slot on cadence).
+Run `climb.mjs select-parents` to rank frontier parents (UCB with `--exploration`, default `0.5`) and assign orthogonal lanes (forces a `simplification` slot on cadence).
 
 ## Mode C: Two-Timescale harness climb
 
@@ -38,7 +38,7 @@ Change one surface per slow rung. Judge it only on the holdout.
 
 ## Frontier Digest
 
-Build each worker's digest with `climb.py digest` (capped under 2,500 tokens). Workers get only this digest and nothing else from past rungs.
+Build each worker's digest with `climb.mjs digest` (capped under 2,500 tokens). Workers get only this digest and nothing else from past rungs.
 
 ## Plateau Escape Ladder
 
@@ -52,4 +52,4 @@ None of these wake Main.
 
 ## Periodic Simplification Pass
 
-Every 6 kept rungs, run a Simplification rung on `worker_strong` against the best parent following [distill](../../distill/SKILL.md). Question abstractions, cut branches and LOC without moving them into tiny helper files, and verify with `distill-metrics.py compare --fail-on-shell-game`. Keep it under the Simplicity Criterion.
+Every 6 kept rungs, run a Simplification rung on `worker_strong` against the best parent following [distill](../../distill/SKILL.md). Question abstractions, cut branches and LOC without moving them into tiny helper files, and verify with `distill-metrics.mjs compare --fail-on-shell-game`. Keep it under the Simplicity Criterion.

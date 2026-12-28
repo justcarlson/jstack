@@ -6,7 +6,7 @@ description: Use when the user says "sol loop".
 # sol-loop
 
 - Require cross-family review before or after a PR for auth/RBAC, data integrity/migrations, concurrency/locks, security/secrets/firewall, public API/wire format, core orchestration/runtime or large multi-file logic.
-- Skip local `sol-loop`/`council` on low-risk PRs (docs, chores, config, lockfiles or small fixes) with clean deterministic CI, `proof-pack.py verify` and GitHub Codex Review (if active).
+- Skip local `sol-loop`/`council` on low-risk PRs (docs, chores, config, lockfiles or small fixes) with clean deterministic CI, `proof-pack.mjs verify` and GitHub Codex Review (if active).
 - If a small proved change or post-`APPROVE` bot fix needs review, use One-Step Diff Review (one delta round, no confirm on clean `APPROVE`).
 
 ## Scope
@@ -16,7 +16,7 @@ Run `git status --short`. Never stash, drop or include unrelated edits. Stop and
 - PR base via `gh pr view <n> --json baseRefName,headRefOid` then `git merge-base HEAD origin/<baseRefName>`.
 - Local base via `git merge-base HEAD origin/<default-branch>`. No remote? Use the user's base or `HEAD`.
 
-State intent and exclusions in 1-2 sentences. Run relevant checks and `proof-pack.py baseline --base <ref>` before Round 1.
+State intent and exclusions in 1-2 sentences. Run relevant checks and `proof-pack.mjs baseline --base <ref>` before Round 1.
 
 ## Rounds
 
@@ -43,9 +43,9 @@ Repeat within budget only for changed behavior or an open verified blocker/shoul
 
 ## Ship
 
-Stop and redesign if diverging (routine single-PR review stays direct). If stuck after 2 replies or out of rounds, show both sides in 2–3 lines and optionally escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.py select` + Dedicated Merge Model). Push only on request with `APPROVE` on the current diff and no open verified blocker/should.
+Stop and redesign if diverging (routine single-PR review stays direct). If stuck after 2 replies or out of rounds, show both sides in 2–3 lines and optionally escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.mjs select` + Dedicated Merge Model). Push only on request with `APPROVE` on the current diff and no open verified blocker/should.
 
-Run `check-pr-body.py` before `gh pr create` or `gh pr edit`. Above the model credit write
+Run `check-pr-body.mjs` before `gh pr create` or `gh pr edit`. Above the model credit write
 `Reviewed with sol-loop: <N> rounds with <model>. Reviewer verdict: approved at <short sha>`.
 
 Add `plus <M> narrow confirmation(s)` after `rounds` if used, `on <effort>` only if verified. Report rounds, model, diff size, fixes and declines with reasons, and push state.

@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One job, named for the required ruleset check: one VM boot, cached tools, parallel lanes.
+  # The required repository check runs on one VM.
   ci-ok:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -31,50 +31,87 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          enable-cache: false
-      - name: Cache uv, pytest venv, npm, and pinned CI tool archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/uv
-            ~/.cache/jstack-pytest-venv
-            ~/.npm
-            ~/.cache/jstack-ci-archives
-          key: ${{ runner.os }}-jstack-ci-v2-pytest9.0.1-xdist3.8.0-pyyaml6.0.3-ruff0.17.3-skills1.5.22-gl8.30.1-al1.7.12
-          restore-keys: |
-            ${{ runner.os }}-jstack-ci-v2-
-      - name: PR body follows the pr skill
-        if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 skills/pr/scripts/check-pr-body.py
-      - name: Private markers (tree and all history)
-        env:
-          PRIVATE_DENY_REGEX: ${{ secrets.PRIVATE_DENY_REGEX }}
-          IS_INTERNAL: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          node-version: '24.22.0'
+          package-manager-cache: false
+      - name: Install the pinned build toolchain
         run: |
-          if [ "$IS_INTERNAL" = "true" ]; then
-            python3 scripts/check_privacy.py --all --require-deny
-          else
-            python3 scripts/check_privacy.py --all
+          npm install --global pnpm@12.31.0
+          pnpm install --frozen-lockfile
+      - name: Typecheck, lint and format
+        run: pnpm run check
+      - name: Compare every installed executable to a clean build
+        run: pnpm run build:check
+      - name: Test installed commands and protocol transitions
+        run: pnpm exec vitest run --maxWorkers=2
+      - name: Validate skills and test ceilings
+        run: |
+          node scripts/validate-skills.mjs
+          node scripts/test-budget.mjs
+      - name: Check protocol models, counterexamples and state floors
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          checker=skills/model-protocol/scripts/spec-lock.mjs
+          if git cat-file -e "origin/$BASE_REF:$checker" 2>/dev/null; then
+            git show "origin/$BASE_REF:$checker" > "$RUNNER_TEMP/spec-lock.mjs"
+            checker="$RUNNER_TEMP/spec-lock.mjs"
           fi
-      - name: Run CI lanes concurrently
+          node "$checker" lock --base "origin/$BASE_REF"
+          pnpm run spec
+          node "$checker" check-report spec-report.json --base "origin/$BASE_REF" --strict-liveness
+      - name: Self-tests and offline evals
+        run: |
+          node skills/prove/scripts/proof-pack.mjs self-test
+          node skills/hill-climb/scripts/climb.mjs self-test
+          node skills/distill/scripts/distill-metrics.mjs self-test
+          node skills/distill/scripts/guardrails.mjs self-test
+          node skills/model-protocol/scripts/spec-lock.mjs self-test
+          node skills/epic/scripts/epic-state.mjs self-test
+          node skills/swarm/scripts/wave.mjs self-test
+          node skills/jstack-setup/scripts/jstack-rig.mjs self-test
+          node evals/run_hook_evals.mjs --self-test
+          node evals/run_epic_evals.mjs --self-test
+          node evals/run_hill_climb_evals.mjs --self-test
+          node evals/run_review_evals.mts
+      - name: Offline plugin cache from / and hook cold starts
+        run: pnpm run smoke
+      - name: Check skills CLI discovery
         env:
           NO_COLOR: '1'
           DISABLE_TELEMETRY: '1'
           DO_NOT_TRACK: '1'
           NPM_CONFIG_IGNORE_SCRIPTS: '1'
         run: |
-          set -euo pipefail
-          for node_bin in /opt/hostedtoolcache/node/24.*/x64/bin; do
-            if [ -x "$node_bin/node" ]; then
-              export PATH="$node_bin:$PATH"
-              break
-            fi
-          done
-          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/logs" "$HOME/.cache/jstack-ci-archives"
+          npx --yes skills@1.5.22 add "$PWD" --list > "$RUNNER_TEMP/skills-list.txt" 2>&1
+          node --input-type=module - "$RUNNER_TEMP/skills-list.txt" <<'NODE'
+          import {readFileSync, globSync} from "node:fs"
+          import assert from "node:assert/strict"
+          const listed = new Set([...readFileSync(process.argv[2], "utf8").matchAll(/^\S*\s{2,}([a-z0-9][a-z0-9-]*)\s*$/gm)].map(m => m[1]))
+          const skills = globSync("skills/*/SKILL.md").map(path => path.split("/")[1])
+          assert(skills.length)
+          assert.deepEqual(skills.filter(name => !listed.has(name)), [])
+          console.log("skills CLI lists all", skills.length, "skills")
+          NODE
+      - name: PR body follows the pr skill
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node skills/pr/scripts/check-pr-body.mjs --require-new-tests
+      - name: Private markers (tree and all history)
+        env:
+          PRIVATE_DENY_REGEX: ${{ secrets.PRIVATE_DENY_REGEX }}
+          IS_INTERNAL: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [ "$IS_INTERNAL" = "true" ]; then
+            node scripts/check-privacy.mjs --all --require-deny
+          else
+            node scripts/check-privacy.mjs --all
+          fi
+      - name: Check shell, workflows and Git history
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$HOME/.cache/jstack-ci-archives"
           export PATH="$RUNNER_TEMP/bin:$PATH"
 
           ensure_tool() {
@@ -88,108 +125,19 @@ jobs:
             fi
             tar -xzf "$archive" -C "$RUNNER_TEMP/bin" "$bin"
           }
-
-          lane_pytest() {
-            venv="$HOME/.cache/jstack-pytest-venv"
-            if [ ! -x "$venv/bin/pytest" ]; then
-              uv venv --python "$(command -v python3)" "$venv"
-              uv pip install --python "$venv/bin/python" pytest==9.0.1 pytest-xdist==3.8.0 pyyaml==6.0.3
-            fi
-            "$venv/bin/pytest" -n 4 --dist worksteal -p no:cacheprovider -q tests/
-          }
-
-          lane_static_and_gitleaks() {
-            ensure_tool \
-              https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-              551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb gitleaks &
-            p_gl=$!
-            ensure_tool \
-              https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-              8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint &
-            p_al=$!
-            python3 scripts/validate_skills.py
-            python3 scripts/test-budget.py
-            shellcheck install.sh skills/omarchy-dev/scripts/omarchy-vm
-            uvx ruff@0.17.3 check hooks scripts tests evals skills/ skills/babysit-pr/scripts/pr-wait skills/ci-retro/scripts/ci-timings skills/hindsight/scripts/hindsight-discover
-            wait "$p_gl" "$p_al"
-            actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/model-protocol/templates/spec-gate.yml
-            gitleaks git --no-banner --redact --verbose .
-          }
-
-          lane_evals_review() {
-            node evals/run_review_evals.mts
-          }
-
-          lane_evals_proof() {
-            python3 skills/prove/scripts/proof-pack.py self-test
-          }
-
-          lane_evals_fast() {
-            python3 skills/hill-climb/scripts/climb.py self-test
-            python3 evals/run_hook_evals.py --self-test
-            python3 evals/run_epic_evals.py --self-test
-            python3 evals/run_hill_climb_evals.py --self-test
-            python3 skills/distill/scripts/distill-metrics.py self-test
-            python3 skills/distill/scripts/guardrails.py self-test
-            python3 skills/model-protocol/scripts/spec-lock.py self-test
-            python3 skills/epic/scripts/epic-state.py self-test
-            python3 skills/swarm/scripts/wave.py self-test
-            python3 skills/jstack-setup/scripts/jstack-rig.py self-test
-          }
-
-          lane_skills_cli() {
-            if ! npx --yes skills@1.5.22 add "$PWD" --list > "$RUNNER_TEMP/skills-list.txt" 2>&1; then
-              cat "$RUNNER_TEMP/skills-list.txt"
-              return 1
-            fi
-            python3 - "$RUNNER_TEMP/skills-list.txt" <<'PY'
-          import pathlib, re, sys
-
-          text = pathlib.Path(sys.argv[1]).read_text()
-          listed = set(re.findall(r"(?m)^\S*\s{2,}([a-z0-9][a-z0-9-]*)\s*$", text))
-          want = {p.name for p in pathlib.Path("skills").iterdir() if (p / "SKILL.md").is_file()}
-          missing = sorted(want - listed)
-          if not want or missing:
-              print(text)
-              print(f"::error::skills CLI listed {len(want & listed)}/{len(want)}; missing: {', '.join(missing) or 'none'}")
-              sys.exit(1)
-          print(f"skills CLI lists all {len(want)} skills")
-          PY
-          }
-
-          lane_names=()
-          lane_pids=()
-          ( set -euo pipefail; t0=$(date +%s); lane_pytest; echo "[lane:pytest] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/pytest.log" 2>&1 &
-          lane_names+=(pytest); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_static_and_gitleaks; echo "[lane:static+gitleaks] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/static+gitleaks.log" 2>&1 &
-          lane_names+=(static+gitleaks); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_evals_review; echo "[lane:evals-review] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-review.log" 2>&1 &
-          lane_names+=(evals-review); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_evals_proof; echo "[lane:evals-proof] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-proof.log" 2>&1 &
-          lane_names+=(evals-proof); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_evals_fast; echo "[lane:evals-fast] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/evals-fast.log" 2>&1 &
-          lane_names+=(evals-fast); lane_pids+=("$!")
-          ( set -euo pipefail; t0=$(date +%s); lane_skills_cli; echo "[lane:skills-cli] ok in $(( $(date +%s) - t0 ))s" ) > "$RUNNER_TEMP/logs/skills-cli.log" 2>&1 &
-          lane_names+=(skills-cli); lane_pids+=("$!")
-
-          failed=0
-          for i in "${!lane_pids[@]}"; do
-            name="${lane_names[$i]}"
-            if wait "${lane_pids[$i]}"; then
-              echo "::group::lane ${name} (pass)"
-              cat "$RUNNER_TEMP/logs/${name}.log"
-              echo "::endgroup::"
-            else
-              failed=1
-              echo "::error::CI lane '${name}' failed"
-              cat "$RUNNER_TEMP/logs/${name}.log"
-            fi
-          done
-          exit "$failed"
+          ensure_tool \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb gitleaks
+          ensure_tool \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
+          shellcheck install.sh skills/omarchy-dev/scripts/omarchy-vm
+          actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/model-protocol/templates/spec-gate.yml skills/pr/templates/pr-body.yml
+          gitleaks git --no-banner --redact .
       - name: Epic evals live (manual dispatch only)
         if: github.event_name == 'workflow_dispatch' && inputs.live_evals
         env:
           EVAL_BASE_URL: ${{ secrets.EVAL_BASE_URL }}
           EVAL_API_KEY: ${{ secrets.EVAL_API_KEY }}
           EVAL_MODEL: ${{ inputs.eval_model }}
-        run: python3 evals/run_epic_evals.py --live --out "$RUNNER_TEMP/epic-scorecard.json"
+        run: node evals/run_epic_evals.mjs --live --out "$RUNNER_TEMP/epic-scorecard.json"

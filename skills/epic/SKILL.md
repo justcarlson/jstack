@@ -46,7 +46,7 @@ The Orchestrator wakes Main only with one of: `plan_ready`, `taste_pick`, `needs
 - `done`: report blockers first, then links and what is live. Never settle or archive this thread; the user does. Unpin only if this epic pinned it.
 - `blocked`: handle a routing switch via step 4. Report real blockers with a recommendation. Unpin only if this epic pinned it and work stops.
 
-Relay stop commands to the Orchestrator. `pause safely` ends in one report. `hard abort` cancels active delegates, runs `wave.py close --status cancelled` on open leases, and stops launched workers without further writes.
+Relay stop commands to the Orchestrator. `pause safely` ends in one report. `hard abort` cancels active delegates, runs `wave.mjs close --status cancelled` on open leases, and stops launched workers without further writes.
 
 ## Roles
 

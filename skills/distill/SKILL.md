@@ -14,19 +14,19 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 ## Loop
 
 1. **Lock behavior and measure baseline.**
-   Branch first if on the default branch. Lock live behavior with [prove](../prove/SKILL.md), then run `scripts/distill-metrics.py baseline` on the target paths (keep `.distill/` untracked).
+   Branch first if on the default branch. Lock live behavior with [prove](../prove/SKILL.md), then run `scripts/distill-metrics.mjs baseline` on the target paths (keep `.distill/` untracked).
 2. **Audit every big-picture abstraction (read-only).**
-   Fan out Lane A `audit-scour` (`wave.py`) across subsystems, refute proposed cuts per [swarm](../swarm/references/orchestrator.md), apply [patterns](references/patterns.md), and rank by branches and LOC removed.
+   Fan out Lane A `audit-scour` (`wave.mjs`) across subsystems, refute proposed cuts per [swarm](../swarm/references/orchestrator.md), apply [patterns](references/patterns.md), and rank by branches and LOC removed.
 3. **Cut ruthlessly (target 2-4x fewer branches and LOC).**
    Attack the biggest structural layers first, one cohesive commit per cut, re-running checks after each edit. Follow [patterns](references/patterns.md) and the [principles](../principles/SKILL.md) cards `subtract-before-you-add`, `model-the-domain` and `type-system-discipline` (discriminated unions, parse once at boundary, inline single-use wrappers, zero tiny-file shell games).
 4. **Tighten types.**
    Enable strict compiler checks for the stack (`ai-linting.md`) and remove `any`, chained casts (`as unknown as`), unreasoned suppressions, and silent fallback catches.
 5. **Look up and wire AI linting rules.**
-   Follow [ai-linting](references/ai-linting.md) (live docs lookup first, wire into default lint and CI, fix every violation). Prove each new rule with `proof-pack.py replay` against a pre-cut or past commit.
+   Follow [ai-linting](references/ai-linting.md) (live docs lookup first, wire into default lint and CI, fix every violation). Prove each new rule with `proof-pack.mjs replay` against a pre-cut or past commit.
 6. **Compare metrics and prove.**
-   Run `scripts/distill-metrics.py compare --markdown --fail-on-shell-game` (fails on branch growth, shell-game splits, or `slop_signals` growth). Re-run the full suite and `proof-pack.py verify --markdown` on the current head.
+   Run `scripts/distill-metrics.mjs compare --markdown --fail-on-shell-game` (fails on branch growth, shell-game splits, or `slop_signals` growth). Re-run the full suite and `proof-pack.mjs verify --markdown` on the current head.
 7. **Review and ship.**
-   Run cross-family [sol-loop](../sol-loop/SKILL.md) for high-risk cuts and [council](../council/SKILL.md) only on request. Before local review, run `proof-pack.py baseline --base <default-branch>`. Paste the metrics and proof from step 6 into PR `## Evidence` ([pr](../pr/SKILL.md)), then ship via [file-pr](../file-pr/SKILL.md) or [full-send](../full-send/SKILL.md).
+   Run cross-family [sol-loop](../sol-loop/SKILL.md) for high-risk cuts and [council](../council/SKILL.md) only on request. Before local review, run `proof-pack.mjs baseline --base <default-branch>`. Paste the metrics and proof from step 6 into PR `## Evidence` ([pr](../pr/SKILL.md)), then ship via [file-pr](../file-pr/SKILL.md) or [full-send](../full-send/SKILL.md).
 
 ## Guardrails
 
@@ -37,11 +37,11 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 
 ## Layer-2 worker
 
-Under an `epic` Orchestrator or a `hill-climb` Simplification Rung, stay inside the assigned worktree and file scope, start no subagents, and do not settle the parent or merge unless briefed. Return the `distill-metrics.py compare` table, the proof packet, and any new lint rules wired.
+Under an `epic` Orchestrator or a `hill-climb` Simplification Rung, stay inside the assigned worktree and file scope, start no subagents, and do not settle the parent or merge unless briefed. Return the `distill-metrics.mjs compare` table, the proof packet, and any new lint rules wired.
 
 ## Files
 
 - [patterns](references/patterns.md): abstraction-cutting, discriminated-union, and anti-shell-game patterns.
 - [ai-linting](references/ai-linting.md): AI linting rule categories, stack defaults, and live lookup checklist.
-- `scripts/guardrails.py`: stdlib Python CLI (`file-size`, `folder-shape`, `private-strings`, `all`, `self-test`); run `all` before and after a cut.
-- `scripts/distill-metrics.py`: stdlib Python CLI (`baseline`, `report`, `compare`, `self-test`).
+- `scripts/guardrails.mjs`: Node CLI (`file-size`, `folder-shape`, `private-strings`, `all`, `self-test`); run `all` before and after a cut.
+- `scripts/distill-metrics.mjs`: Node CLI (`baseline`, `report`, `compare`, `self-test`).

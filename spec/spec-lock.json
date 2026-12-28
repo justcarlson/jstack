@@ -1,0 +1,112 @@
+{
+  "safety": [
+    {
+      "config": "spec/Install.cfg",
+      "min_states": 10
+    },
+    {
+      "config": "spec/Climb.cfg",
+      "min_states": 14
+    },
+    {
+      "config": "spec/PrWait.cfg",
+      "min_states": 11
+    },
+    {
+      "config": "spec/ProofPack.cfg",
+      "min_states": 488
+    },
+    {
+      "config": "spec/Epic.cfg",
+      "min_states": 29
+    },
+    {
+      "config": "spec/Wave.cfg",
+      "min_states": 81
+    }
+  ],
+  "liveness": [
+    {
+      "config": "spec/InstallLive.cfg"
+    },
+    {
+      "config": "spec/ClimbLive.cfg"
+    },
+    {
+      "config": "spec/PrWaitLive.cfg"
+    },
+    {
+      "config": "spec/ProofPackLive.cfg"
+    },
+    {
+      "config": "spec/EpicLive.cfg"
+    },
+    {
+      "config": "spec/WaveLive.cfg"
+    }
+  ],
+  "weaker": [
+    {
+      "config": "spec/InstallWeak.cfg",
+      "expected_invariant": "AlwaysInstalled"
+    },
+    {
+      "config": "spec/ClimbWeak.cfg",
+      "expected_invariant": "RecoverableRung"
+    },
+    {
+      "config": "spec/PrWaitWeak.cfg",
+      "expected_invariant": "NoSilentAck"
+    },
+    {
+      "config": "spec/ProofPackWeak.cfg",
+      "expected_invariant": "FreshEvidence"
+    },
+    {
+      "config": "spec/EpicWeak.cfg",
+      "expected_invariant": "ReadyBeforeMerge"
+    },
+    {
+      "config": "spec/WaveWeak.cfg",
+      "expected_invariant": "BoundedAdmission"
+    }
+  ],
+  "flips": [
+    {
+      "name": "InstallGuard",
+      "invariant": "AlwaysInstalled",
+      "spec": "spec/Install.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "ClimbGuard",
+      "invariant": "RecoverableRung",
+      "spec": "spec/Climb.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "PrWaitGuard",
+      "invariant": "NoSilentAck",
+      "spec": "spec/PrWait.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "ProofPackGuard",
+      "invariant": "FreshEvidence",
+      "spec": "spec/ProofPack.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "EpicGuard",
+      "invariant": "ReadyBeforeMerge",
+      "spec": "spec/Epic.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "WaveGuard",
+      "invariant": "BoundedAdmission",
+      "spec": "spec/Wave.tla",
+      "guard": "IF Atomic THEN"
+    }
+  ]
+}

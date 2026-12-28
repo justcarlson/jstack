@@ -7,7 +7,7 @@ Apply when: a fix or feature could land as one narrow diff or as a sweep.
 - A cleanup you notice goes in its own commit or PR, with its own proof.
 - Review fixes answer a finding. They do not start a rewrite.
 
-Check: `proof-pack.py verify --max-review-churn N` fails when code grows
+Check: `proof-pack.mjs verify --max-review-churn N` fails when code grows
 after review without a finding to cite.
 
 Counter-signal: the narrow fix repeats a bug class in many places. Fix the

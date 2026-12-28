@@ -51,7 +51,7 @@ trace. A candidate with no measured win stays a proposal.
 
    Follow [no-prose](../no-prose/SKILL.md) when adding rules: mechanical rules become checks that can fail; only judgment calls belong in narrow `AGENTS.md` / coding standards.
 
-4. **Rank.** Order by seconds removed times runs/month, most first. For multi-workflow repos, scour via Lane A `audit-scour` (`wave.py`) and refute weak candidates per [swarm](../swarm/references/orchestrator.md) before picking. Present the evidence-backed list.
+4. **Rank.** Order by seconds removed times runs/month, most first. For multi-workflow repos, scour via Lane A `audit-scour` (`wave.mjs`) and refute weak candidates per [swarm](../swarm/references/orchestrator.md) before picking. Present the evidence-backed list.
 
 5. **Pick.** Apply the candidates the user picks. "Full send" picks every
    candidate in the list. A candidate that cannot show a measured win in step 6
@@ -82,5 +82,5 @@ record its labels, capacity and monthly budget in its own `AGENTS.md` or
 
 - [GUIDE.md](GUIDE.md): the playbook behind step 3. Read it before you pick
   candidates, and when you explain a candidate to the user.
-- `scripts/ci-timings`: run it in steps 2 and 6. It needs `python3` and an
+- `scripts/ci-timings`: run it in steps 2 and 6. It needs `node` and an
   authenticated `gh`. Run `scripts/ci-timings --help` first when unsure.

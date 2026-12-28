@@ -25,7 +25,7 @@ so a date span is approximate.
 
 - Each line is one JSON event. Field names differ by harness and version.
   Sample five lines with `jq -c 'keys'` before you write a filter.
-- Stream with `jq -c` or `python3`. Do not load whole files into your context.
+- Stream with `jq -c`. Do not load whole files into your context.
   Start from `--filter-jsonl` output, never from the raw file.
 - Skip Workspace-tainted sessions whole per `SKILL.md` (enforced by `WORKSPACE_RE` in `scripts/hindsight-discover --filter-jsonl`).
 - A parent session and its subagent files are one thread for the `>= 3` rule.

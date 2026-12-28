@@ -22,15 +22,15 @@ A green L1 does not prove a UI change. A screenshot of the wrong page proves not
 
 ## Packet
 
-Use `scripts/proof-pack.py`. It is stdlib Python. Options go after the command: `--dir` (default `.proof`), `--rig`, `--head`.
+Use `scripts/proof-pack.mjs`. Options go after the command: `--dir` (default `.proof`), `--rig`, `--head`.
 
 ```sh
-proof-pack.py init --task "what you claim" --level L2
-proof-pack.py run --level L1 --label tests -- pytest -q
-proof-pack.py run --level L2 --label smoke -- ./tool --version
-proof-pack.py run --level L2 --label red --expect-fail -- ./repro.sh
-proof-pack.py attach shot.png --surface web --level L3
-proof-pack.py verify --markdown
+proof-pack.mjs init --task "what you claim" --level L2
+proof-pack.mjs run --level L1 --label tests -- pnpm test
+proof-pack.mjs run --level L2 --label smoke -- ./tool --version
+proof-pack.mjs run --level L2 --label red --expect-fail -- ./repro.sh
+proof-pack.mjs attach shot.png --surface web --level L3
+proof-pack.mjs verify --markdown
 ```
 
 - `run` records redacted argv, exit, timing, head SHA and log (same `--label` replaces prior; concurrent `run` steps are safe).
@@ -39,8 +39,8 @@ proof-pack.py verify --markdown
 - `run --expect-fail` is a red-first repro; `replay --commit SHA --overlay PATH -- CMD` with `init --guard` proves a new check fails at `SHA` and passes on `HEAD`.
 - `baseline --base <ref>` records the non-test diff before `sol-loop` or `council` starts (run once, never inside `init`). `verify` prints `Review churn` and enforces `--max-review-churn N` until `note --review-growth-justification "<why>"` cites finding ids (e.g. `S1`).
 - `verify --markdown` prints the PR Evidence block (paste it; do not retype it). Pass `--check-test-bar BASE` (with `note --test-justification "<invariant>"` if needed) or `--check-spec-lock BASE` / `--spec-report FILE` for `model-protocol` specs.
-- Use `proof-pack.py mutation --file F --find OLD --replace NEW -- CMD` for planted-bug proofs. The Stop hook checks `verified_head_sha` and the tracked tree when a packet exists.
-- `wave.py gate`/`select` ([swarm](../swarm/references/orchestrator.md)) can invoke `proof-pack.py` checks in manifest `gate_ids`.
+- Use `proof-pack.mjs mutation --file F --find OLD --replace NEW -- CMD` for planted-bug proofs. The Stop hook checks `verified_head_sha` and the tracked tree when a packet exists.
+- `wave.mjs gate`/`select` ([swarm](../swarm/references/orchestrator.md)) can invoke `proof-pack.mjs` checks in manifest `gate_ids`.
 - After a post-review fix, refresh stale labels (keep `review_baseline` and `--guard` replays, not `init --force`).
 
 ## Test bar
@@ -49,7 +49,7 @@ Default to ephemeral proof; add a permanent test only if it passes all three gat
 
 ## Gate
 
-Before merge or handoff, match `verified_head_sha` in `.proof/pack.json` to the integrated PR head and read one real artifact. Refresh missing or stale proof and require `proof-pack.py verify` to pass; reuse current proof and green CI.
+Before merge or handoff, match `verified_head_sha` in `.proof/pack.json` to the integrated PR head and read one real artifact. Refresh missing or stale proof and require `proof-pack.mjs verify` to pass; reuse current proof and green CI.
 
 ## Refused or avoided
 
@@ -78,4 +78,4 @@ Run `jstack-setup` to describe your tools, uploader and fallback model.
 
 - `references/test-bar.md`: read before adding or reviewing a permanent test.
 - `references/surfaces.md`: read when choosing how to verify a surface: web, auth, desktop, VNC, video, audio, SSH, VM.
-- `scripts/proof-pack.py`: the packet CLI above.
+- `scripts/proof-pack.mjs`: the packet CLI above.

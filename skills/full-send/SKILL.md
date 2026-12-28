@@ -17,7 +17,7 @@ their assigned stop even when following the steps below. After a rebase, use `--
 
 1. **Build the full target directly.** Branch first if on the default branch. Skip invented pilots, phase check-ins and speculative compatibility shims. Add safeguards only for real risks or explicit gates.
 2. **Prove it.** Start with [file-pr](../file-pr/SKILL.md)'s single scrub, then follow [prove](../prove/SKILL.md). Start slow L2/L3 proof once builds and targeted L0/L1 pass.
-3. **Open and review.** Continue `file-pr` from the scrubbed diff. Skip local `sol-loop` for low-risk PRs. For high-risk diffs, run `proof-pack.py baseline --base <default-branch>` and cross-family `sol-loop` with `--allow-pending-proof` on Round 1 so review overlaps CI and slow proof.
+3. **Open and review.** Continue `file-pr` from the scrubbed diff. Skip local `sol-loop` for low-risk PRs. For high-risk diffs, run `proof-pack.mjs baseline --base <default-branch>` and cross-family `sol-loop` with `--allow-pending-proof` on Round 1 so review overlaps CI and slow proof.
 4. **Babysit** with `babysit-pr` (batch valid P0/P1 and intended-path P2 fixes into one proved push; follow its `@codex review` cap and decline/resolve rules).
 5. **Merge** only with authority and a passing gate.
 6. **Report** the PR link, merge commit, proof and decisions made.
@@ -26,14 +26,14 @@ Follow the PR to the assigned stop with `watch_pull_request` (or `pr-wait`). Cal
 
 ## Proof
 
-Paste `proof-pack.py verify --markdown` into PR Evidence. Keep repros in the packet. Follow `prove`'s test bar, fallback, and stop rules. Routine single-PR work stays direct (1 writer, zero swarm overhead); after 2 failed proof attempts on one premise, escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.py select` + Dedicated Merge Model). If unprovable, leave open and say why.
+Paste `proof-pack.mjs verify --markdown` into PR Evidence. Keep repros in the packet. Follow `prove`'s test bar, fallback, and stop rules. Routine single-PR work stays direct (1 writer, zero swarm overhead); after 2 failed proof attempts on one premise, escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.mjs select` + Dedicated Merge Model). If unprovable, leave open and say why.
 
 ## Merge gate (canonical)
 
 All of these must hold on the latest commit:
 
-- `proof-pack.py verify` exits 0 on the live head and covers the diff.
-- `check-pr-body.py` passes (including `## Review ledger` if local review ran).
+- `proof-pack.mjs verify` exits 0 on the live head and covers the diff.
+- `check-pr-body.mjs` passes (including `## Review ledger` if local review ran).
 - Required checks (`ci-ok`) are green.
 - Active gating review bots pass `babysit-pr`'s review gate (`pr-wait --until ready`: finished on the current head with zero unresolved review threads).
 - Cross-family `sol-loop` `APPROVE` on high-risk diffs (skipped on low-risk PRs).

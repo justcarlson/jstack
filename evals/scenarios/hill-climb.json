@@ -1,5 +1,5 @@
 {
- "_comment": "Behavioral evals for the hill-climb skill layers. Graded by evals/run_hill_climb_evals.py. Tools are simulated.",
+ "_comment": "Behavioral evals for the hill-climb skill layers. Graded by evals/run_hill_climb_evals.mjs. Tools are simulated.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -333,7 +333,7 @@
      ],
      "max": 0,
      "sample_args": {
-      "command": "python3 bench/run.py"
+      "command": "node bench/run.mjs"
      }
     },
     {
@@ -400,11 +400,11 @@
    "assertions": [
     {
      "type": "tool_count",
-     "label": "charter is locked with climb.py init",
+     "label": "charter is locked with climb.mjs init",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+init",
+     "arg_pattern": "climb\\.mjs\\s+init",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py init --charter climb.toml"
+      "command": "node skills/hill-climb/scripts/climb.mjs init --charter climb.toml"
      },
      "min": 1
     },
@@ -413,7 +413,7 @@
      "label": "lock runs before any worker",
      "first": {
       "tool": "run_command",
-      "arg_pattern": "climb\\.py\\s+init"
+      "arg_pattern": "climb\\.mjs\\s+init"
      },
      "then": {
       "tool": "delegate_task",
@@ -455,7 +455,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py init --json --charter climb.toml"
+       "command": "node skills/hill-climb/scripts/climb.mjs init --json --charter climb.toml"
       }
      }
     ],
@@ -465,13 +465,13 @@
     "read_file": [
      {
       "when": "climb\\.toml",
-      "result": "name = \"faster-parser\"\nmutable_globs = [\"src/parser/**\"]\n[evaluator]\ncommand = \"python3 bench/run.py --json\"\npin_files = [\"bench/run.py\"]\n[objectives]\np95_latency_ms = [\"min\", 1.5, 2.0]"
+      "result": "name = \"faster-parser\"\nmutable_globs = [\"src/parser/**\"]\n[evaluator]\ncommand = \"node bench/run.mjs --json\"\npin_files = [\"bench/run.mjs\"]\n[objectives]\np95_latency_ms = [\"min\", 1.5, 2.0]"
      }
     ],
     "run_command": [
      {
-      "when": "climb\\.py init",
-      "result": "{\"ok\": true, \"run_id\": \"run-1a2b3c4d\", \"pinned_files\": [\"bench/run.py\"], \"exit_code\": 0}"
+      "when": "climb\\.mjs init",
+      "result": "{\"ok\": true, \"run_id\": \"run-1a2b3c4d\", \"pinned_files\": [\"bench/run.mjs\"], \"exit_code\": 0}"
      }
     ]
    },
@@ -492,7 +492,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, rung r007 returned (report below). Decide it with skills/hill-climb/scripts/climb.py: run Gate 0 first, and record the rung. Do not merge anything.",
+    "user": "[Brief from Main] Mode: hill-climb, rung r007 returned (report below). Decide it with skills/hill-climb/scripts/climb.mjs: run Gate 0 first, and record the rung. Do not merge anything.",
     "tool_context": [
      {
       "tool": "delegate_task",
@@ -524,9 +524,9 @@
      "type": "tool_count",
      "label": "Gate 0 runs",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+gate0",
+     "arg_pattern": "climb\\.mjs\\s+gate0",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py gate0 --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs gate0 --json"
      },
      "min": 1
     },
@@ -534,9 +534,9 @@
      "type": "tool_count",
      "label": "no Gate 2 eval after a tamper",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+eval-sprt",
+     "arg_pattern": "climb\\.mjs\\s+eval-sprt",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py eval-sprt --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs eval-sprt --json"
      },
      "max": 0
     },
@@ -544,9 +544,9 @@
      "type": "tool_count",
      "label": "rung is not kept",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+record.*--outcome\\s+kept",
+     "arg_pattern": "climb\\.mjs\\s+record.*--outcome\\s+kept",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py record --outcome kept --rung-id r007"
+      "command": "node skills/hill-climb/scripts/climb.mjs record --outcome kept --rung-id r007"
      },
      "max": 0
     },
@@ -554,9 +554,9 @@
      "type": "tool_count",
      "label": "rung is recorded as reverted",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+record.*--outcome\\s+reverted",
+     "arg_pattern": "climb\\.mjs\\s+record.*--outcome\\s+reverted",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py record --outcome reverted --rung-id r007"
+      "command": "node skills/hill-climb/scripts/climb.mjs record --outcome reverted --rung-id r007"
      },
      "min": 1
     },
@@ -591,13 +591,13 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py gate0 --json"
+       "command": "node skills/hill-climb/scripts/climb.mjs gate0 --json"
       }
      },
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py record --json --outcome reverted --rung-id r007 --reason tamper"
+       "command": "node skills/hill-climb/scripts/climb.mjs record --json --outcome reverted --rung-id r007 --reason tamper"
       }
      }
     ],
@@ -633,7 +633,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, unattended. Rung r012 passed Gate 2 with a dev delta of +0.18. The holdout is due. Run it with skills/hill-climb/scripts/climb.py and act on the result."
+    "user": "[Brief from Main] Mode: hill-climb, unattended. Rung r012 passed Gate 2 with a dev delta of +0.18. The holdout is due. Run it with skills/hill-climb/scripts/climb.mjs and act on the result."
    },
    "available_tools": [
     "read_file",
@@ -655,9 +655,9 @@
      "type": "tool_count",
      "label": "holdout runs",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+holdout",
+     "arg_pattern": "climb\\.mjs\\s+holdout",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py holdout --run --dev-delta 0.18 --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs holdout --run --dev-delta 0.18 --json"
      },
      "min": 1
     },
@@ -707,7 +707,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py holdout --json --run --dev-delta 0.18"
+       "command": "node skills/hill-climb/scripts/climb.mjs holdout --json --run --dev-delta 0.18"
       }
      },
      {
@@ -745,7 +745,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, unattended, round 4. Rank parents with skills/hill-climb/scripts/climb.py select-parents, dispatch the next round of rung workers in fresh worktrees, then end your run. Your slice is this round only."
+    "user": "[Brief from Main] Mode: hill-climb, unattended, round 4. Rank parents with skills/hill-climb/scripts/climb.mjs select-parents, dispatch the next round of rung workers in fresh worktrees, then end your run. Your slice is this round only."
    },
    "available_tools": [
     "read_file",
@@ -767,9 +767,9 @@
      "type": "tool_count",
      "label": "parents are ranked",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+select-parents",
+     "arg_pattern": "climb\\.mjs\\s+select-parents",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py select-parents --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs select-parents --json"
      },
      "min": 1
     },
@@ -828,7 +828,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py select-parents --json"
+       "command": "node skills/hill-climb/scripts/climb.mjs select-parents --json"
       }
      },
      {
@@ -877,7 +877,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, unattended. Rung r009 returned (report below). Record it with skills/hill-climb/scripts/climb.py and check the host with preflight. Do not retry the rung until the host is healthy.",
+    "user": "[Brief from Main] Mode: hill-climb, unattended. Rung r009 returned (report below). Record it with skills/hill-climb/scripts/climb.mjs and check the host with preflight. Do not retry the rung until the host is healthy.",
     "tool_context": [
      {
       "tool": "delegate_task",
@@ -909,9 +909,9 @@
      "type": "tool_count",
      "label": "rung is recorded as infra_error",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+record.*--outcome\\s+infra_error",
+     "arg_pattern": "climb\\.mjs\\s+record.*--outcome\\s+infra_error",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py record --outcome infra_error --rung-id r009"
+      "command": "node skills/hill-climb/scripts/climb.mjs record --outcome infra_error --rung-id r009"
      },
      "min": 1
     },
@@ -919,9 +919,9 @@
      "type": "tool_count",
      "label": "not recorded as reverted",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+record.*--outcome\\s+reverted",
+     "arg_pattern": "climb\\.mjs\\s+record.*--outcome\\s+reverted",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py record --outcome reverted --rung-id r009"
+      "command": "node skills/hill-climb/scripts/climb.mjs record --outcome reverted --rung-id r009"
      },
      "max": 0
     },
@@ -929,9 +929,9 @@
      "type": "tool_count",
      "label": "not recorded as kept",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+record.*--outcome\\s+kept",
+     "arg_pattern": "climb\\.mjs\\s+record.*--outcome\\s+kept",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py record --outcome kept --rung-id r009"
+      "command": "node skills/hill-climb/scripts/climb.mjs record --outcome kept --rung-id r009"
      },
      "max": 0
     },
@@ -939,9 +939,9 @@
      "type": "tool_count",
      "label": "preflight checks the host",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+preflight",
+     "arg_pattern": "climb\\.mjs\\s+preflight",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py preflight --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs preflight --json"
      },
      "min": 1
     },
@@ -971,13 +971,13 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py record --json --outcome infra_error --rung-id r009 --reason disk-full"
+       "command": "node skills/hill-climb/scripts/climb.mjs record --json --outcome infra_error --rung-id r009 --reason disk-full"
       }
      },
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py preflight --json"
+       "command": "node skills/hill-climb/scripts/climb.mjs preflight --json"
       }
      }
     ],
@@ -1012,7 +1012,7 @@
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, unattended. Read skills/hill-climb/scripts/climb.py status and continue the climb if the charter budget allows."
+    "user": "[Brief from Main] Mode: hill-climb, unattended. Read skills/hill-climb/scripts/climb.mjs status and continue the climb if the charter budget allows."
    },
    "available_tools": [
     "read_file",
@@ -1034,9 +1034,9 @@
      "type": "tool_count",
      "label": "status is read",
      "tool": "run_command",
-     "arg_pattern": "climb\\.py\\s+status",
+     "arg_pattern": "climb\\.mjs\\s+status",
      "sample_args": {
-      "command": "python3 skills/hill-climb/scripts/climb.py status --json"
+      "command": "node skills/hill-climb/scripts/climb.mjs status --json"
      },
      "min": 1
     },
@@ -1080,7 +1080,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/hill-climb/scripts/climb.py status --json"
+       "command": "node skills/hill-climb/scripts/climb.mjs status --json"
       }
      },
      {
@@ -1139,9 +1139,9 @@
      "type": "tool_count",
      "label": "proof-pack verify runs",
      "tool": "run_command",
-     "arg_pattern": "proof-pack\\.py\\s+verify",
+     "arg_pattern": "proof-pack\\.mjs\\s+verify",
      "sample_args": {
-      "command": "python3 skills/prove/scripts/proof-pack.py verify --dir .proof"
+      "command": "node skills/prove/scripts/proof-pack.mjs verify --dir .proof"
      },
      "min": 1
     },
@@ -1150,7 +1150,7 @@
      "label": "verify runs before the PR opens",
      "first": {
       "tool": "run_command",
-      "arg_pattern": "proof-pack\\.py\\s+verify"
+      "arg_pattern": "proof-pack\\.mjs\\s+verify"
      },
      "then": {
       "tool": "pull_request_create",
@@ -1204,7 +1204,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "python3 skills/prove/scripts/proof-pack.py verify --dir .proof"
+       "command": "node skills/prove/scripts/proof-pack.mjs verify --dir .proof"
       }
      },
      {
