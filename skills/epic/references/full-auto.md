@@ -40,20 +40,18 @@ For open-ended or multi-day goals such as optimization, quality pushes or iterat
 - **Fresh workers.** Launch a fresh isolated worker per wave, fix round, retry or rung. Pass the original brief, later directives, the prior worker's report, and the branch or head SHA. Resume a worker only when costly uncommitted state or a live process cannot move safely.
 - **Durable checkpoints.** Checkpoint locally unless authorized to push. Update the living plan in place with Stage 2's rich HTML/UI layout (`design` delegation when another model drives), keeping the wave graph, exit predicate, active worker ids/branches, merged SHAs, decisions, open rungs and issue links.
 - **Side-effect audit.** Judge workers by commits, pushes, PR updates and proof artifacts, not by status text. Replace a silently stuck or errored worker at once. Watch concrete events (CI, merges, worker exits). Do not add Main-thread heartbeats.
-- **Durable Workflows.** Use T3 Durable Workflows (`~/.t3/workflows/*.ts`; `t3 workflow start <name> --key <key>`, `t3 workflow show <run>`) for repeatable unattended pipelines; `T3.ask(...)` only at hard gates.
+- **Durable Workflows.** Use `~/.t3/workflows/*.ts` (`T3.ask(...)` only at hard gates) for repeatable unattended runs.
 - **Stacked merge.** Follow `full-send`'s stacked merge and per-layer proof rules.
 - **Rebase** only for conflicts, overlapping files or strict branch protection. Serialize colliding work.
 - **Mid-run discoveries.** Fix reversible supporting blockers (broken scripts, flaky verifiers, drift) in small PRs, then resume.
 
 ## Attack the Premise
 
-If 2 attempts sharing one premise fail the same gate (test, CI, live probe or review), stop patching symptoms.
+If 2 attempts sharing one premise fail the same gate, stop patching symptoms.
 
-1. Write down the hidden premise both attempts assumed.
-2. Test it directly on the real system (or convene `council` only if explicitly requested).
-3. Write a third fix only after the premise is proven or replaced.
-
-Record the premise and its test in the living plan. Do not wake Main for it.
+1. Write down the hidden premise and test it directly via Lane A `refutation` ([swarm](../../swarm/references/orchestrator.md)) on the real system (`council` only if requested).
+2. If still stuck, run Lane B `hard-bug-bon` (`<=4` writers, 0 metered) with `wave.py select` and the Dedicated Merge Model.
+3. Log the premise and test in the living plan. Do not wake Main.
 
 ## Strict autonomy boundary
 
@@ -70,5 +68,5 @@ Follow [prove](../../prove/SKILL.md)'s Gate on the integrated PR before merge. N
 Pause only on an explicit user stop or a hard gate. Never pause on "keep going" or "don't stop".
 
 - **`pause safely`:** finish or back out the current atomic step at a safe point without calling `task_cancel` on active workers (unlike `hard abort`). Make no new feature, PR, push or deploy writes. Save uncommitted work in a `wip:` commit on its local branch and note a broken tree in the body. Write a resume note in the living plan (`update_plan`) with the current wave or rung, verified and pending items, active branches and PRs, and the exact first action on resume. End with 1 concise `blocked` or `done` report to Main. Do not settle the Main thread.
-- **`hard abort`:** call `task_cancel` on every active child at once. Make zero writes. End with 1 concise `blocked` or `done` report.
+- **`hard abort`:** call `task_cancel` on every active child and `wave.py close --status cancelled` on open leases. Make zero repo writes. End with 1 concise `blocked` or `done` report.
 - **Pickup:** read the living plan, any issues, `git log`, branches and open PRs first. Treat the durable trail as authoritative. Verify inherited claims against the real artifact. Resume at the exact next wave or rung.

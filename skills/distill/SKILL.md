@@ -16,7 +16,7 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 1. **Lock behavior and measure baseline.**
    Branch first if on the default branch. Lock live behavior with [prove](../prove/SKILL.md), then run `scripts/distill-metrics.py baseline` on the target paths (keep `.distill/` untracked).
 2. **Audit every big-picture abstraction (read-only).**
-   Fan out parallel read-only `worker_cheap` / `swarm_worker` tracks (Lossless Swarm raw dumps on disk) across subsystems, then synthesize and spot-check before cutting. Apply the zero-based boundary audit in [patterns](references/patterns.md) and rank cuts by total branches and LOC removed.
+   Fan out Lane A `audit-scour` (`wave.py`) across subsystems, refute proposed cuts per [swarm](../swarm/references/orchestrator.md), apply [patterns](references/patterns.md), and rank by branches and LOC removed.
 3. **Cut ruthlessly (target 2-4x fewer branches and LOC).**
    Attack the biggest structural layers first, one cohesive commit per cut, re-running checks after each edit. Follow [patterns](references/patterns.md) and the [principles](../principles/SKILL.md) cards `subtract-before-you-add`, `model-the-domain` and `type-system-discipline` (discriminated unions, parse once at boundary, inline single-use wrappers, zero tiny-file shell games).
 4. **Tighten types.**
@@ -30,10 +30,10 @@ Run the architecture audit and cut pass with the strongest reasoning model named
 
 ## Guardrails
 
-- **No shell games.** Scattering branches across dozens of tiny helper files makes AI comprehension worse. Keep related flow readable in one or two cohesive files.
-- **No silent feature drops.** Preserve live behavior and wire contracts. Delete dead code and speculative hooks, not working features.
-- **No test-bar regressions.** Keep safety invariants per `prove`'s `references/test-bar.md`. Delete only tests whose dead abstraction was removed or that fail the test bar.
-- **Ship cohesive cuts in one PR.** Split only genuinely independent subsystems or when a tool or CI enforces a hard limit.
+- **No shell games:** keep related flow readable in one or two cohesive files.
+- **No silent feature drops:** delete dead code and speculative hooks, not working features.
+- **No test-bar regressions:** keep invariants per `prove`'s `references/test-bar.md`.
+- **One PR:** split only independent subsystems or hard tool/CI limits.
 
 ## Layer-2 worker
 

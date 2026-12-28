@@ -48,9 +48,9 @@ COPY_IGNORE = ("__pycache__", "*.py[cod]", ".DS_Store")
 
 # Sibling skills each skill calls. Resolved transitively.
 DEPS: dict[str, tuple[str, ...]] = {
-    "sol-loop": ("prove",),
+    "sol-loop": ("prove", "swarm"),
     "council": ("prove", "sol-loop"),
-    "full-send": ("sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove"),
+    "full-send": ("sol-loop", "file-pr", "babysit-pr", "leaving-pr-comments", "pr", "prove", "swarm"),
     "full-stop": ("full-send",),
     "file-pr": ("babysit-pr", "leaving-pr-comments"),
     "babysit-pr": ("leaving-pr-comments", "full-send", "sol-loop", "file-pr"),
@@ -73,14 +73,15 @@ DEPS: dict[str, tuple[str, ...]] = {
         "t3-launch-worktrees",
     ),
     "model-protocol": ("prove",),
-    "hill-climb": ("prove", "sol-loop", "council", "full-send", "distill", "t3-launch-worktrees"),
-    "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles"),
-    "ci-retro": ("no-prose", "prove"),
-    "hindsight": ("principles", "prove"),
+    "hill-climb": ("prove", "sol-loop", "council", "full-send", "distill", "t3-launch-worktrees", "swarm"),
+    "distill": ("prove", "sol-loop", "council", "file-pr", "pr", "full-send", "principles", "swarm"),
+    "ci-retro": ("no-prose", "prove", "swarm"),
+    "hindsight": ("principles", "prove", "swarm"),
     "hindsight-setup": ("hindsight",),
     "shift-left": ("principles", "hindsight", "model-protocol", "distill", "no-prose", "ci-retro", "prove"),
     "no-prose": ("principles", "prove", "council"),
     "jstack-setup": ("prove",),
+    "prove": ("swarm",),
     "swarm": ("prove", "sol-loop", "council", "full-send", "file-pr", "pr", "babysit-pr", "t3-launch-worktrees"),
 }
 

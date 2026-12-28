@@ -2,9 +2,11 @@
 """Generic swarm wave admission, lease ledger, and deterministic pre-merge gate. Stdlib only.
 
 Commands:
+  profiles   print loop admission profile presets as JSON
   admit      evaluate pool quota/pace/budget under a file lock and issue a lease ticket
   close      release a seat, reconcile measured vs reserved spend, update circuit breaker
   gate       verify a candidate patch in a pristine detached temp worktree with trusted gates
+  select     gate multiple candidates, collapse duplicate trees, and emit merge-model routing
   status     print active, expired/fenced, and closed leases plus rolling 24h spend
   self-test  run built-in unit and adversarial checks
 
@@ -19,6 +21,7 @@ import fcntl
 import hashlib
 import json
 import os
+import random
 import re
 import secrets
 import signal
@@ -40,11 +43,56 @@ MC_PER_USD = 100_000_000
 MAX_LOG_LINES = 80
 MAX_LOG_BYTES = 4096
 MAX_PROSE_TOKENS = 400
+MAX_PACKET_TOKENS = 4000
+MAX_TOTAL_PACKET_TOKENS = 22000
+LOOP_PROFILES: dict[str, dict] = {
+    "epic-scout": {
+        "lane": "A", "kind": "reader", "isolation": "shared",
+        "max_requests": 4, "ttl_seconds": 900,
+        "allowed_pools": ("gemini", "metered"), "merge_model": "fresh_synthesis",
+    },
+    "epic-code": {
+        "lane": "B", "kind": "writer", "isolation": "worktree",
+        "max_requests": 12, "ttl_seconds": 1800,
+        "allowed_pools": ("gemini", "claude"), "max_writers": 4,
+        "merge_model": "separate_code_judge",
+    },
+    "hill-climb-scout": {
+        "lane": "A", "kind": "reader", "isolation": "shared",
+        "max_requests": 4, "ttl_seconds": 900,
+        "allowed_pools": ("gemini", "metered"),
+    },
+    "hill-climb-rung": {
+        "lane": "B", "kind": "writer", "isolation": "worktree",
+        "max_requests": 12, "ttl_seconds": 1800,
+        "allowed_pools": ("gemini", "claude"), "max_writers": 4,
+        "merge_model": "separate_code_judge",
+    },
+    "audit-scour": {
+        "lane": "A", "kind": "reader", "isolation": "shared",
+        "max_requests": 4, "ttl_seconds": 900,
+        "allowed_pools": ("gemini", "metered"),
+    },
+    "refutation": {
+        "lane": "A", "kind": "judge", "isolation": "shared",
+        "max_requests": 6, "ttl_seconds": 900,
+        "allowed_pools": ("gemini", "claude"), "default_to_real": False,
+    },
+    "hard-bug-bon": {
+        "lane": "B", "kind": "writer", "isolation": "worktree",
+        "max_requests": 12, "ttl_seconds": 1800,
+        "allowed_pools": ("gemini", "claude"), "max_writers": 4,
+        "merge_model": "separate_code_judge",
+    },
+}
 REQUIRED_RESULT_KEYS = frozenset({
     "id", "task_id", "base_sha", "status", "hypothesis", "cause", "evidence",
     "changed_paths", "invariants", "tradeoffs", "fails_if", "unknowns", "checks",
     "artifact_digest",
 })
+RESULT_LIST_FIELDS = ("changed_paths", "invariants", "tradeoffs", "fails_if", "unknowns", "evidence", "checks")
+RESULT_STR_FIELDS = ("hypothesis", "cause")
+PACKET_META_FIELDS = ("tradeoffs", "unknowns", "fails_if", "invariants", "hypothesis", "cause", "changed_paths")
 FORBIDDEN_RESULT_KEYS = frozenset({"test_cmd", "command", "commands", "shell", "argv", "env", "gate_cmds"})
 VALID_STATUSES = frozenset({"solved", "partial", "no_fix", "blocked"})
 IMMEDIATE_TRIP_ERRORS = frozenset({"401", "402", "403", "429", "400", "lease_mismatch", "spend_overrun"})
@@ -577,6 +625,32 @@ def _check_idempotency(state: dict, key: str, sig: dict) -> tuple[dict | None, i
     return lease, 0, None
 
 
+def default_state_path() -> Path:
+    if raw := os.environ.get("JSTACK_WAVE_STATE", "").strip():
+        return Path(raw)
+    if xdg := os.environ.get("XDG_STATE_HOME", "").strip():
+        return Path(xdg) / "jstack" / "wave" / "state.json"
+    return Path.home() / ".local" / "state" / "jstack" / "wave" / "state.json"
+
+
+def _resolve_state_path(raw: Path | None) -> Path:
+    return raw if raw is not None else default_state_path()
+
+
+def _resolve_select_state_path(raw: Path | None) -> Path | None:
+    if raw is not None:
+        return raw
+    if os.environ.get("JSTACK_WAVE_STATE", "").strip():
+        return default_state_path()
+    cand = default_state_path()
+    return cand if cand.is_file() else None
+
+
+def cmd_profiles(_args: argparse.Namespace) -> int:
+    print(json.dumps({"ok": True, "profiles": LOOP_PROFILES}, indent=2, sort_keys=True))
+    return 0
+
+
 def _lane_denial(active_leases: list[dict], policy: dict, args: argparse.Namespace) -> str | None:
     if len(active_leases) >= int(policy["max_live_total"]):
         return "max_live_total reached"
@@ -586,7 +660,10 @@ def _lane_denial(active_leases: list[dict], policy: dict, args: argparse.Namespa
         return "writers require worktree isolation"
     if args.pool == "metered":
         return "metered writers are disallowed"
-    if sum(1 for le in active_leases if le.get("kind") == "writer") >= int(policy["max_live_writers"]):
+    writer_cap = int(policy["max_live_writers"])
+    if args.profile and (prof_cap := LOOP_PROFILES[args.profile].get("max_writers")) is not None:
+        writer_cap = min(writer_cap, int(prof_cap))
+    if sum(1 for le in active_leases if le.get("kind") == "writer") >= writer_cap:
         return "max_live_writers reached"
     return None
 
@@ -613,11 +690,12 @@ def _record_lease(
     snapshot_observed_at: str | None = None,
 ) -> dict:
     lease_id = f"lease-{secrets.token_hex(8)}"
+    lane = LOOP_PROFILES[args.profile]["lane"] if args.profile else None
     lease = {
         "schema": LEASE_SCHEMA, "lease_id": lease_id, "run_id": args.run_id, "wave_id": args.wave_id,
         "seat_id": args.seat_id or f"seat-{len(state['leases']) + 1}", "coordinator_id": args.coordinator_id,
-        "task_id": args.task_id, "pool": args.pool, "kind": args.kind, "target": target,
-        "isolation": args.isolation, "max_requests": max_req, "cold_reserve_usd": mc_to_usd_str(reserve_mc),
+        "task_id": args.task_id, "pool": args.pool, "kind": args.kind, "profile": args.profile, "lane": lane,
+        "target": target, "isolation": args.isolation, "max_requests": max_req, "cold_reserve_usd": mc_to_usd_str(reserve_mc),
         "cold_reserve_micro_cents": reserve_mc, "issued_at": iso_utc(now),
         "expires_at": iso_utc(now + timedelta(seconds=ttl)), "nonce": secrets.token_hex(12),
         "idempotency_key": args.idempotency_key, "status": "active", "fenced": False,
@@ -641,15 +719,37 @@ def _record_lease(
     return lease
 
 
+def _resolve_profile_defaults(args: argparse.Namespace, policy: dict) -> tuple[str | None, int, int]:
+    profile = LOOP_PROFILES.get(args.profile) if args.profile else None
+    if profile is not None:
+        if args.kind is not None and args.kind != profile["kind"]:
+            raise ValueError(f"--kind {args.kind} conflicts with profile {args.profile} ({profile['kind']})")
+        if args.isolation is not None and args.isolation != profile["isolation"]:
+            raise ValueError(f"--isolation {args.isolation} conflicts with profile {args.profile} ({profile['isolation']})")
+        args.kind = profile["kind"]
+        args.isolation = profile["isolation"]
+        ttl = int(args.ttl_seconds if args.ttl_seconds is not None else profile["ttl_seconds"])
+        max_req = int(args.max_requests if args.max_requests is not None else profile["max_requests"])
+        return profile["lane"], ttl, max_req
+    args.kind = args.kind or "reader"
+    args.isolation = args.isolation or "shared"
+    ttl = int(args.ttl_seconds if args.ttl_seconds is not None else policy["metered"]["default_lease_ttl_seconds"])
+    max_req = int(args.max_requests if args.max_requests is not None else policy["metered"]["default_max_requests"])
+    return None, ttl, max_req
+
+
 def _parse_admit_inputs(args: argparse.Namespace) -> tuple[dict, dict, int, int, dict]:
+    coordinator_id = (args.coordinator_id if args.coordinator_id is not None else os.environ.get("T3CODE_THREAD_ID", "")).strip()
+    if not coordinator_id:
+        raise ValueError("--coordinator-id or T3CODE_THREAD_ID is required")
+    args.coordinator_id = coordinator_id
     options = json.loads(args.options)
     if not isinstance(options, dict):
         raise ValueError("--options must be a JSON object")
     policy = load_policy(args.policy, uncertainty_usd=args.uncertainty_usd, allow_claude=args.allow_claude)
     if args.now is not None:
         parse_ts(args.now, "--now")
-    ttl = int(args.ttl_seconds if args.ttl_seconds is not None else policy["metered"]["default_lease_ttl_seconds"])
-    max_req = int(args.max_requests if args.max_requests is not None else policy["metered"]["default_max_requests"])
+    lane, ttl, max_req = _resolve_profile_defaults(args, policy)
     if ttl <= 0 or max_req <= 0:
         raise ValueError("--ttl-seconds and --max-requests must be positive")
     target = {"providerInstanceId": args.provider, "model": args.model, "options": options}
@@ -666,6 +766,9 @@ def _parse_admit_inputs(args: argparse.Namespace) -> tuple[dict, dict, int, int,
         "target": target, "isolation": args.isolation, "ttl_seconds": ttl, "max_requests": max_req,
         "cold_reserve_usd": cold_norm, "uncertainty_usd": unc_norm,
     }
+    if args.profile is not None:
+        sig["profile"] = args.profile
+        sig["lane"] = lane
     return target, policy, ttl, max_req, sig
 
 
@@ -688,12 +791,18 @@ def _admit_locked(state: dict, args: argparse.Namespace, policy: dict, target: d
 
 
 def cmd_admit(args: argparse.Namespace) -> int:
+    if args.profile is not None:
+        profile = LOOP_PROFILES[args.profile]
+        if args.pool not in profile["allowed_pools"]:
+            print(json.dumps({"ok": False, "pool": args.pool, "profile": args.profile, "reason": f"pool {args.pool} is disallowed for profile {args.profile}"}))
+            return 3
     try:
         target, policy, ttl, max_req, sig = _parse_admit_inputs(args)
     except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
-    with locked_state(args.state) as state:
+    state_path = _resolve_state_path(args.state)
+    with locked_state(state_path) as state:
         now = now_utc(args.now)
         code, payload = _admit_locked(state, args, policy, target, sig, now, ttl, max_req)
     if code == 0 and args.ticket_out:
@@ -735,7 +844,8 @@ def cmd_close(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
 
-    with locked_state(args.state) as state:
+    state_path = _resolve_state_path(args.state)
+    with locked_state(state_path) as state:
         now = now_utc(args.now)
         fenced = fence_expired(state, now)
         lease = state["leases"].get(args.lease_id)
@@ -790,7 +900,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
-    with locked_state(args.state) as state:
+    state_path = _resolve_state_path(args.state)
+    with locked_state(state_path) as state:
         now = now_utc(args.now)
         fenced = fence_expired(state, now)
         counts: dict[str, int] = {}
@@ -1008,9 +1119,12 @@ def _check_result_fields(manifest: dict, result: dict, cand_dir: Path) -> list[s
         errors.append(f"result.json missing keys: {', '.join(missing)}")
     if result.get("task_id") != manifest["task_id"] or result.get("base_sha") != manifest["base_sha"]:
         errors.append("result.json task_id or base_sha mismatch")
-    if result.get("status") not in VALID_STATUSES:
+    status = result.get("status")
+    if not isinstance(status, str) or status not in VALID_STATUSES:
         errors.append("result.json status is invalid")
-    prose_chars = sum(len(str(result.get(k, ""))) for k in ("hypothesis", "cause"))
+    errors.extend(f"result.json.{f} must be a list" for f in RESULT_LIST_FIELDS if f in result and not isinstance(result[f], list))
+    errors.extend(f"result.json.{f} must be a string" for f in RESULT_STR_FIELDS if f in result and not isinstance(result[f], str))
+    prose_chars = sum(len(result[k]) for k in RESULT_STR_FIELDS if isinstance(result.get(k), str))
     if prose_chars // 4 > int(manifest.get("max_prose_tokens", MAX_PROSE_TOKENS)):
         errors.append("result.json prose exceeds token cap")
     log_path = cand_dir / "test.log"
@@ -1179,7 +1293,14 @@ def _verify_staged_tree(wt: Path, allowlist: list[str], protected: list[str]) ->
     return errors
 
 
-def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees: Path | None) -> tuple[int, dict]:
+def _apply_and_run_gates(
+    repo: Path,
+    manifest: dict,
+    patch_text: str,
+    seen_trees: Path | None,
+    *,
+    skip_trees: set[str] | None = None,
+) -> tuple[int, dict]:
     base_sha = manifest["base_sha"]
     allowlist = list(manifest["path_allowlist"])
     protected = list(DEFAULT_PROTECTED) + list(manifest.get("protected_paths") or [])
@@ -1205,7 +1326,8 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
                 return 3, {"ok": False, "errors": post_errors}
             tree = subprocess.run(["git", "-C", str(wt), "write-tree"], capture_output=True, text=True, check=True).stdout.strip()
             with _locked_tree(seen_trees, tree):
-                if _is_tree_seen(seen_trees, tree):
+                already_seen = (tree in skip_trees) if skip_trees is not None else _is_tree_seen(seen_trees, tree)
+                if already_seen:
                     return 4, {"ok": False, "duplicate": True, "reason": "duplicate_tree", "tree_sha": tree}
                 results: dict[str, dict] = {}
                 failed = False
@@ -1221,6 +1343,246 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
                 return (3 if failed else 0), {"ok": not failed, "tree_sha": tree, "gates": results}
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True, check=False)
+
+
+def _est_tokens(obj: object) -> int:
+    return (len(json.dumps(obj, sort_keys=True).encode("utf-8")) + 3) // 4
+
+
+def _anon_label(idx: int) -> str:
+    return f"cand-{chr(ord('A') + idx)}" if idx < 26 else f"cand-{idx + 1}"
+
+
+def _trim_str_to_fit(packet: dict, assign, text: str, max_tokens: int) -> str:
+    """Binary-search the longest character prefix of text keeping packet <= max_tokens."""
+    assign("")
+    if _est_tokens(packet) > max_tokens:
+        return ""
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        assign(text[:mid])
+        if _est_tokens(packet) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    best = text[:lo]
+    assign(best)
+    return best
+
+
+def _field_json_bytes(val: object) -> int:
+    if not val:
+        return 0
+    return len(json.dumps(val, sort_keys=True).encode("utf-8"))
+
+
+def _shrink_meta_field(packet: dict, field: str, max_tokens: int) -> bool:
+    val = packet.get(field)
+    if isinstance(val, str):
+        if not val:
+            return False
+        _trim_str_to_fit(packet, lambda s: packet.__setitem__(field, s), val, max_tokens)
+        return True
+    if isinstance(val, list):
+        if not val:
+            return False
+        sizes = [len(json.dumps(item, sort_keys=True).encode("utf-8")) for item in val]
+        max_sz = max(sizes)
+        if max_sz > 64:
+            idx = sizes.index(max_sz)
+            item = val[idx]
+            if isinstance(item, str):
+                shrunk = _trim_str_to_fit(packet, lambda s: val.__setitem__(idx, s), item, max_tokens)
+                if not shrunk:
+                    val.pop(idx)
+            else:
+                val.pop(idx)
+        elif len(val) > 1:
+            packet[field] = val[: len(val) // 2]
+        else:
+            packet[field] = []
+        return True
+    return False
+
+
+def _build_anon_packet(label: str, cand: dict, max_tokens: int = MAX_PACKET_TOKENS) -> dict:
+    res = cand["result"]
+    gates = {gid: {"exit_code": g["exit_code"], "timed_out": g["timed_out"], "output": g["output"]} for gid, g in cand["gates"].items()}
+    packet = {
+        "label": label,
+        "tree_sha": cand["tree_sha"],
+        "changed_paths": list(res["changed_paths"]),
+        "hypothesis": res["hypothesis"],
+        "cause": res["cause"],
+        "invariants": list(res["invariants"]),
+        "tradeoffs": list(res["tradeoffs"]),
+        "fails_if": list(res["fails_if"]),
+        "unknowns": list(res["unknowns"]),
+        "patch_diff": cand["patch_text"],
+        "gates": gates,
+    }
+    return packet if _est_tokens(packet) <= max_tokens else _shrink_packet(packet, max_tokens)
+
+
+def _cap_packet_list(packets: list[dict], total_cap: int = MAX_TOTAL_PACKET_TOKENS) -> list[dict]:
+    if not packets or sum(_est_tokens(p) for p in packets) <= total_cap:
+        return packets
+    per_cap = max(1, total_cap // len(packets))
+    return [p if _est_tokens(p) <= per_cap else _shrink_packet(p, per_cap) for p in packets]
+
+
+def _shrink_packet(packet: dict, max_tokens: int) -> dict:
+    trimmed = json.loads(json.dumps(packet))
+    while _est_tokens(trimmed) > max_tokens:
+        gates = trimmed.get("gates") if isinstance(trimmed.get("gates"), dict) else {}
+        non_empty_gates = [
+            (_field_json_bytes(str(g.get("output", ""))), gid)
+            for gid, g in gates.items()
+            if isinstance(g, dict) and g.get("output")
+        ]
+        # Always trim gate outputs first so verbose logs never wipe patch_diff.
+        if non_empty_gates:
+            _, gid = max(non_empty_gates)
+            gate = gates[gid]
+            _trim_str_to_fit(trimmed, lambda s, g=gate: g.__setitem__("output", s), str(gate["output"]), max_tokens)
+            continue
+        candidates = [(_field_json_bytes(trimmed.get("patch_diff")), "patch_diff")]
+        candidates.extend((_field_json_bytes(trimmed.get(f)), f) for f in PACKET_META_FIELDS)
+        best_sz, best_field = max(candidates, key=lambda pair: pair[0])
+        if best_sz > 0:
+            if best_field == "patch_diff":
+                trimmed["patch_truncated"] = True
+                _trim_str_to_fit(trimmed, lambda s: trimmed.__setitem__("patch_diff", s), str(trimmed.get("patch_diff", "")), max_tokens)
+            else:
+                trimmed["metadata_truncated"] = True
+                if not _shrink_meta_field(trimmed, best_field, max_tokens):
+                    trimmed[best_field] = "" if isinstance(trimmed.get(best_field), str) else []
+            continue
+        if gates:
+            trimmed["metadata_truncated"] = True
+            gates.pop(next(reversed(gates)))
+            continue
+        break
+    return trimmed
+
+
+def _paths_conflict(a: str, b: str) -> bool:
+    return a == b or b.startswith(a + "/") or a.startswith(b + "/")
+
+
+def _candidates_disjoint(passing: list[dict]) -> bool:
+    groups = [c["paths"] for c in passing]
+    for i, group_a in enumerate(groups):
+        for group_b in groups[i + 1 :]:
+            if any(_paths_conflict(a, b) for a in group_a for b in group_b):
+                return False
+    return True
+
+
+def _partition_brackets(items: list[dict]) -> list[list[dict]]:
+    chunks = [items[i : i + 4] for i in range(0, len(items), 4)]
+    if len(chunks) >= 2 and len(chunks[-1]) == 1:
+        chunks[-1].insert(0, chunks[-2].pop())
+    return chunks
+
+
+def _select_one_candidate(
+    repo: Path,
+    manifest: dict,
+    cand_dir: Path,
+    args: argparse.Namespace,
+    state_path: Path | None,
+    skip_trees: set[str],
+) -> tuple[str, dict]:
+    if args.lease_dir is not None:
+        lease_file = args.lease_dir / f"{cand_dir.name}.json"
+        if not lease_file.is_file():
+            return "rejected", {"candidate": cand_dir.name, "errors": [f"missing lease file {lease_file.name}"]}
+        if lease_err := verify_lease_for_gate(lease_file, manifest, state_path, args.now):
+            return "rejected", {"candidate": cand_dir.name, "errors": [lease_err]}
+    result, patch_text, patch_paths, c_errors = _validate_candidate(manifest, cand_dir)
+    if c_errors or result is None or patch_text is None:
+        return "rejected", {"candidate": cand_dir.name, "errors": c_errors}
+    rc, payload = _apply_and_run_gates(repo, manifest, patch_text, args.seen_trees, skip_trees=skip_trees)
+    if rc == 4:
+        return "duplicate", {"candidate": cand_dir.name, "tree_sha": payload.get("tree_sha"), "reason": "duplicate_tree"}
+    if rc != 0:
+        gates = payload.get("gates")
+        interrupted = isinstance(gates, dict) and any(_gate_interrupted(r) for r in gates.values())
+        return "rejected", {
+            "candidate": cand_dir.name, "tree_sha": payload.get("tree_sha"),
+            "errors": payload.get("errors"), "gates": gates, "interrupted": interrupted,
+        }
+    all_paths = sorted({*map(str, result["changed_paths"]), *patch_paths})
+    return "passing", {
+        "name": cand_dir.name, "result": result, "patch_text": patch_text,
+        "paths": all_paths, "tree_sha": payload["tree_sha"], "gates": payload["gates"],
+    }
+
+
+def _route_passing(passing: list[dict], duplicates: list[dict], rejected: list[dict], args: argparse.Namespace) -> tuple[int, dict]:
+    base = {"ok": bool(passing), "passing_count": len(passing), "duplicates": duplicates, "rejected": rejected}
+    if not passing:
+        return 3, {**base, "action": "repair_or_block"}
+    disjoint_ok = bool(args.disjoint) and _candidates_disjoint(passing)
+    if len(passing) == 1 or disjoint_ok:
+        selected = [{"candidate": c["name"], "tree_sha": c["tree_sha"], "changed_paths": c["paths"]} for c in passing]
+        return 0, {**base, "action": "direct_integrate", "disjoint": disjoint_ok, "selected": selected}
+    rng = random.Random(args.seed) if args.seed is not None else random.SystemRandom()
+    order = list(passing)
+    rng.shuffle(order)
+    labeled = [(_anon_label(i), cand) for i, cand in enumerate(order)]
+    anon_map = {lbl: {"candidate": c["name"], "result_id": c["result"].get("id"), "tree_sha": c["tree_sha"]} for lbl, c in labeled}
+    if len(order) <= 4:
+        packets = _cap_packet_list([_build_anon_packet(lbl, c) for lbl, c in labeled])
+        return 0, {**base, "action": "merge_model", "disjoint": disjoint_ok, "anonymization_map": anon_map, "packets": packets}
+    brackets = []
+    for idx, chunk in enumerate(_partition_brackets(labeled), 1):
+        pkts = _cap_packet_list([_build_anon_packet(lbl, c) for lbl, c in chunk])
+        brackets.append({"bracket_id": f"b{idx}", "labels": [lbl for lbl, _ in chunk], "packets": pkts})
+    return 0, {**base, "action": "bracket_merge", "disjoint": disjoint_ok, "anonymization_map": anon_map, "brackets": brackets}
+
+
+def cmd_select(args: argparse.Namespace) -> int:
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        if args.now is not None:
+            parse_ts(args.now, "--now")
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "errors": [str(exc)]}))
+        return 2
+    if m_errors := _validate_manifest(manifest):
+        print(json.dumps({"ok": False, "errors": m_errors}))
+        return 2
+    state_path = _resolve_select_state_path(args.state)
+    passing: list[dict] = []
+    seen_trees: dict[str, str] = {}
+    skip_trees: set[str] = set()
+    duplicates: list[dict] = []
+    rejected: list[dict] = []
+    for cand_dir in args.candidates:
+        kind, info = _select_one_candidate(args.repo, manifest, cand_dir, args, state_path, skip_trees)
+        if kind == "passing":
+            tree = info["tree_sha"]
+            if tree in seen_trees:
+                duplicates.append({"candidate": info["name"], "duplicate_of": seen_trees[tree], "tree_sha": tree})
+            else:
+                seen_trees[tree] = info["name"]
+                skip_trees.add(tree)
+                passing.append(info)
+        elif kind == "duplicate":
+            tree = info.get("tree_sha")
+            duplicates.append({**info, "duplicate_of": seen_trees.get(tree, "seen_trees")})
+        else:
+            interrupted = info.pop("interrupted", False)
+            if not interrupted and info.get("tree_sha") and info.get("gates"):
+                seen_trees[info["tree_sha"]] = info["candidate"]
+                skip_trees.add(info["tree_sha"])
+            rejected.append(info)
+    code, payload = _route_passing(passing, duplicates, rejected, args)
+    print(json.dumps(payload))
+    return code
 
 
 def cmd_gate(args: argparse.Namespace) -> int:
@@ -1752,32 +2114,336 @@ def _selftest_gate_spaces(tmp: Path, repo: Path, manifest: dict, expect) -> None
     expect("S8 gate accepts space path patch", rc_sp == 0 and out_sp["ok"])
 
 
+def _selftest_profiles_and_defaults(tmp: Path, expect) -> None:
+    rc_p, out_p = _run_cli(["profiles"])
+    expect("profiles prints all 7 presets", rc_p == 0 and set(out_p["profiles"]) == set(LOOP_PROFILES) and len(LOOP_PROFILES) == 7)
+    gem = tmp / "prof-ag.json"
+    gem.write_text(json.dumps({
+        "usageLimits": {
+            "checkedAt": "2026-12-27T19:20:00Z",
+            "windows": [
+                {"id": "gemini-5h", "usedPercent": 10, "resetAt": "2026-12-27T23:00:00Z"},
+                {"id": "gemini-weekly", "usedPercent": 20, "resetAt": "2027-01-02T23:00:00Z"},
+            ],
+        }
+    }))
+    xdg = tmp / "xdg-state"
+    saved = {k: os.environ.get(k) for k in ("JSTACK_WAVE_STATE", "XDG_STATE_HOME", "T3CODE_THREAD_ID")}
+    try:
+        os.environ.pop("JSTACK_WAVE_STATE", None)
+        os.environ["XDG_STATE_HOME"] = str(xdg)
+        os.environ["T3CODE_THREAD_ID"] = "thread-coord-42"
+        base = [
+            "admit", "--run-id", "rp", "--wave-id", "w1", "--task-id", "tp",
+            "--provider", "antigravity", "--model", "gemini-fast",
+            "--now", "2026-12-27T19:24:54Z", "--antigravity-cache", str(gem),
+        ]
+        # Denied metered pools for writer/refutation profiles (exit 3).
+        for prof in ("epic-code", "hill-climb-rung", "hard-bug-bon", "refutation"):
+            rc_d, _ = _run_cli([*base, "--profile", prof, "--pool", "metered"])
+            expect(f"profile {prof} rejects metered", rc_d == 3)
+        # Conflicting explicit --kind or --isolation fails with exit 2.
+        expect("profile kind conflict exit 2", _run_cli([*base, "--profile", "epic-code", "--pool", "gemini", "--kind", "reader"])[0] == 2)
+        expect("profile isolation conflict exit 2", _run_cli([*base, "--profile", "epic-scout", "--pool", "gemini", "--isolation", "worktree"])[0] == 2)
+        # Defaults resolve XDG state path, coordinator env, kind/isolation/max_requests/ttl, profile/lane recorded.
+        rc_ok, out_ok = _run_cli([*base, "--profile", "epic-code", "--pool", "gemini", "--idempotency-key", "kp1"])
+        le = out_ok["lease"]
+        expected_state = xdg / "jstack" / "wave" / "state.json"
+        expect(
+            "profile defaults + XDG state + env coordinator",
+            rc_ok == 0 and expected_state.is_file()
+            and le["coordinator_id"] == "thread-coord-42" and le["profile"] == "epic-code" and le["lane"] == "B"
+            and le["kind"] == "writer" and le["isolation"] == "worktree" and le["max_requests"] == 12,
+        )
+        # Idempotency sig includes profile/lane only when profiled.
+        expect("idempotency rejects different profile", _run_cli([*base, "--profile", "hill-climb-rung", "--pool", "gemini", "--idempotency-key", "kp1"])[0] == 2)
+        unprof_state = tmp / "unprof-state.json"
+        _, out_up = _run_cli([*base, "--state", str(unprof_state), "--pool", "gemini", "--idempotency-key", "ku1"])
+        up_sig = _load_state(unprof_state)["idempotency"]["ku1"]["sig"]
+        rc_up_rep, out_up_rep = _run_cli([*base, "--state", str(unprof_state), "--pool", "gemini", "--idempotency-key", "ku1"])
+        expect(
+            "S7 unprofiled idempotency omits profile/lane and replays",
+            "profile" not in up_sig and "lane" not in up_sig
+            and rc_up_rep == 0 and out_up_rep["idempotent_replay"]
+            and out_up_rep["lease"]["lease_id"] == out_up["lease"]["lease_id"],
+        )
+        # Missing coordinator_id and env fails exit 2.
+        os.environ.pop("T3CODE_THREAD_ID", None)
+        expect("missing coordinator exit 2", _run_cli([*base, "--profile", "epic-scout", "--pool", "gemini"])[0] == 2)
+        # Close and status also default to XDG state path.
+        expect("close defaults to XDG state", _run_cli(["close", "--lease-id", le["lease_id"], "--now", "2026-12-27T19:25:00Z"])[0] == 0)
+        rc_s, out_s = _run_cli(["status", "--now", "2026-12-27T19:25:00Z"])
+        expect("status defaults to XDG state", rc_s == 0 and out_s["counts"].get("closed") == 1)
+        # JSTACK_WAVE_STATE overrides XDG_STATE_HOME.
+        alt_state = tmp / "alt-state.json"
+        os.environ["JSTACK_WAVE_STATE"] = str(alt_state)
+        os.environ["T3CODE_THREAD_ID"] = "thread-alt"
+        rc_a, _ = _run_cli([*base, "--profile", "refutation", "--pool", "gemini"])
+        expect("JSTACK_WAVE_STATE overrides XDG", rc_a == 0 and alt_state.is_file())
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _selftest_select_packets(sdir: Path, repo: Path, base_sha: str, mk, expect) -> None:
+    # Astra S2: 4x4 KiB gate logs trim before patch_diff so patch stays intact.
+    verbose_gates = {
+        f"g{i}": {"argv": [sys.executable, "-c", f"print({chr(ord('a') + i)!r} * 4096)"], "timeout_seconds": 10}
+        for i in range(4)
+    }
+    vm_path = sdir / "verbose-manifest.json"
+    vm_path.write_text(json.dumps({
+        "schema": MANIFEST_SCHEMA, "run_id": "rv", "task_id": "ts", "base_sha": base_sha,
+        "path_allowlist": ["src/**"], "gates": verbose_gates, "gate_ids": list(verbose_gates),
+    }))
+    v1 = mk("v1", "src/app.py", "VALUE = 11\n")
+    v2 = mk("v2", "src/app.py", "VALUE = 12\n")
+    rc_v, out_v = _run_cli(["select", "--repo", str(repo), "--manifest", str(vm_path), "--candidates", str(v1), str(v2), "--seed", "3"])
+    expect(
+        "S2 verbose gate logs trim before patch_diff",
+        rc_v == 0 and out_v["action"] == "merge_model"
+        and all(not p.get("patch_truncated") and "VALUE = " in p["patch_diff"] and _est_tokens(p) <= MAX_PACKET_TOKENS for p in out_v["packets"])
+        and sum(_est_tokens(p) for p in out_v["packets"]) <= MAX_TOTAL_PACKET_TOKENS,
+    )
+    # Astra S3: oversized metadata fields bound both per-packet and total tokens.
+    big_cand = {
+        "result": {
+            "changed_paths": [f"src/file_{i}.py" for i in range(500)],
+            "hypothesis": "h" * 5000, "cause": "c" * 5000,
+            "invariants": ["inv" * 2000], "tradeoffs": ["tr" * 5000],
+            "fails_if": ["fi" * 2000], "unknowns": ["u" * 5000],
+        },
+        "patch_text": "diff --git a/src/app.py b/src/app.py\n+X = 1\n",
+        "tree_sha": "a" * 40,
+        "gates": {"ok": {"exit_code": 0, "timed_out": False, "output": "log" * 1000}},
+    }
+    bp = _build_anon_packet("cand-A", big_cand)
+    capped = _cap_packet_list([_build_anon_packet(f"cand-{i}", big_cand) for i in range(6)], total_cap=MAX_TOTAL_PACKET_TOKENS)
+    tiny_capped = _cap_packet_list([bp, bp, bp, bp], total_cap=1000)
+    expect(
+        "S3 packet and total token caps bound all metadata fields",
+        bp.get("metadata_truncated") is True and "X = 1" in bp["patch_diff"]
+        and _est_tokens(bp) <= MAX_PACKET_TOKENS
+        and sum(_est_tokens(p) for p in capped) <= MAX_TOTAL_PACKET_TOKENS
+        and sum(_est_tokens(p) for p in tiny_capped) <= 1000,
+    )
+    # Astra S4: malformed field types (e.g. unknowns: null) reject cleanly without crashing.
+    bad_type = mk("badtype", "src/app.py", "VALUE = 77\n")
+    bt_res = json.loads((bad_type / "result.json").read_text(encoding="utf-8"))
+    bt_res["unknowns"] = None
+    bt_res["hypothesis"] = 123
+    (bad_type / "result.json").write_text(json.dumps(bt_res))
+    good_s4 = mk("goods4", "src/app.py", "VALUE = 78\n")
+    mpath = sdir / "manifest.json"
+    rc_s4, out_s4 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad_type), str(good_s4)])
+    expect(
+        "S4 malformed result field types reject only that candidate",
+        rc_s4 == 0 and out_s4["action"] == "direct_integrate" and len(out_s4["rejected"]) == 1
+        and any("unknowns" in e for e in out_s4["rejected"][0]["errors"])
+        and any("hypothesis" in e for e in out_s4["rejected"][0]["errors"]),
+    )
+    # S4: unhashable status (e.g. []) rejects cleanly as JSON instead of raising TypeError.
+    bad_status = mk("badstatus", "src/app.py", "VALUE = 79\n")
+    bs_res = json.loads((bad_status / "result.json").read_text(encoding="utf-8"))
+    bs_res["status"] = []
+    (bad_status / "result.json").write_text(json.dumps(bs_res))
+    rc_bs, out_bs = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad_status), str(good_s4)])
+    expect(
+        "S4 unhashable status rejects cleanly",
+        rc_bs == 0 and out_bs["action"] == "direct_integrate" and len(out_bs["rejected"]) == 1
+        and any("status" in e for e in out_bs["rejected"][0]["errors"]),
+    )
+    # S9: non-ASCII UTF-8 patch retains a multi-KB prefix instead of shrinking to 0 bytes.
+    jp_patch = "diff --git a/src/app.py b/src/app.py\n+" + ("あ" * 6800) + "\n"
+    jp_cand = {
+        "result": {
+            "changed_paths": ["src/app.py"], "hypothesis": "jp", "cause": "jp",
+            "invariants": [], "tradeoffs": [], "fails_if": [], "unknowns": [],
+        },
+        "patch_text": jp_patch,
+        "tree_sha": "b" * 40,
+        "gates": {"ok": {"exit_code": 0, "timed_out": False, "output": "ok\n"}},
+    }
+    jp_pkt = _build_anon_packet("cand-A", jp_cand)
+    expect(
+        "S9 Japanese UTF-8 patch keeps non-empty prefix under token cap",
+        len(jp_patch.encode("utf-8")) > 20000
+        and jp_pkt.get("patch_truncated") is True
+        and jp_patch.startswith(jp_pkt["patch_diff"])
+        and len(jp_pkt["patch_diff"].encode("utf-8")) >= 4096
+        and _est_tokens(jp_pkt) <= MAX_PACKET_TOKENS,
+    )
+
+
+def _selftest_select_routing(sdir: Path, sel_state: Path, repo: Path, mpath: Path, cands: dict[str, Path], expect) -> None:
+    c1, c2, c3, c4, c5 = cands["c1"], cands["c2"], cands["c3"], cands["c4"], cands["c5"]
+    rc_m1, out_m1 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
+    rc_m2, out_m2 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
+    stripped = all(
+        "worker-" not in json.dumps(p) and "id" not in p and "task_id" not in p and _est_tokens(p) <= MAX_PACKET_TOKENS
+        for p in out_m1["packets"]
+    )
+    expect(
+        "select 2-4 merge_model anonymized and deterministic",
+        rc_m1 == 0 and rc_m2 == 0 and out_m1["action"] == "merge_model"
+        and out_m1["anonymization_map"] == out_m2["anonymization_map"]
+        and stripped and sum(_est_tokens(p) for p in out_m1["packets"]) <= MAX_TOTAL_PACKET_TOKENS,
+    )
+    rc_b, out_b = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), str(c4), str(c5), "--seed", "9"])
+    sizes = [len(b["packets"]) for b in out_b["brackets"]]
+    expect("select 5+ bracket_merge sizes 2-4", rc_b == 0 and out_b["action"] == "bracket_merge" and all(2 <= n <= 4 for n in sizes))
+    ldir = sdir / "leases"
+    ldir.mkdir()
+    rc_nl, out_nl = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir)])
+    expect("select --lease-dir rejects missing lease", rc_nl == 3 and out_nl["action"] == "repair_or_block")
+    lease_rec = {
+        "schema": LEASE_SCHEMA, "lease_id": "l1", "run_id": "rs", "task_id": "ts",
+        "status": "active", "fenced": False, "nonce": "n1", "expires_at": "2099-01-01T00:00:00Z",
+    }
+    (ldir / "c1.json").write_text(json.dumps(lease_rec))
+    _save_state(sel_state, {**empty_state(), "leases": {"l1": lease_rec}})
+    rc_wl, out_wl = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir), "--now", "2026-12-27T00:00:00Z"])
+    expect("select --lease-dir accepts valid lease", rc_wl == 0 and out_wl["action"] == "direct_integrate")
+
+
+def _selftest_select(tmp: Path, repo: Path, base_sha: str, expect) -> None:
+    sdir = tmp / "select"
+    sdir.mkdir()
+    sel_state = sdir / "state.json"
+    saved = {k: os.environ.get(k) for k in ("JSTACK_WAVE_STATE", "XDG_STATE_HOME")}
+    try:
+        os.environ["JSTACK_WAVE_STATE"] = str(sel_state)
+        os.environ["XDG_STATE_HOME"] = str(sdir / "xdg")
+        manifest = {
+            "schema": MANIFEST_SCHEMA, "run_id": "rs", "task_id": "ts", "base_sha": base_sha,
+            "path_allowlist": ["src/**"], "protected_paths": ["hooks/**"],
+            "gates": {"ok": {"argv": [sys.executable, "-c", "print('gate-ok')"], "timeout_seconds": 10}},
+            "gate_ids": ["ok"],
+        }
+        mpath = sdir / "manifest.json"
+        mpath.write_text(json.dumps(manifest))
+
+        def mk(name: str, rel: str, content: str, *, extra_hyp: str = "fix", status: str = "solved", bad_digest: bool = False) -> Path:
+            fpath = repo / rel
+            old = fpath.read_text() if fpath.exists() else None
+            fpath.parent.mkdir(parents=True, exist_ok=True)
+            fpath.write_text(content)
+            if old is None:
+                patch = subprocess.run(["git", "-C", str(repo), "diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/", "/dev/null", rel], capture_output=True, text=True, check=False).stdout
+                patch = patch.replace("diff --git a/dev/null b/", f"diff --git a/{rel} b/")
+                fpath.unlink()
+            else:
+                patch = subprocess.run(["git", "-C", str(repo), "diff", "--src-prefix=a/", "--dst-prefix=b/", "--", rel], capture_output=True, text=True, check=True).stdout
+                fpath.write_text(old)
+            cdir = sdir / name
+            cdir.mkdir()
+            (cdir / "patch.diff").write_text(patch)
+            (cdir / "result.json").write_text(json.dumps({
+                "id": f"worker-{name}", "task_id": "ts", "base_sha": base_sha, "status": status,
+                "hypothesis": extra_hyp, "cause": "cause", "evidence": [], "changed_paths": [rel],
+                "invariants": ["inv"], "tradeoffs": ["tr"], "fails_if": ["fi"], "unknowns": ["u"], "checks": [],
+                "artifact_digest": "0" * 64 if bad_digest else compute_artifact_digest(cdir),
+            }))
+            return cdir
+
+        bad = mk("bad", "src/app.py", "VALUE = 9\n", bad_digest=True)
+        c1 = mk("c1", "src/app.py", "VALUE = 10\n", extra_hyp="ten")
+        c1_dup = mk("c1dup", "src/app.py", "VALUE = 10\n", extra_hyp="ten copy")
+        cands = {f"c{i}": mk(f"c{i}", "src/app.py", f"VALUE = {i * 10}\n", extra_hyp="twenty" if i == 2 else "fix") for i in range(2, 6)}
+        cands["c1"] = c1
+        d1, d2 = mk("d1", "src/mod_a.py", "A = 1\n"), mk("d2", "src/mod_b.py", "B = 2\n")
+        anc1, anc2 = mk("anc1", "src/config", "cfg = 1\n"), mk("anc2", "src/config/default.toml", "k = 1\n")
+        rc0, out0 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad)])
+        expect("select 0 passing repair_or_block", rc0 == 3 and out0["action"] == "repair_or_block")
+        sel_seen, cnt_log, cnt_mpath = sdir / "seen.json", sdir / "gate-count.log", sdir / "cnt-manifest.json"
+        cnt_mpath.write_text(json.dumps({
+            **manifest,
+            "gates": {"cnt": {"argv": [sys.executable, "-c", f"open({str(cnt_log)!r}, 'a').write('1\\n')"], "timeout_seconds": 10}},
+            "gate_ids": ["cnt"],
+        }))
+        rc1, out1 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(cnt_mpath), "--candidates", str(c1), str(c1_dup), str(bad), "--seen-trees", str(sel_seen)])
+        rc1_re, out1_re = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--seen-trees", str(sel_seen)])
+        rc_gate_dup, _ = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(c1), "--seen-trees", str(sel_seen)])
+        expect(
+            "select 1 unique + dup collapse + reused seen-trees",
+            rc1 == 0 and out1["action"] == "direct_integrate" and len(out1["duplicates"]) == 1 and len(out1["rejected"]) == 1
+            and cnt_log.read_text(encoding="utf-8").splitlines() == ["1"]
+            and isinstance(json.loads(sel_seen.read_text(encoding="utf-8")), list)
+            and rc1_re == 0 and out1_re["action"] == "direct_integrate"
+            and rc_gate_dup == 4,
+        )
+        rc_dj, out_dj = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(d1), str(d2), "--disjoint"])
+        expect("select disjoint direct_integrate", rc_dj == 0 and out_dj["action"] == "direct_integrate" and out_dj["disjoint"])
+        rc_ov, out_ov = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(cands["c2"]), "--disjoint", "--seed", "7"])
+        rc_anc, out_anc = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(anc1), str(anc2), "--disjoint", "--seed", "7"])
+        expect(
+            "select overlapping and ancestor-path override --disjoint",
+            rc_ov == 0 and out_ov["action"] == "merge_model" and out_ov["disjoint"] is False
+            and rc_anc == 0 and out_anc["action"] == "merge_model" and out_anc["disjoint"] is False,
+        )
+        _selftest_select_routing(sdir, sel_state, repo, mpath, cands, expect)
+        _selftest_select_packets(sdir, repo, base_sha, mk, expect)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def cmd_self_test(_args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="jstack-wave-test-") as raw:
         tmp = Path(raw)
         failed = _selftest_admit_close(tmp) + _selftest_gate(tmp)
+        pfail: list[str] = []
+        _selftest_profiles_and_defaults(tmp, lambda n, ok: None if ok else pfail.append(n))
+        repo = tmp / "repo"
+        base_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        _selftest_select(tmp, repo, base_sha, lambda n, ok: None if ok else pfail.append(n))
+        failed += pfail
     for name in failed:
         print(f"FAIL: {name}", file=sys.stderr)
     if failed:
         return 1
-    print("ok: wave admit, close, reconciliation, race lock, quota gates, and deterministic gate")
+    print("ok: wave profiles, admit, close, reconciliation, race lock, quota gates, gate, and select")
     return 0
+
+
+def _add_select_parser(sub) -> None:
+    sel = sub.add_parser("select", help="gate candidates, collapse duplicates, and compute merge-model routing")
+    sel.add_argument("--repo", type=Path, default=Path("."))
+    sel.add_argument("--manifest", type=Path, required=True)
+    sel.add_argument("--candidates", type=Path, nargs="+", required=True)
+    sel.add_argument("--seen-trees", type=Path)
+    sel.add_argument("--disjoint", action="store_true")
+    sel.add_argument("--seed", type=int)
+    sel.add_argument("--lease-dir", type=Path)
+    sel.add_argument("--state", type=Path)
+    sel.add_argument("--now")
+    sel.set_defaults(func=cmd_select)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="wave.py", description="Wave admission, lease ledger, and deterministic gate.")
     sub = p.add_subparsers(dest="command", required=True)
 
+    pr = sub.add_parser("profiles", help="print loop admission profile presets as JSON")
+    pr.set_defaults(func=cmd_profiles)
+
     a = sub.add_parser("admit", help="admit one worker seat and emit a lease ticket")
-    a.add_argument("--state", type=Path, required=True)
+    a.add_argument("--state", type=Path, default=None)
     a.add_argument("--policy", type=Path)
+    a.add_argument("--profile", choices=tuple(sorted(LOOP_PROFILES)))
     a.add_argument("--pool", choices=("metered", "gemini", "claude"), required=True)
-    a.add_argument("--kind", choices=("reader", "writer", "judge"), default="reader")
-    a.add_argument("--isolation", choices=("shared", "worktree"), default="shared")
+    a.add_argument("--kind", choices=("reader", "writer", "judge"), default=None)
+    a.add_argument("--isolation", choices=("shared", "worktree"), default=None)
     a.add_argument("--run-id", required=True)
     a.add_argument("--wave-id", required=True)
     a.add_argument("--seat-id")
-    a.add_argument("--coordinator-id", required=True)
+    a.add_argument("--coordinator-id", default=None)
     a.add_argument("--task-id", required=True)
     a.add_argument("--provider", required=True)
     a.add_argument("--model", required=True)
@@ -1795,7 +2461,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.set_defaults(func=cmd_admit)
 
     c = sub.add_parser("close", help="release a seat and reconcile spend")
-    c.add_argument("--state", type=Path, required=True)
+    c.add_argument("--state", type=Path, default=None)
     c.add_argument("--lease-id", required=True)
     c.add_argument("--measured-usd")
     c.add_argument("--status", choices=("closed", "failed", "timeout", "cancelled"), default="closed")
@@ -1813,8 +2479,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--now")
     g.set_defaults(func=cmd_gate)
 
+    _add_select_parser(sub)
+
     s = sub.add_parser("status", help="print wave lease and rolling 24h spend status")
-    s.add_argument("--state", type=Path, required=True)
+    s.add_argument("--state", type=Path, default=None)
     s.add_argument("--now")
     s.set_defaults(func=cmd_status)
 

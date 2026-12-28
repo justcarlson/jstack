@@ -21,7 +21,8 @@ sys.modules[spec.name] = install
 spec.loader.exec_module(install)
 
 ALL = sorted(p.name for p in SKILLS.iterdir() if (p / "SKILL.md").is_file())
-PR_WORKFLOW = sorted({"babysit-pr", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove", "sol-loop"})
+PR_WORKFLOW = sorted({"babysit-pr", "council", "file-pr", "full-send", "leaving-pr-comments", "pr", "prove",
+                      "sol-loop", "swarm", "t3-launch-worktrees"})
 
 
 def run(home: Path, *args: str, env: dict[str, str] | None = None) -> int:
@@ -62,9 +63,9 @@ def test_resolve_is_transitive():
     assert install.resolve(["full-stop"]) == sorted([*PR_WORKFLOW, "full-stop"])
     assert install.resolve(["file-pr"]) == PR_WORKFLOW
     assert install.resolve(["babysit-pr"]) == PR_WORKFLOW
-    assert install.resolve(["council"]) == ["council", "prove", "sol-loop"]
+    assert install.resolve(["council"]) == PR_WORKFLOW
     assert install.resolve(["modernize"]) == ["leaving-pr-comments", "modernize"]
-    assert install.resolve(["hindsight-setup"]) == ["hindsight", "hindsight-setup", "principles", "prove"]
+    assert install.resolve(["hindsight-setup"]) == sorted([*PR_WORKFLOW, "hindsight", "hindsight-setup", "principles"])
     assert install.resolve(["full-stop"], with_deps=False) == ["full-stop"]
     epic = install.resolve(["epic"])
     assert {"full-send", "prove", "council", "hindsight", "t3-launch-worktrees", "pr"} <= set(epic)

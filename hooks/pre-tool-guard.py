@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -91,7 +92,7 @@ CODEX_MODEL_REASON = (
 )
 LEASE_REASON = (
     "Metered swarm delegation requires a valid, unexpired, target-matching wave lease "
-    "(JSTACK_WAVE_LEASE) with no council exception."
+    "(JSTACK_WAVE_LEASE or coordinator-scoped wave state file) with no council exception."
 )
 BREAK_GLASS_REASON = "A command may not mention JSTACK_HUMAN_BREAK_GLASS. Only a human sets it, before the session."
 
@@ -147,6 +148,7 @@ WATCH_TOOL = "watchpullrequest"
 LAUNCH_TOOL = "t3threadlaunch"
 DELEGATE_TOOL = "delegatetask"
 LEASE_SCHEMA = "jstack.wave-lease/1"
+STATE_SCHEMA = "jstack.wave-state/1"
 OPENAI_MODEL_RE = re.compile(r"^(?:openai/)?(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|codex-)", re.IGNORECASE)
 LEASE_REQUIRED_KEYS = ("lease_id", "run_id", "wave_id", "seat_id", "coordinator_id", "task_id", "nonce", "expires_at")
 SETTLE_ACTIONS = frozenset({"settle", "archive"})
@@ -283,24 +285,90 @@ def _verify_lease_state(lease: dict, now: datetime) -> bool:
     return stored.get("nonce") == lease.get("nonce") and s_exp is not None and s_exp > now
 
 
-def _verify_wave_lease(provider: str, model: str, options: dict) -> str | None:
-    """Validate JSTACK_WAVE_LEASE purely read-only (no counters mutated, fails closed)."""
-    lease, err = _load_wave_lease()
-    if err or lease is None:
-        return LEASE_REASON
+def _wave_state_path() -> Path:
+    if raw := os.environ.get("JSTACK_WAVE_STATE", "").strip():
+        return Path(raw)
+    if xdg := os.environ.get("XDG_STATE_HOME", "").strip():
+        return Path(xdg) / "jstack" / "wave" / "state.json"
+    return Path.home() / ".local" / "state" / "jstack" / "wave" / "state.json"
+
+
+def _lease_valid_for_target(lease: object, provider: str, model: str, options: dict, now: datetime) -> bool:
     if (
-        lease.get("schema") != LEASE_SCHEMA
+        not isinstance(lease, dict)
+        or lease.get("schema") != LEASE_SCHEMA
         or lease.get("status") != "active"
         or lease.get("fenced")
         or any(not isinstance(lease.get(k), str) or not str(lease.get(k)).strip() for k in LEASE_REQUIRED_KEYS)
     ):
-        return LEASE_REASON
-    now = datetime.now(UTC)
+        return False
     exp = _parse_iso_utc(lease.get("expires_at"))
     lt = _as_dict(lease.get("target"))
     l_provider = str(lt.get("providerInstanceId") or lt.get("provider") or "").strip().lower()
     l_model = str(lt.get("model") or "").strip()
-    if exp is None or exp <= now or not provider or not model or provider != l_provider or model != l_model or options != _as_dict(lt.get("options")):
+    return (
+        exp is not None
+        and exp > now
+        and bool(provider)
+        and bool(model)
+        and provider == l_provider
+        and model == l_model
+        and options == _as_dict(lt.get("options"))
+    )
+
+
+def _read_strict_state_file(path: Path) -> dict | None:
+    """Open wave state without following symlinks and verify owner-only regular file."""
+    try:
+        lst = os.lstat(path)
+        if not stat.S_ISREG(lst.st_mode) or lst.st_uid != os.getuid() or (lst.st_mode & 0o077) != 0:
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or (st.st_mode & 0o077) != 0:
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if not isinstance(data, dict) or data.get("schema") != STATE_SCHEMA or not isinstance(data.get("leases"), dict):
+        return None
+    return data
+
+
+def _verify_state_fallback(provider: str, model: str, options: dict) -> str | None:
+    self_thread = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
+    if not self_thread:
+        return LEASE_REASON
+    state = _read_strict_state_file(_wave_state_path())
+    if state is None:
+        return LEASE_REASON
+    now = datetime.now(UTC)
+    for lease in state["leases"].values():
+        if not _lease_valid_for_target(lease, provider, model, options, now):
+            continue
+        if unquote(str(lease["coordinator_id"])).strip() != self_thread:
+            continue
+        return None
+    return LEASE_REASON
+
+
+def _verify_wave_lease(provider: str, model: str, options: dict) -> str | None:
+    """Validate JSTACK_WAVE_LEASE (highest priority) or fall back to strict live state file."""
+    if "JSTACK_WAVE_LEASE" not in os.environ:
+        return _verify_state_fallback(provider, model, options)
+    lease, err = _load_wave_lease()
+    if err or lease is None:
+        return LEASE_REASON
+    now = datetime.now(UTC)
+    if not _lease_valid_for_target(lease, provider, model, options, now):
         return LEASE_REASON
     return None if _verify_lease_state(lease, now) else LEASE_REASON
 

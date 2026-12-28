@@ -12,7 +12,7 @@ Each candidate lives on a git ref: `refs/climb/<run>/<cand-id>`. Kept candidates
 
 ### Four lanes
 
-As `swarm_orchestrator` (fallback `lead`), run `swarm_worker` / `worker_cheap` across all four lanes. Assign one lane per worker and share `max_concurrent` across lanes. Reserve `worker_strong` / `review` for Gate 3 cross-family critics, Stall L2/L3 diagnostics, periodic Simplification rungs and hard escalations.
+As `swarm_orchestrator` (fallback `lead`), run `wave.py admit --profile hill-climb-rung` (`<=4` writers, 0 metered) across the four lanes (one lane per worker). Gate candidates with `wave.py select` before holdout; run the Dedicated Merge Model only when 2–4 passing crossover candidates compete. Reserve `worker_strong` / `review` for Gate 3 critics, Stall L2/L3 diagnostics, Simplification rungs, and escalations.
 
 1. **Structural/Algorithmic.** Change the algorithm or data layout.
 2. **Systems/Execution.** Change caching, I/O, concurrency or batching.
@@ -45,8 +45,8 @@ Build each worker's digest with `climb.py digest` (capped under 2,500 tokens). W
 A stall is a run of non-improving rungs. `infra_error` never counts.
 
 - **L1 (3 rungs).** Rotate lanes. Seed the next parent from an under-explored stepping stone, not the top scorer.
-- **L2 (6 rungs).** Diagnose before prescribing. A read-only `worker_strong` / `review` profiler runs the evaluator, reads traces and reports the real bottleneck. No edits. Then write the next hypotheses from that report.
-- **L3 (10 rungs).** Attack the Premise. List the hidden premises behind the last 10 rungs. Convene a cross-family `council` (`worker_strong` / `review`) to challenge them. Either pivot the paradigm, or graduate on clean convergence and stop.
+- **L2 (6 rungs).** Diagnose before prescribing via read-only Lane A `hill-climb-scout` + `refutation` ([swarm](../../swarm/references/orchestrator.md)). Profile evaluator/traces with no edits, then write hypotheses from that report.
+- **L3 (10 rungs).** Attack the Premise. List hidden premises behind the last 10 rungs and test them via Lane A `refutation` (`council` only on explicit request). Pivot the paradigm, or graduate on clean convergence and stop.
 
 None of these wake Main.
 

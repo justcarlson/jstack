@@ -51,9 +51,7 @@ trace. A candidate with no measured win stays a proposal.
 
    Follow [no-prose](../no-prose/SKILL.md) when adding rules: mechanical rules become checks that can fail; only judgment calls belong in narrow `AGENTS.md` / coding standards.
 
-4. **Rank.** Order by seconds removed from the critical path times runs per
-   month, most first. A quiet cold cache on every PR can outrank a loud flake
-   once a week. Present the list with evidence for each candidate.
+4. **Rank.** Order by seconds removed times runs/month, most first. For multi-workflow repos, scour via Lane A `audit-scour` (`wave.py`) and refute weak candidates per [swarm](../swarm/references/orchestrator.md) before picking. Present the evidence-backed list.
 
 5. **Pick.** Apply the candidates the user picks. "Full send" picks every
    candidate in the list. A candidate that cannot show a measured win in step 6
@@ -76,20 +74,9 @@ These rules hold for any repository. A team with a private runner pool can
 record its labels, capacity and monthly budget in its own `AGENTS.md` or
 `CLAUDE.md`; this skill needs none of them.
 
-- **Never register a self-hosted runner on a public repository.** A fork PR can
-  run untrusted code on it. Run public repositories on hosted runners
-  (`ubuntu-24.04`).
-- **Do not move tiny jobs to hosted runners on a private repository with a
-  self-hosted pool.** GitHub bills every hosted job at a 1-minute minimum, so a
-  3-second check (`pr-body`, `actionlint`, `ci-ok`, `lint`) costs 20x. Fold it
-  into an existing self-hosted job as a step, or keep the gate on self-hosted
-  once a job finishes. Use hosted runners on a private repository only for
-  secret-isolated deploys, KVM, or a low-volume repository with no pool.
-- **Gate merges on one always-running aggregator job**, for example `ci-ok`,
-  that `needs` every CI job and fails unless each one succeeded or was skipped
-  by a tested scope rule. Put path filters inside the workflow, never in `on:`
-  `paths-ignore`, so the gate always reports. Require the gate in a ruleset
-  only after it is green on main and on a PR.
+- **Never register a self-hosted runner on a public repo** (fork PRs run untrusted code); use hosted `ubuntu-24.04`.
+- **Keep tiny checks off hosted runners on private repos with a pool.** Hosted bills 1 min minimum, so fold 3-second checks (`pr-body`, `actionlint`, `ci-ok`, `lint`) into existing self-hosted jobs. Use hosted only for secret-isolated deploys, KVM, or repos without a pool.
+- **Gate merges on one always-running aggregator (`ci-ok`)** that `needs` every job; filter paths inside the workflow, never `on: paths-ignore`. Require it in a ruleset only after green on main and a PR.
 
 ## Files
 

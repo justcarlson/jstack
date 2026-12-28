@@ -26,7 +26,7 @@ Follow the PR to the assigned stop with `watch_pull_request` (or `pr-wait`). Cal
 
 ## Proof
 
-Paste the output of `proof-pack.py verify --markdown` into PR Evidence. Keep repros in the packet. Follow `prove`'s test bar, fallback and stop rules. Fix failures. If you cannot prove the change, leave the PR open and say why.
+Paste `proof-pack.py verify --markdown` into PR Evidence. Keep repros in the packet. Follow `prove`'s test bar, fallback, and stop rules. Routine single-PR work stays direct (1 writer, zero swarm overhead); after 2 failed proof attempts on one premise, escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.py select` + Dedicated Merge Model). If unprovable, leave open and say why.
 
 ## Merge gate (canonical)
 
@@ -54,15 +54,14 @@ Ask only for these 4 cases:
 
 Everything else has a default—do it and report it:
 
-- Merge gate cannot pass and you cannot fix it: leave the PR open, say why, continue with other work.
-- Keep cohesive work in one PR. Split only for independent tracks or a hard tool or CI limit.
-- Stack dependent work under [file-pr readiness](../file-pr/SKILL.md#review-readiness).
-- Goal is ambiguous: pick the reading closest to the request and say so.
-- Another PR or thread makes this one obsolete: stop work on this one, leave it open, note it, and move on.
-- Finding outside this change: make it the next PR, not a question.
-- One path is broken and another works: use the one that works.
+- Blocked merge gate: leave open, say why, continue.
+- Cohesive work stays in one PR; stack dependencies per [file-pr readiness](../file-pr/SKILL.md#review-readiness).
+- Ambiguous goal: pick the closest reading and note it.
+- Superseded PR: stop, leave open, note it.
+- Out-of-scope finding: file the next PR, not a question.
+- Broken path: use the working one.
 
-Never ask outside those 4 cases or repeat a question; ask once early and keep working. If no question tool exists or it returns no answer, leave the PR open and lead your final message with the question.
+Never ask outside those 4 cases or repeat a question. If no question tool exists or answers, leave open and lead your reply with the ask.
 
 ## Layer-2 worker
 

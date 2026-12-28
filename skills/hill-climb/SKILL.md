@@ -12,7 +12,7 @@ Use for multi-rung work; short one-metric loops use `epic`'s `references/full-au
 ## Three layers
 
 - **Layer 0, Main.** Pick the mode and charter. Pin unattended runs. Target `swarm_orchestrator` (fallback `lead`) for one async Climb Orchestrator. Wake only on `charter_ready` (skip in full-auto), `goodhart_alert`, `budget_cap`, `done`, or `blocked`; no rungs, evals or search.
-- **Layer 1, Climb Orchestrator.** Lock the charter. Run [climb.py](scripts/climb.py) for preflight, Gate 0, SPRT, archive, digest and holdout. Fan out `swarm_worker` (fallback `worker_cheap`) across the four Pareto-Island lanes up to `max_concurrent` from `## Roles`. Update one living plan and reports in place with the configured publisher's rich HTML/UI layout (never raw Markdown dumps; delegate rich HTML layout to `design` when another model drives). Escalate plateaus and graduate the winner via `full-send`.
+- **Layer 1, Climb Orchestrator.** Lock the charter. Run [climb.py](scripts/climb.py) for preflight, Gate 0, SPRT, archive, digest and holdout. Run Lane A `hill-climb-scout` + `refutation` pre-rung and Lane B `hill-climb-rung` (`<=4` worktree writers, 0 metered) via `wave.py` per [swarm](../swarm/references/orchestrator.md), gated by `wave.py select` and the holdout. Update one living plan in place with rich HTML/UI layout (`design` when another model drives). Graduate the winner via `full-send`.
 - **Layer 2, workers and critics.** Give each rung a fresh isolated worktree, a Frontier Digest under 2,500 tokens and no holdout access. Reserve `worker_strong`/`review` for Gate 3 critics, Stall L2/L3, Simplification and escalations; run pre-execution critics on `medium`/`expensive` rungs.
 
 ## Charter
@@ -34,7 +34,7 @@ Details: [search topologies](references/search-topologies.md).
 3. **Gate 2, full dev.** `climb.py eval-sprt`: paired SPRT or bootstrap, plus the Simplicity Criterion. See [eval statistics](references/eval-statistics.md).
 4. **Gate 3, sealed holdout.** `climb.py holdout`, the Goodhart gap check, the cross-family critic and `proof-pack.py verify`. See [anti-goodhart](references/anti-goodhart.md).
 
-Run `climb.py record --outcome kept|reverted|infra_error` per rung and `climb.py holdout --run --dev-delta <d>` on cadence. On `budget_exceeded`, checkpoint and wake Main (`budget_cap`).
+Run `climb.py record --outcome kept|reverted|infra_error [--pool P --lease-id ID --wave-gate pass|fail|skip --tree-sha SHA]` per rung and `climb.py holdout --run --dev-delta <d>` on cadence. On `budget_exceeded`, checkpoint and wake Main (`budget_cap`).
 
 ## Prevent, persist, redirect
 
@@ -44,11 +44,11 @@ Run `climb.py record --outcome kept|reverted|infra_error` per rung and `climb.py
 
 ## Thread groups (lazy)
 
-Touch none for `delegate_task`-only rungs. For a single-repo climb from a hub thread, launch the Climb Orchestrator in the target repo. Before any cross-repo `t3_thread_launch` or `create_threads`, resolve and persist one `Group: { id, name }` (≤80 chars) and follow [t3-launch-worktrees](../t3-launch-worktrees/SKILL.md) for subagent grouping, error skip, and no ungroup. Never archive or settle Main.
+Skip for `delegate_task`-only rungs. For cross-repo `t3_thread_launch`, persist one `Group: { id, name }` (`<=80` chars) and follow [t3-launch-worktrees](../t3-launch-worktrees/SKILL.md). Never settle Main.
 
 ## Optional: crash-safe outer runner
 
-For a multi-day climb, wrap the loop in a T3 Durable Workflow (`T3.workflow` in `~/.t3/workflows/*.ts`). Run each rung worker as `T3.agent("<step>", { brief, quiet, returns })` and use `T3.ask(...)` only for `goodhart_alert`, `budget_cap` or a `full-send` gate. Start it with `t3 workflow start <name> --key <key>`. The charter, ledger and holdout rules do not change.
+For multi-day climbs, wrap rungs in `~/.t3/workflows/*.ts` (`T3.ask(...)` only for `goodhart_alert`, `budget_cap`, or a `full-send` gate). Charter, ledger, and holdout rules stay the same.
 
 ## Graduate
 

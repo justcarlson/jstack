@@ -35,7 +35,7 @@ Every finding starts as **decline**. Reassess severity. Require a failing test, 
 - Never accept just to end review. Never fix declined or out-of-scope findings or nits (other platforms/hardware, unused flags, rare or hypothetical cases, extra guards, style, tests below `prove`'s bar). Never upgrade a nit to `should`.
 - Batch minimal fixes in one commit. Prefer deletion or narrowing to new state/options. Run repros before and after. Add tests only if they meet `prove`'s bar.
 
-Log verdicts and all findings in `pr`'s `## Review ledger`. Fill `Reason` on every row with fix evidence (`--decision ID=Accepted:<reason>`) or one-line decline evidence (`file:line`, config or scope). `No findings.` only for clean first-round approval. Rerun checks and trim growth per `git diff --shortstat <base>`.
+Log verdicts and findings in `pr`'s `## Review ledger` (`Reason` on every row: `--decision ID=Accepted:<reason>` or decline `file:line`/scope; `No findings.` only for clean Round 1). Rerun checks and trim per `git diff --shortstat <base>`.
 
 Once `VERDICT: APPROVE` arrives or no verified `blocker`/`should` remains, stop editing immediately. No extra rounds for declines, nits or format/comment/doc-only changes.
 
@@ -43,7 +43,7 @@ Repeat within budget only for changed behavior or an open verified blocker/shoul
 
 ## Ship
 
-Stop and redesign if diverging. If stuck after 2 replies or out of rounds, show both sides in 2-3 lines. Push only on request with `APPROVE` on the current behavior diff and no open verified blocker/should.
+Stop and redesign if diverging (routine single-PR review stays direct). If stuck after 2 replies or out of rounds, show both sides in 2–3 lines and optionally escalate via [swarm](../swarm/references/orchestrator.md) Lane A `refutation` or Lane B `hard-bug-bon` (`wave.py select` + Dedicated Merge Model). Push only on request with `APPROVE` on the current diff and no open verified blocker/should.
 
 Run `check-pr-body.py` before `gh pr create` or `gh pr edit`. Above the model credit write
 `Reviewed with sol-loop: <N> rounds with <model>. Reviewer verdict: approved at <short sha>`.

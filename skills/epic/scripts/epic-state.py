@@ -8,6 +8,7 @@
   epic-state.py checkpoint --wave ID --task ID [--status S] [--worker ID] [--branch B]
                            [--pr URL] [--head-sha SHA] [--proof-head-sha SHA]
                            [--review-verdict APPROVE|SKIP_LOW_RISK|CHANGES|PENDING] [--merged-sha SHA]
+                           [--lease-id ID] [--wave-gate pass|fail|skip] [--gate-tree-sha SHA]
   epic-state.py check-ready --wave ID [--task ID]
   epic-state.py status [--json]
   epic-state.py self-test
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -38,6 +40,7 @@ SCHEMA = "jstack.epic/1"
 DEFAULT_STATE = ".epic/state.json"
 STATUSES = ("pending", "running", "merged", "blocked")
 VERDICTS = ("APPROVE", "SKIP_LOW_RISK", "CHANGES", "PENDING")
+WAVE_GATES = ("pass", "fail", "skip")
 READY_VERDICTS = frozenset({"APPROVE", "SKIP_LOW_RISK"})
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -180,78 +183,105 @@ def need_task(state: dict, wave: str, task: str) -> dict:
 # ---- Commands ---------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def locked(path: Path):
+    """Acquire an exclusive sidecar flock around state load/save mutations."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     path = Path(args.state)
-    if path.exists() and not args.force:
-        raise Refused(f"{path} exists; pass --force to replace it")
-    epic_id = need_id("epic", args.epic_id or "epic-" + hashlib.sha256(args.goal.encode()).hexdigest()[:8])
-    save(path, {
-        "schema": SCHEMA, "epic_id": epic_id, "goal": args.goal, "plan_url": args.plan_url or "",
-        "created_at": datetime.now(UTC).isoformat(timespec="seconds"), "waves": {},
-    })
+    with locked(path):
+        if path.exists() and not args.force:
+            raise Refused(f"{path} exists; pass --force to replace it")
+        epic_id = need_id("epic", args.epic_id or "epic-" + hashlib.sha256(args.goal.encode()).hexdigest()[:8])
+        save(path, {
+            "schema": SCHEMA, "epic_id": epic_id, "goal": args.goal, "plan_url": args.plan_url or "",
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"), "waves": {},
+        })
     print(f"init {epic_id} -> {path}")
     return 0
 
 
 def cmd_add_wave(args: argparse.Namespace) -> int:
     path = Path(args.state)
-    state = load(path)
-    wave = need_id("wave", args.wave)
-    if wave in state["waves"]:
-        raise Refused(f"wave {wave!r} already exists")
-    state["waves"][wave] = {"tasks": {}}
-    save(path, state)
+    with locked(path):
+        state = load(path)
+        wave = need_id("wave", args.wave)
+        if wave in state["waves"]:
+            raise Refused(f"wave {wave!r} already exists")
+        state["waves"][wave] = {"tasks": {}}
+        save(path, state)
     print(f"added wave {wave}")
     return 0
 
 
 def cmd_add_task(args: argparse.Namespace) -> int:
     path = Path(args.state)
-    state = load(path)
-    tasks = need_wave(state, args.wave)["tasks"]
-    task_id = need_id("task", args.task)
-    if task_id in tasks:
-        raise Refused(f"task {task_id!r} already exists in wave {args.wave!r}")
-    globs = [normalize_glob(g) for g in args.glob]
-    clash = conflicts(globs, tasks)
-    if clash:
-        raise Refused("globs overlap another task in the wave: " + "; ".join(clash))
-    tokens = 0
-    if args.brief_file:
-        try:
-            text = Path(args.brief_file).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise Refused(f"cannot read brief {args.brief_file}: {exc}") from None
-        tokens = (len(text) + 3) // 4
-        if tokens >= args.max_brief_tokens:
-            raise Refused(f"brief is ~{tokens} tokens; the cap is {args.max_brief_tokens}. Trim it.")
-    tasks[task_id] = {
-        "title": args.title, "globs": sorted(set(globs)), "issue": args.issue or "", "brief_tokens": tokens,
-        "status": "pending", "worker": "", "branch": "", "pr": "", "head_sha": "", "proof_head_sha": "",
-        "review_verdict": "PENDING", "merged_sha": "",
-    }
-    save(path, state)
+    with locked(path):
+        state = load(path)
+        tasks = need_wave(state, args.wave)["tasks"]
+        task_id = need_id("task", args.task)
+        if task_id in tasks:
+            raise Refused(f"task {task_id!r} already exists in wave {args.wave!r}")
+        globs = [normalize_glob(g) for g in args.glob]
+        clash = conflicts(globs, tasks)
+        if clash:
+            raise Refused("globs overlap another task in the wave: " + "; ".join(clash))
+        tokens = 0
+        if args.brief_file:
+            try:
+                text = Path(args.brief_file).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise Refused(f"cannot read brief {args.brief_file}: {exc}") from None
+            tokens = (len(text) + 3) // 4
+            if tokens >= args.max_brief_tokens:
+                raise Refused(f"brief is ~{tokens} tokens; the cap is {args.max_brief_tokens}. Trim it.")
+        tasks[task_id] = {
+            "title": args.title, "globs": sorted(set(globs)), "issue": args.issue or "", "brief_tokens": tokens,
+            "status": "pending", "worker": "", "branch": "", "pr": "", "head_sha": "", "proof_head_sha": "",
+            "review_verdict": "PENDING", "merged_sha": "", "lease_id": "", "wave_gate": "", "gate_tree_sha": "",
+        }
+        save(path, state)
     print(f"added task {args.wave}/{task_id}")
     return 0
 
 
-CHECKPOINT_FIELDS = ("status", "worker", "branch", "pr", "head_sha", "proof_head_sha", "review_verdict", "merged_sha")
+CHECKPOINT_FIELDS = (
+    "status", "worker", "branch", "pr", "head_sha", "proof_head_sha",
+    "review_verdict", "merged_sha", "lease_id", "wave_gate", "gate_tree_sha",
+)
 
 
 def cmd_checkpoint(args: argparse.Namespace) -> int:
     path = Path(args.state)
-    state = load(path)
-    task = need_task(state, args.wave, args.task)
-    for field in CHECKPOINT_FIELDS:
-        value = getattr(args, field)
-        if value is None:
-            continue
-        if field.endswith("sha") and value and not SHA.match(value):
-            raise Refused(f"--{field.replace('_', '-')} {value!r} is not a hex SHA")
-        if field == "head_sha" and value != task["head_sha"] and args.review_verdict is None:
-            task["review_verdict"] = "PENDING"  # a new head voids the earlier verdict
-        task[field] = value
-    save(path, state)
+    with locked(path):
+        state = load(path)
+        task = need_task(state, args.wave, args.task)
+        for field in CHECKPOINT_FIELDS:
+            value = getattr(args, field)
+            if value is None:
+                continue
+            if field.endswith("sha") and value and not SHA.match(value):
+                raise Refused(f"--{field.replace('_', '-')} {value!r} is not a hex SHA")
+            if field == "head_sha" and value != task["head_sha"]:
+                if args.review_verdict is None:
+                    task["review_verdict"] = "PENDING"  # a new head voids the earlier verdict
+                if args.wave_gate is None:
+                    task["wave_gate"] = ""
+                if args.gate_tree_sha is None:
+                    task["gate_tree_sha"] = ""
+            task[field] = value
+        save(path, state)
     print(f"checkpoint {args.wave}/{args.task}: {task['status']} verdict={task['review_verdict']}")
     return 0
 
@@ -277,6 +307,8 @@ def readiness(state: dict, wave: str, only: str | None) -> list[str]:
             problems.append(f"{tid}: proof head {task['proof_head_sha'] or 'unset'} is not head {task['head_sha']}")
         if task["review_verdict"] not in READY_VERDICTS:
             problems.append(f"{tid}: review verdict is {task['review_verdict']}, not APPROVE or SKIP_LOW_RISK")
+        if task.get("wave_gate") == "fail":
+            problems.append(f"{tid}: wave_gate is fail")
     return problems
 
 
@@ -344,6 +376,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--proof-head-sha")
     p.add_argument("--review-verdict", choices=VERDICTS)
     p.add_argument("--merged-sha")
+    p.add_argument("--lease-id")
+    p.add_argument("--wave-gate", choices=WAVE_GATES)
+    p.add_argument("--gate-tree-sha")
     p = add("check-ready", cmd_check_ready)
     p.add_argument("--wave", required=True)
     p.add_argument("--task")
@@ -391,6 +426,19 @@ def _gate_cases(run, expect, base: tuple[str, ...]) -> None:
     gate("new head voids verdict", 1, "PENDING")
     mark("--review-verdict", "APPROVE", "--status", "blocked")
     gate("blocked task", 1, "blocked")
+    mark("--status", "running", "--lease-id", "lease-1", "--wave-gate", "fail", "--gate-tree-sha", "e" * 40)
+    gate("wave_gate fail blocks ready", 1, "wave_gate is fail")
+    mark("--wave-gate", "skip")
+    gate("wave_gate skip ready", 0)
+    mark("--wave-gate", "pass", "--gate-tree-sha", "e" * 40)
+    gate("wave_gate pass ready", 0)
+    mark("--head-sha", "f" * 40, "--proof-head-sha", "f" * 40, "--review-verdict", "APPROVE")
+    st_after = json.loads(run("status", *base, "--json")[1])["waves"]["w1"]["tasks"]["a"]
+    expect("new head voids wave_gate and tree sha", int(st_after["wave_gate"] == "" and st_after["gate_tree_sha"] == ""), 1)
+    mark("--head-sha", "1" * 40, "--proof-head-sha", "1" * 40, "--review-verdict", "APPROVE", "--wave-gate", "pass", "--gate-tree-sha", "2" * 40)
+    st_kept = json.loads(run("status", *base, "--json")[1])["waves"]["w1"]["tasks"]["a"]
+    expect("explicit wave_gate with new head kept", int(st_kept["wave_gate"] == "pass" and st_kept["gate_tree_sha"] == "2" * 40 and st_kept["lease_id"] == "lease-1"), 1)
+    expect("bad gate tree sha", *run("checkpoint", *base, "--wave", "w1", "--task", "a", "--gate-tree-sha", "zz")[:1], 1)
     expect("bad sha", *run("checkpoint", *base, "--wave", "w1", "--task", "a", "--head-sha", "zz")[:1], 1)
     expect("unknown task", *run("checkpoint", *base, "--wave", "w1", "--task", "nope")[:1], 1)
 
@@ -453,8 +501,22 @@ def self_test() -> int:
         expect("status json", *run("status", *base, "--json")[:1], 0)
         if not globs_overlap("a/**/b", "a/b") or globs_overlap("a/*", "a/b/c"):
             failures.append("globstar or single-star semantics are wrong")
-        if [p.name for p in Path(state).parent.iterdir()] != ["state.json"]:
-            failures.append("temp files left behind")
+        import subprocess
+        from concurrent.futures import ThreadPoolExecutor
+
+        script = str(Path(__file__).resolve())
+
+        def add_concurrent(idx: int) -> int:
+            cmd = [sys.executable, script, "add-task", *base, "--wave", "w2", "--task", f"c{idx}", "--title", f"c{idx}", "--glob", f"c{idx}/**"]
+            return subprocess.run(cmd, capture_output=True, check=False).returncode
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            rc_conc = list(pool.map(add_concurrent, range(6)))
+        st_w2 = json.loads(run("status", *base, "--json")[1])["waves"]["w2"]["tasks"]
+        if rc_conc != [0] * 6 or len(st_w2) != 7:
+            failures.append(f"concurrent flock add-task lost updates: rc={rc_conc}, len={len(st_w2)}")
+        if sorted(p.name for p in Path(state).parent.iterdir()) != ["state.json", "state.json.lock"]:
+            failures.append("unexpected files left behind")
     for failure in failures:
         print("FAIL " + failure, file=sys.stderr)
     print("epic-state self-test: " + ("FAIL" if failures else "ok"))

@@ -13,12 +13,15 @@ As `swarm_orchestrator` (fallback `lead`), use Main's [Swarm models](../SKILL.md
 
 ## Wave admission, leases, and deterministic gate (`wave.py`)
 
-Run [wave.py](../scripts/wave.py) before dispatching metered or quota-limited waves (supply policy via `--policy` or flags; never cross-refill a denied pool onto another provider):
+Run [wave.py](../scripts/wave.py) before dispatching waves (never cross-refill a denied pool onto another provider). State defaults to `$JSTACK_WAVE_STATE` or `$XDG_STATE_HOME/jstack/wave/state.json` (`0600`); `--coordinator-id` defaults to `$T3CODE_THREAD_ID`:
 
-- `wave.py admit --state S --pool metered|gemini|claude ...`: locks state (`fcntl.flock`), enforces micro-cent budgets/pace (fail-closed if stale or indeterminate), checks quota window IDs and caps, fences expired leases, supports `--idempotency-key`, and issues a lease (`run_id`, `wave_id`, `seat_id`, `coordinator_id`, `task_id`, `target`, `isolation`, `max_requests`, `cold_reserve_usd`, `expires_at`, `nonce`). Pass `JSTACK_WAVE_LEASE` (`JSTACK_WAVE_STATE`) where hooks load; Codex/OpenCode lack jstack hooks, so metered routes need final-hop proxy enforcement.
-- `wave.py close --state S --lease-id ID [--measured-usd X] [--error-class ...]`: frees the seat, reconciles spend (retains cold ceiling if usage is unknown — never refunds timeouts), updates the rolling 24h ledger across UTC midnight, and trips the breaker on `401`/`402`/`403`/`429`/`400`/overrun or 3 transient errors in 30s.
-- `wave.py gate --manifest M --candidate DIR [--lease-file L] [--seen-trees T]`: 0 LLM tokens. Checks manifest/lease/`base_sha`/digest, allowlist and protected paths (rejects escapes, symlinks, binary diffs, and unauthorized test/hook/CI/runner edits), applies in a detached temp worktree, deduplicates trees, and runs only manifest `gate_ids` (never worker `test_cmd`).
-- `wave.py status --state S`: shows leases, 24h spend, and circuit state.
+- `wave.py admit --profile <name> --pool <pool> ...`: enforces locked budgets/pace (fail-closed if stale/indeterminate), quota windows, and `--idempotency-key`; records `profile` and `lane`. Hooks check `JSTACK_WAVE_LEASE`, or fall back to the owner-only state file matching `T3CODE_THREAD_ID` (no council exception). Codex/OpenCode lack hooks and need final-hop proxy enforcement.
+  - Lane A (`shared`): `epic-scout`, `hill-climb-scout`, `audit-scour` (`reader`, `gemini|metered`, 4 req, 900s); `refutation` (`judge`, `gemini|claude`, 6 req, 900s, `default_to_real=False`).
+  - Lane B (`worktree`, `<=4`, 0 metered): `epic-code`, `hill-climb-rung`, `hard-bug-bon` (`writer`, `gemini|claude`, 12 req, 1800s).
+- `wave.py profiles` prints presets; `wave.py status` shows leases, 24h spend, and circuit breakers.
+- `wave.py close --lease-id ID [--measured-usd X] [--status closed|failed|timeout|cancelled] [--error-class ...]`: releases seat, retains cold ceiling on unknown/timeout spend, updates rolling 24h ledger, trips breaker on `401/402/403/429/400`/overrun or 3 transients in 30s.
+- `wave.py gate --manifest M --candidate DIR [--lease-file L] [--seen-trees T]`: 0-token gate (allowlist, protected paths, no symlinks/binary/escapes, detached temp worktree, manifest `gate_ids` only — never worker `test_cmd`).
+- `wave.py select --repo R --manifest M --candidates DIR ... [--disjoint] [--seed S] [--lease-dir D]`: gates all candidates, collapses duplicate trees, and routes: `0` -> `repair_or_block` (exit 3); `1` or `--disjoint` -> `direct_integrate`; `2-4` -> `merge_model` (anonymized/shuffled packets `<=4K` each, `<=22K` total); `5+` -> `bracket_merge` (2-4 per bracket).
 
 Without hooks, check reported worker totals before resuming. Run [worker_guard.py](../scripts/worker_guard.py) `--tool-calls N --compactions N`. On exit 1, stop the worker, keep partial results, and split the remaining scope.
 
@@ -50,12 +53,7 @@ In `swarm plan`, return `plan_ready` with tracks, write scopes, topology, and bu
 
 ### 4. Best-of-N + Dedicated Merge Model (Lane B)
 
-Keep the Layer-1 Orchestrator (admission, manifest, gating) strictly separate from the fresh-context Merge Model:
-
-- **0 passing:** skip merge; do one targeted repair inside budget, else escalate or report `blocked`.
-- **1 passing or disjoint passing shards:** skip comparative merge; integrate directly and re-run the full gate.
-- **2–4 competitors:** pass anonymized, randomized gate-passing packets (`<=4K` tokens each, `<=22K` total) to a fresh-context code/tech judge separate from worker and orchestrator families. For pure research synthesis, use a fresh synthesis model (switch families if one pool authored `>=40%`).
-- **5+ competitors:** brackets of 2–4 preserving losers' `fails_if`. Record `pick | port | reject_all`, `base_id`, `ports[]`, `rejected[]`, `distinguishing_check`, and `residual_risk`. Rebuild on clean `base_sha` and run the full gate before review.
+Keep Layer 1 separate from the fresh-context Merge Model. Run `wave.py select` and follow its `action`: `repair_or_block` (0 passing: one repair inside budget, else escalate/`blocked`), `direct_integrate` (1 passing or disjoint shards: skip merge model), `merge_model` (2–4 anonymized, shuffled packets `<=4K` each/`<=22K` total to a separate judge family; for research use a fresh synthesis model, switching families if one pool authored `>=40%`), or `bracket_merge` (5+: brackets of 2–4 preserving losers' `fails_if`). Record `pick | port | reject_all`, `base_id`, `ports[]`, `rejected[]`, `distinguishing_check`, and `residual_risk`. Rebuild on clean `base_sha` and run the full gate before review.
 
 ## Layer-2 leaf rules (strict)
 
@@ -68,10 +66,10 @@ Follow [worker briefs](../../t3-launch-worktrees/SKILL.md#worker-briefs) for eve
 
 ## Thread groups (lazy)
 
-Use `delegate_task` for same-project and linked remote workers. If a delegate hits a [top-level dispatch](../../t3-launch-worktrees/SKILL.md#dispatch), return `blocked` before launching. Top-level Orchestrators launch local workers with `t3_thread_launch` (`notifyOnCompletion: true`), reusing Main's group or creating one (up to 80 chars). Follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md); never settle or archive Main.
+See [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for dispatch, grouping, and cleanup. Use `delegate_task` for same-project/remote work; return `blocked` if a [top-level dispatch](../../t3-launch-worktrees/SKILL.md#dispatch) is needed. Never settle or archive Main.
 
 ## Autonomy and wake reasons
 
-Log reversible choices; pause only on the 4 [full-send](../../full-send/SKILL.md) user gates (`needs_user`). On **`pause safely`**, finish the atomic step without cancelling workers, commit `wip:`, and report state. On **`hard abort`**, `task_cancel` active children with zero writes.
+Log reversible choices; pause only on the 4 [full-send](../../full-send/SKILL.md) gates (`needs_user`). **`pause safely`**: finish atomic step, commit `wip:`, report. **`hard abort`**: `task_cancel` active children and run `wave.py close --status cancelled` on open leases, with zero repo writes.
 
-Wake Main once, starting with one of: `plan_ready`, `needs_user`, `done`, or `blocked`.
+Wake Main once, starting with: `plan_ready`, `needs_user`, `done`, or `blocked`.

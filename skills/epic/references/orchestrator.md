@@ -39,8 +39,8 @@ Never wake Main on progress, a worker exit or a pending check.
 Stay read-only. Audit live state first.
 
 1. Inspect code, upstream releases, prior threads, and telemetry or logs (`hindsight`, `logs`).
-2. Fan out bounded discovery and audits to `swarm_worker` / `worker_cheap` up to `max_concurrent`. Use [lossless research](swarm-pattern.md) with `isolation: "shared"`. No worktrees in Stage 1. Run `council` only on explicit request.
-3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Stress-test assumptions. Flag stateful or concurrent protocols for `model-protocol` before coding waves begin.
+2. Fan out read-only Lane A scouts via `wave.py admit --profile epic-scout`, then run `refutation` on load-bearing claims per [swarm](../../swarm/references/orchestrator.md). No worktrees in Stage 1. Run `council` only on explicit request.
+3. Compare high-leverage options beyond current wiring against the simplest maintainable design. Flag stateful or concurrent protocols for `model-protocol` before coding waves begin.
 
 ## Stage 2: Living plan
 
@@ -52,13 +52,13 @@ Stay read-only. Audit live state first.
 ## Stage 3: Scope the work
 
 1. File issues when asked or for multi-day/cross-repo tracking; coding needs none.
-2. Keep cohesive work in one PR. Run up to `max_concurrent` disjoint slices in parallel. Add a wave only for a hard compile or contract dependency or a shared-file collision. Keep docs and their implementation together. Apply [review readiness](../../file-pr/SKILL.md#review-readiness) to separate dependencies before requesting review.
+2. Keep cohesive work in one PR. Run up to 4 disjoint Lane B slices (`epic-code`, 0 metered) in parallel; serialize shared files. Add a wave only for hard compile/contract dependencies or collisions. Keep docs with their code. Apply [review readiness](../../file-pr/SKILL.md#review-readiness) before review.
 3. Cover cross-repo touchpoints (telemetry, compatibility, mirrors, rollouts, docs); launch independent sibling/downstream threads once the upstream contract locks.
-4. Only the Orchestrator updates the plan and any issues. On a cold start, read the plan and dispatch the next pending wave without repeating discovery.
+4. Only the Orchestrator updates the plan and any issues. On cold start, read the plan and dispatch the next pending wave without repeating discovery.
 
 ### Thread groups (lazy)
 
-Lazy (cosmetic): skip for plan-only or `delegate_task`-only waves. Right before the first `t3_thread_launch` or `create_threads` (and on every cold start/resume), resolve one `Group: { id, name }` (living plan first, then Main's `group`, else mint a UUID + name ≤80 chars like `Epic: <short goal>`), persist it in the living plan, group an ungrouped `mainThreadId` once, and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md) for inheritance, grouping, error skip, and no ungroup. Never archive or settle Main.
+Skip for plan-only or `delegate_task`-only waves. Before the first `t3_thread_launch`, resolve and persist one `Group: { id, name }` (`<=80` chars) and follow [t3-launch-worktrees](../../t3-launch-worktrees/SKILL.md). Never archive or settle Main.
 
 ## Stage 4: Worktree waves
 
@@ -67,12 +67,11 @@ Lazy (cosmetic): skip for plan-only or `delegate_task`-only waves. Right before 
    - Same-repo work, read-only reviews and remote linked-machine work (`target.environmentId`): `delegate_task` (`isolation: "worktree"` for writes, `"shared"` for reads, `mode: "async"`). A local `delegate_task` runs only in your own project, so it never takes another local `target.projectId`.
    - Only a top-level Orchestrator launches workers in other local repos. Use `t3_thread_launch` with `projectId`, a verified worktree base and `notifyOnCompletion: true`. A callback covers the first run only. Verify final state with `t3_thread_read` and arrange later handoff to Layer 1 when needed. Never link the worker's PR.
    - Use fresh workers per wave, after a failed attempt and for review. Reuse a worker within a wave only for a related fix in the same scope with no pending verdict or drift on `main`.
-   - Fill up to `max_concurrent` slots with `swarm_worker` / `worker_cheap` for coding slices, refactors, tests, repros and slice integration. Reserve `worker_strong` / `review` for cross-family review, judging ambiguous architecture or security decisions, or after two `swarm_worker` failures on the same slice.
-   - Follow [swarm-pattern.md](swarm-pattern.md) for fan-out, refutation and competing attempts. Always synthesize results.
+   - Admit Lane B writers via `wave.py admit --profile epic-code` (default 1 writer, `<=4` disjoint or discriminating shards, 0 metered). Record `--lease-id`, `--wave-gate`, and `--gate-tree-sha` in `epic-state.py checkpoint`. Follow [swarm](../../swarm/references/orchestrator.md) for leaf rules, `wave.py select`, and the Dedicated Merge Model on 2–4 passing competitors (1 or disjoint integrates directly).
 3. Apply [full-send](../../full-send/SKILL.md)'s merge gate (`pr`, `file-pr`, `babysit-pr`, `pr-image` for images, cross-family `sol-loop` on high-risk diffs, `council` only on request).
 4. Apply [prove](../../prove/SKILL.md)'s Gate once per integrated PR head. For modeled protocols, add `--check-spec-lock origin/main`, `--spec-report` and `proof-pack.py mutation` proofs.
 5. Open authorized PRs after targeted checks, keeping dependent PRs in draft until integrated. Overlap CI, proof and independent work from the verified base. Use `watch_pull_request` for PRs you own or `pr-wait` as a delegated child.
-6. Repeatable unattended pipelines can run as T3 Durable Workflows: `~/.t3/workflows/*.ts`, start with `t3 workflow start <name> --key <key>`, inspect with `t3 workflow show <run>`, ask the user with `T3.ask(...)`. Keep `T3.ask(...)` for the 4 `full-send` gates only.
+6. Repeatable pipelines can use T3 Durable Workflows (`~/.t3/workflows/*.ts`; `T3.ask(...)` for the 4 `full-send` gates only).
 7. Stay unattended under `full-send`'s four-gate rule.
 
 ## Stage 5: Sequential merge and live proof
