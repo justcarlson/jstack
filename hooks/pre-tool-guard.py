@@ -344,15 +344,17 @@ def _read_strict_state_file(path: Path) -> dict | None:
 
 
 def _verify_state_fallback(provider: str, model: str, options: dict) -> str | None:
+    self_thread = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
+    if not self_thread:
+        return LEASE_REASON
     state = _read_strict_state_file(_wave_state_path())
     if state is None:
         return LEASE_REASON
     now = datetime.now(UTC)
-    self_thread = unquote(os.environ.get("T3CODE_THREAD_ID", "")).strip()
     for lease in state["leases"].values():
         if not _lease_valid_for_target(lease, provider, model, options, now):
             continue
-        if self_thread and unquote(str(lease["coordinator_id"])).strip() != self_thread:
+        if unquote(str(lease["coordinator_id"])).strip() != self_thread:
             continue
         return None
     return LEASE_REASON

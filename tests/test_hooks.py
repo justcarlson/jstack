@@ -219,7 +219,7 @@ def test_free_text_about_settle_is_never_scanned():
         assert not is_denied(tool, args, "claude", TOP) and not is_denied(tool, args, "antigravity", TOP)
 
 @pytest.mark.parametrize("case", [
-    "none", "env_ok", "xdg_ok", "wrong_coord", "expired", "closed", "fenced",
+    "none", "env_ok", "xdg_ok", "wrong_coord", "unset_coord", "empty_coord", "expired", "closed", "fenced",
     "bad_model", "bad_opts", "symlink", "mode_644", "council_no_lease", "explicit_overrides",
 ])
 def test_state_file_lease_fallback_both_contracts(tmp_path: Path, case: str):
@@ -233,21 +233,20 @@ def test_state_file_lease_fallback_both_contracts(tmp_path: Path, case: str):
             "closed": {"status": "closed"}, "fenced": {"fenced": True},
             "bad_model": {"target": {**target, "model": "venice-gateway/swarm-other"}},
             "bad_opts": {"target": {**target, "options": {"variant": "high"}}}}
+    state_doc = json.dumps({"schema": "jstack.wave-state/1", "leases": {"l1": {**lease, **mods.get(case, {})}}})
     extra = {"XDG_STATE_HOME": str(tmp_path)} if case == "xdg_ok" else {"JSTACK_WAVE_STATE": str(state_path)}
     if case == "none":
         extra = {"XDG_STATE_HOME": str(tmp_path / "empty")}
     elif case == "symlink":
         real = tmp_path / "real.json"
-        real.write_text(json.dumps({"schema": "jstack.wave-state/1", "leases": {"l1": lease}}))
+        real.write_text(state_doc)
         real.chmod(0o600)
         state_path.symlink_to(real)
     elif case == "council_no_lease":
-        extra = {"XDG_STATE_HOME": str(tmp_path / "empty"), "JSTACK_WAVE_ENFORCE": "1"}
-        target = {"providerInstanceId": "opencode", "model": "venice-gateway/council-model", "options": {"variant": "high"}}
+        extra, target = {"XDG_STATE_HOME": str(tmp_path / "empty"), "JSTACK_WAVE_ENFORCE": "1"}, {**target, "model": "venice-gateway/council-model", "options": {"variant": "high"}}
     else:
-        state_path.write_text(json.dumps({"schema": "jstack.wave-state/1", "leases": {"l1": {**lease, **mods.get(case, {})}}}))
+        state_path.write_text(state_doc)
         state_path.chmod(0o644 if case == "mode_644" else 0o600)
-    if case == "explicit_overrides":
-        extra["JSTACK_WAVE_LEASE"] = str(tmp_path / "missing.json")
+    extra.update({"JSTACK_WAVE_LEASE": str(tmp_path / "missing.json")} if case == "explicit_overrides" else {"T3CODE_THREAD_ID": "   "} if case == "empty_coord" else {})
     for contract in CONTRACTS:
-        assert is_denied("mcp__t3-code__delegate_task", {"task": "x", "target": target}, contract, TOP, extra) is (case not in ("env_ok", "xdg_ok"))
+        assert is_denied("mcp__t3-code__delegate_task", {"task": "x", "target": target}, contract, None if case in ("unset_coord", "empty_coord") else TOP, extra) is (case not in ("env_ok", "xdg_ok"))

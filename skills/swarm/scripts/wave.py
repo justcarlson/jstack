@@ -90,6 +90,9 @@ REQUIRED_RESULT_KEYS = frozenset({
     "changed_paths", "invariants", "tradeoffs", "fails_if", "unknowns", "checks",
     "artifact_digest",
 })
+RESULT_LIST_FIELDS = ("changed_paths", "invariants", "tradeoffs", "fails_if", "unknowns", "evidence", "checks")
+RESULT_STR_FIELDS = ("hypothesis", "cause")
+PACKET_META_FIELDS = ("tradeoffs", "unknowns", "fails_if", "invariants", "hypothesis", "cause", "changed_paths")
 FORBIDDEN_RESULT_KEYS = frozenset({"test_cmd", "command", "commands", "shell", "argv", "env", "gate_cmds"})
 VALID_STATUSES = frozenset({"solved", "partial", "no_fix", "blocked"})
 IMMEDIATE_TRIP_ERRORS = frozenset({"401", "402", "403", "429", "400", "lease_mismatch", "spend_overrun"})
@@ -758,11 +761,14 @@ def _parse_admit_inputs(args: argparse.Namespace) -> tuple[dict, dict, int, int,
         cold_norm = None
     unc_norm = f"{to_dec(policy['metered']['uncertainty_usd'], 'uncertainty_usd'):.8f}" if args.pool == "metered" else None
     sig = {
-        "pool": args.pool, "kind": args.kind, "profile": args.profile, "lane": lane, "run_id": args.run_id, "wave_id": args.wave_id,
+        "pool": args.pool, "kind": args.kind, "run_id": args.run_id, "wave_id": args.wave_id,
         "seat_id": args.seat_id, "coordinator_id": args.coordinator_id, "task_id": args.task_id,
         "target": target, "isolation": args.isolation, "ttl_seconds": ttl, "max_requests": max_req,
         "cold_reserve_usd": cold_norm, "uncertainty_usd": unc_norm,
     }
+    if args.profile is not None:
+        sig["profile"] = args.profile
+        sig["lane"] = lane
     return target, policy, ttl, max_req, sig
 
 
@@ -1115,7 +1121,9 @@ def _check_result_fields(manifest: dict, result: dict, cand_dir: Path) -> list[s
         errors.append("result.json task_id or base_sha mismatch")
     if result.get("status") not in VALID_STATUSES:
         errors.append("result.json status is invalid")
-    prose_chars = sum(len(str(result.get(k, ""))) for k in ("hypothesis", "cause"))
+    errors.extend(f"result.json.{f} must be a list" for f in RESULT_LIST_FIELDS if f in result and not isinstance(result[f], list))
+    errors.extend(f"result.json.{f} must be a string" for f in RESULT_STR_FIELDS if f in result and not isinstance(result[f], str))
+    prose_chars = sum(len(result[k]) for k in RESULT_STR_FIELDS if isinstance(result.get(k), str))
     if prose_chars // 4 > int(manifest.get("max_prose_tokens", MAX_PROSE_TOKENS)):
         errors.append("result.json prose exceeds token cap")
     log_path = cand_dir / "test.log"
@@ -1284,7 +1292,14 @@ def _verify_staged_tree(wt: Path, allowlist: list[str], protected: list[str]) ->
     return errors
 
 
-def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees: Path | None) -> tuple[int, dict]:
+def _apply_and_run_gates(
+    repo: Path,
+    manifest: dict,
+    patch_text: str,
+    seen_trees: Path | None,
+    *,
+    skip_trees: set[str] | None = None,
+) -> tuple[int, dict]:
     base_sha = manifest["base_sha"]
     allowlist = list(manifest["path_allowlist"])
     protected = list(DEFAULT_PROTECTED) + list(manifest.get("protected_paths") or [])
@@ -1310,7 +1325,8 @@ def _apply_and_run_gates(repo: Path, manifest: dict, patch_text: str, seen_trees
                 return 3, {"ok": False, "errors": post_errors}
             tree = subprocess.run(["git", "-C", str(wt), "write-tree"], capture_output=True, text=True, check=True).stdout.strip()
             with _locked_tree(seen_trees, tree):
-                if _is_tree_seen(seen_trees, tree):
+                already_seen = (tree in skip_trees) if skip_trees is not None else _is_tree_seen(seen_trees, tree)
+                if already_seen:
                     return 4, {"ok": False, "duplicate": True, "reason": "duplicate_tree", "tree_sha": tree}
                 results: dict[str, dict] = {}
                 failed = False
@@ -1342,6 +1358,52 @@ def _anon_label(idx: int) -> str:
     return f"cand-{chr(ord('A') + idx)}" if idx < 26 else f"cand-{idx + 1}"
 
 
+def _trim_str_for_excess(text: str, excess_bytes: int) -> str:
+    raw_len = len(text.encode("utf-8"))
+    if raw_len == 0:
+        return ""
+    target = max(0, raw_len - excess_bytes - 16)
+    trimmed = _trim_utf8(text, target)
+    return trimmed if len(trimmed.encode("utf-8")) < raw_len else _trim_utf8(text, raw_len // 2)
+
+
+def _field_json_bytes(val: object) -> int:
+    if not val:
+        return 0
+    return len(json.dumps(val, sort_keys=True).encode("utf-8"))
+
+
+def _shrink_meta_field(packet: dict, field: str, excess_bytes: int) -> bool:
+    val = packet.get(field)
+    if isinstance(val, str):
+        if not val:
+            return False
+        packet[field] = _trim_str_for_excess(val, excess_bytes)
+        return True
+    if isinstance(val, list):
+        if not val:
+            return False
+        sizes = [len(json.dumps(item, sort_keys=True).encode("utf-8")) for item in val]
+        max_sz = max(sizes)
+        if max_sz > 64:
+            idx = sizes.index(max_sz)
+            item = val[idx]
+            if isinstance(item, str):
+                shrunk = _trim_str_for_excess(item, excess_bytes)
+                if shrunk:
+                    val[idx] = shrunk
+                else:
+                    val.pop(idx)
+            else:
+                val.pop(idx)
+        elif len(val) > 1:
+            packet[field] = val[: len(val) // 2]
+        else:
+            packet[field] = []
+        return True
+    return False
+
+
 def _build_anon_packet(label: str, cand: dict, max_tokens: int = MAX_PACKET_TOKENS) -> dict:
     res = cand["result"]
     gates = {gid: {"exit_code": g["exit_code"], "timed_out": g["timed_out"], "output": g["output"]} for gid, g in cand["gates"].items()}
@@ -1358,39 +1420,63 @@ def _build_anon_packet(label: str, cand: dict, max_tokens: int = MAX_PACKET_TOKE
         "patch_diff": cand["patch_text"],
         "gates": gates,
     }
-    if _est_tokens(packet) <= max_tokens:
-        return packet
-    budget = max_tokens * 4
-    packet["patch_truncated"] = True
-    patch_len = len(packet["patch_diff"].encode("utf-8"))
-    overhead = len(json.dumps({**packet, "patch_diff": ""}, sort_keys=True).encode("utf-8"))
-    if overhead < budget:
-        packet["patch_diff"] = _trim_utf8(packet["patch_diff"], max(0, min(patch_len, budget - overhead - 16)))
-    else:
-        packet["patch_diff"] = ""
-        for g in packet["gates"].values():
-            g["output"] = ""
-    while _est_tokens(packet) > max_tokens and packet["patch_diff"]:
-        packet["patch_diff"] = _trim_utf8(packet["patch_diff"], max(0, len(packet["patch_diff"].encode("utf-8")) // 2))
-    return packet
+    return packet if _est_tokens(packet) <= max_tokens else _shrink_packet(packet, max_tokens)
 
 
 def _cap_packet_list(packets: list[dict], total_cap: int = MAX_TOTAL_PACKET_TOKENS) -> list[dict]:
     if not packets or sum(_est_tokens(p) for p in packets) <= total_cap:
         return packets
-    per_cap = max(256, total_cap // len(packets))
+    per_cap = max(1, total_cap // len(packets))
     return [p if _est_tokens(p) <= per_cap else _shrink_packet(p, per_cap) for p in packets]
 
 
 def _shrink_packet(packet: dict, max_tokens: int) -> dict:
     trimmed = json.loads(json.dumps(packet))
-    trimmed["patch_truncated"] = True
-    while _est_tokens(trimmed) > max_tokens and trimmed["patch_diff"]:
-        trimmed["patch_diff"] = _trim_utf8(trimmed["patch_diff"], max(0, len(trimmed["patch_diff"].encode("utf-8")) // 2))
-    if _est_tokens(trimmed) > max_tokens:
-        for g in trimmed["gates"].values():
-            g["output"] = ""
+    budget = max_tokens * 4
+    while _est_tokens(trimmed) > max_tokens:
+        excess = len(json.dumps(trimmed, sort_keys=True).encode("utf-8")) - budget
+        gates = trimmed.get("gates") if isinstance(trimmed.get("gates"), dict) else {}
+        non_empty_gates = [
+            (len(str(g.get("output", "")).encode("utf-8")), gid)
+            for gid, g in gates.items()
+            if isinstance(g, dict) and g.get("output")
+        ]
+        # Always trim gate outputs first so verbose logs never wipe patch_diff.
+        if non_empty_gates:
+            _, gid = max(non_empty_gates)
+            gates[gid]["output"] = _trim_str_for_excess(str(gates[gid]["output"]), excess)
+            continue
+        candidates = [(_field_json_bytes(trimmed.get("patch_diff")), "patch_diff")]
+        candidates.extend((_field_json_bytes(trimmed.get(f)), f) for f in PACKET_META_FIELDS)
+        best_sz, best_field = max(candidates, key=lambda pair: pair[0])
+        if best_sz > 0:
+            if best_field == "patch_diff":
+                trimmed["patch_truncated"] = True
+                trimmed["patch_diff"] = _trim_str_for_excess(str(trimmed.get("patch_diff", "")), excess)
+            else:
+                trimmed["metadata_truncated"] = True
+                if not _shrink_meta_field(trimmed, best_field, excess):
+                    trimmed[best_field] = "" if isinstance(trimmed.get(best_field), str) else []
+            continue
+        if gates:
+            trimmed["metadata_truncated"] = True
+            gates.pop(next(reversed(gates)))
+            continue
+        break
     return trimmed
+
+
+def _paths_conflict(a: str, b: str) -> bool:
+    return a == b or b.startswith(a + "/") or a.startswith(b + "/")
+
+
+def _candidates_disjoint(passing: list[dict]) -> bool:
+    groups = [c["paths"] for c in passing]
+    for i, group_a in enumerate(groups):
+        for group_b in groups[i + 1 :]:
+            if any(_paths_conflict(a, b) for a in group_a for b in group_b):
+                return False
+    return True
 
 
 def _partition_brackets(items: list[dict]) -> list[list[dict]]:
@@ -1406,6 +1492,7 @@ def _select_one_candidate(
     cand_dir: Path,
     args: argparse.Namespace,
     state_path: Path | None,
+    skip_trees: set[str],
 ) -> tuple[str, dict]:
     if args.lease_dir is not None:
         lease_file = args.lease_dir / f"{cand_dir.name}.json"
@@ -1416,11 +1503,16 @@ def _select_one_candidate(
     result, patch_text, patch_paths, c_errors = _validate_candidate(manifest, cand_dir)
     if c_errors or result is None or patch_text is None:
         return "rejected", {"candidate": cand_dir.name, "errors": c_errors}
-    rc, payload = _apply_and_run_gates(repo, manifest, patch_text, args.seen_trees)
+    rc, payload = _apply_and_run_gates(repo, manifest, patch_text, args.seen_trees, skip_trees=skip_trees)
     if rc == 4:
         return "duplicate", {"candidate": cand_dir.name, "tree_sha": payload.get("tree_sha"), "reason": "duplicate_tree"}
     if rc != 0:
-        return "rejected", {"candidate": cand_dir.name, "tree_sha": payload.get("tree_sha"), "errors": payload.get("errors"), "gates": payload.get("gates")}
+        gates = payload.get("gates")
+        interrupted = isinstance(gates, dict) and any(_gate_interrupted(r) for r in gates.values())
+        return "rejected", {
+            "candidate": cand_dir.name, "tree_sha": payload.get("tree_sha"),
+            "errors": payload.get("errors"), "gates": gates, "interrupted": interrupted,
+        }
     all_paths = sorted({*map(str, result["changed_paths"]), *patch_paths})
     return "passing", {
         "name": cand_dir.name, "result": result, "patch_text": patch_text,
@@ -1432,8 +1524,7 @@ def _route_passing(passing: list[dict], duplicates: list[dict], rejected: list[d
     base = {"ok": bool(passing), "passing_count": len(passing), "duplicates": duplicates, "rejected": rejected}
     if not passing:
         return 3, {**base, "action": "repair_or_block"}
-    all_paths = [p for c in passing for p in c["paths"]]
-    disjoint_ok = bool(args.disjoint) and len(all_paths) == len(set(all_paths))
+    disjoint_ok = bool(args.disjoint) and _candidates_disjoint(passing)
     if len(passing) == 1 or disjoint_ok:
         selected = [{"candidate": c["name"], "tree_sha": c["tree_sha"], "changed_paths": c["paths"]} for c in passing]
         return 0, {**base, "action": "direct_integrate", "disjoint": disjoint_ok, "selected": selected}
@@ -1444,12 +1535,12 @@ def _route_passing(passing: list[dict], duplicates: list[dict], rejected: list[d
     anon_map = {lbl: {"candidate": c["name"], "result_id": c["result"].get("id"), "tree_sha": c["tree_sha"]} for lbl, c in labeled}
     if len(order) <= 4:
         packets = _cap_packet_list([_build_anon_packet(lbl, c) for lbl, c in labeled])
-        return 0, {**base, "action": "merge_model", "anonymization_map": anon_map, "packets": packets}
+        return 0, {**base, "action": "merge_model", "disjoint": disjoint_ok, "anonymization_map": anon_map, "packets": packets}
     brackets = []
     for idx, chunk in enumerate(_partition_brackets(labeled), 1):
         pkts = _cap_packet_list([_build_anon_packet(lbl, c) for lbl, c in chunk])
         brackets.append({"bracket_id": f"b{idx}", "labels": [lbl for lbl, _ in chunk], "packets": pkts})
-    return 0, {**base, "action": "bracket_merge", "anonymization_map": anon_map, "brackets": brackets}
+    return 0, {**base, "action": "bracket_merge", "disjoint": disjoint_ok, "anonymization_map": anon_map, "brackets": brackets}
 
 
 def cmd_select(args: argparse.Namespace) -> int:
@@ -1466,21 +1557,27 @@ def cmd_select(args: argparse.Namespace) -> int:
     state_path = _resolve_select_state_path(args.state)
     passing: list[dict] = []
     seen_trees: dict[str, str] = {}
+    skip_trees: set[str] = set()
     duplicates: list[dict] = []
     rejected: list[dict] = []
     for cand_dir in args.candidates:
-        kind, info = _select_one_candidate(args.repo, manifest, cand_dir, args, state_path)
+        kind, info = _select_one_candidate(args.repo, manifest, cand_dir, args, state_path, skip_trees)
         if kind == "passing":
             tree = info["tree_sha"]
             if tree in seen_trees:
                 duplicates.append({"candidate": info["name"], "duplicate_of": seen_trees[tree], "tree_sha": tree})
             else:
                 seen_trees[tree] = info["name"]
+                skip_trees.add(tree)
                 passing.append(info)
         elif kind == "duplicate":
             tree = info.get("tree_sha")
             duplicates.append({**info, "duplicate_of": seen_trees.get(tree, "seen_trees")})
         else:
+            interrupted = info.pop("interrupted", False)
+            if not interrupted and info.get("tree_sha") and info.get("gates"):
+                seen_trees[info["tree_sha"]] = info["candidate"]
+                skip_trees.add(info["tree_sha"])
             rejected.append(info)
     code, payload = _route_passing(passing, duplicates, rejected, args)
     print(json.dumps(payload))
@@ -2057,8 +2154,18 @@ def _selftest_profiles_and_defaults(tmp: Path, expect) -> None:
             and le["coordinator_id"] == "thread-coord-42" and le["profile"] == "epic-code" and le["lane"] == "B"
             and le["kind"] == "writer" and le["isolation"] == "worktree" and le["max_requests"] == 12,
         )
-        # Idempotency sig includes profile/lane.
+        # Idempotency sig includes profile/lane only when profiled.
         expect("idempotency rejects different profile", _run_cli([*base, "--profile", "hill-climb-rung", "--pool", "gemini", "--idempotency-key", "kp1"])[0] == 2)
+        unprof_state = tmp / "unprof-state.json"
+        _, out_up = _run_cli([*base, "--state", str(unprof_state), "--pool", "gemini", "--idempotency-key", "ku1"])
+        up_sig = _load_state(unprof_state)["idempotency"]["ku1"]["sig"]
+        rc_up_rep, out_up_rep = _run_cli([*base, "--state", str(unprof_state), "--pool", "gemini", "--idempotency-key", "ku1"])
+        expect(
+            "S7 unprofiled idempotency omits profile/lane and replays",
+            "profile" not in up_sig and "lane" not in up_sig
+            and rc_up_rep == 0 and out_up_rep["idempotent_replay"]
+            and out_up_rep["lease"]["lease_id"] == out_up["lease"]["lease_id"],
+        )
         # Missing coordinator_id and env fails exit 2.
         os.environ.pop("T3CODE_THREAD_ID", None)
         expect("missing coordinator exit 2", _run_cli([*base, "--profile", "epic-scout", "--pool", "gemini"])[0] == 2)
@@ -2080,65 +2187,69 @@ def _selftest_profiles_and_defaults(tmp: Path, expect) -> None:
                 os.environ[k] = v
 
 
-def _selftest_select(tmp: Path, repo: Path, base_sha: str, expect) -> None:
-    sdir = tmp / "select"
-    sdir.mkdir()
-    manifest = {
-        "schema": MANIFEST_SCHEMA, "run_id": "rs", "task_id": "ts", "base_sha": base_sha,
-        "path_allowlist": ["src/**"], "protected_paths": ["hooks/**"],
-        "gates": {"ok": {"argv": [sys.executable, "-c", "print('gate-ok')"], "timeout_seconds": 10}},
-        "gate_ids": ["ok"],
+def _selftest_select_packets(sdir: Path, repo: Path, base_sha: str, mk, expect) -> None:
+    # Astra S2: 4x4 KiB gate logs trim before patch_diff so patch stays intact.
+    verbose_gates = {
+        f"g{i}": {"argv": [sys.executable, "-c", f"print({chr(ord('a') + i)!r} * 4096)"], "timeout_seconds": 10}
+        for i in range(4)
     }
+    vm_path = sdir / "verbose-manifest.json"
+    vm_path.write_text(json.dumps({
+        "schema": MANIFEST_SCHEMA, "run_id": "rv", "task_id": "ts", "base_sha": base_sha,
+        "path_allowlist": ["src/**"], "gates": verbose_gates, "gate_ids": list(verbose_gates),
+    }))
+    v1 = mk("v1", "src/app.py", "VALUE = 11\n")
+    v2 = mk("v2", "src/app.py", "VALUE = 12\n")
+    rc_v, out_v = _run_cli(["select", "--repo", str(repo), "--manifest", str(vm_path), "--candidates", str(v1), str(v2), "--seed", "3"])
+    expect(
+        "S2 verbose gate logs trim before patch_diff",
+        rc_v == 0 and out_v["action"] == "merge_model"
+        and all(not p.get("patch_truncated") and "VALUE = " in p["patch_diff"] and _est_tokens(p) <= MAX_PACKET_TOKENS for p in out_v["packets"])
+        and sum(_est_tokens(p) for p in out_v["packets"]) <= MAX_TOTAL_PACKET_TOKENS,
+    )
+    # Astra S3: oversized metadata fields bound both per-packet and total tokens.
+    big_cand = {
+        "result": {
+            "changed_paths": [f"src/file_{i}.py" for i in range(500)],
+            "hypothesis": "h" * 5000, "cause": "c" * 5000,
+            "invariants": ["inv" * 2000], "tradeoffs": ["tr" * 5000],
+            "fails_if": ["fi" * 2000], "unknowns": ["u" * 5000],
+        },
+        "patch_text": "diff --git a/src/app.py b/src/app.py\n+X = 1\n",
+        "tree_sha": "a" * 40,
+        "gates": {"ok": {"exit_code": 0, "timed_out": False, "output": "log" * 1000}},
+    }
+    bp = _build_anon_packet("cand-A", big_cand)
+    capped = _cap_packet_list([_build_anon_packet(f"cand-{i}", big_cand) for i in range(6)], total_cap=MAX_TOTAL_PACKET_TOKENS)
+    tiny_capped = _cap_packet_list([bp, bp, bp, bp], total_cap=1000)
+    expect(
+        "S3 packet and total token caps bound all metadata fields",
+        bp.get("metadata_truncated") is True and "X = 1" in bp["patch_diff"]
+        and _est_tokens(bp) <= MAX_PACKET_TOKENS
+        and sum(_est_tokens(p) for p in capped) <= MAX_TOTAL_PACKET_TOKENS
+        and sum(_est_tokens(p) for p in tiny_capped) <= 1000,
+    )
+    # Astra S4: malformed field types (e.g. unknowns: null) reject cleanly without crashing.
+    bad_type = mk("badtype", "src/app.py", "VALUE = 77\n")
+    bt_res = json.loads((bad_type / "result.json").read_text(encoding="utf-8"))
+    bt_res["unknowns"] = None
+    bt_res["hypothesis"] = 123
+    (bad_type / "result.json").write_text(json.dumps(bt_res))
+    good_s4 = mk("goods4", "src/app.py", "VALUE = 78\n")
     mpath = sdir / "manifest.json"
-    mpath.write_text(json.dumps(manifest))
+    rc_s4, out_s4 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad_type), str(good_s4)])
+    expect(
+        "S4 malformed result field types reject only that candidate",
+        rc_s4 == 0 and out_s4["action"] == "direct_integrate" and len(out_s4["rejected"]) == 1
+        and any("unknowns" in e for e in out_s4["rejected"][0]["errors"])
+        and any("hypothesis" in e for e in out_s4["rejected"][0]["errors"]),
+    )
 
-    def mk(name: str, rel: str, content: str, *, extra_hyp: str = "fix", status: str = "solved", bad_digest: bool = False) -> Path:
-        fpath = repo / rel
-        old = fpath.read_text() if fpath.exists() else None
-        fpath.parent.mkdir(parents=True, exist_ok=True)
-        fpath.write_text(content)
-        if old is None:
-            patch = subprocess.run(["git", "-C", str(repo), "diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/", "/dev/null", rel], capture_output=True, text=True, check=False).stdout
-            patch = patch.replace("diff --git a/dev/null b/", f"diff --git a/{rel} b/")
-            fpath.unlink()
-        else:
-            patch = subprocess.run(["git", "-C", str(repo), "diff", "--src-prefix=a/", "--dst-prefix=b/", "--", rel], capture_output=True, text=True, check=True).stdout
-            fpath.write_text(old)
-        cdir = sdir / name
-        cdir.mkdir()
-        (cdir / "patch.diff").write_text(patch)
-        (cdir / "result.json").write_text(json.dumps({
-            "id": f"worker-{name}", "task_id": "ts", "base_sha": base_sha, "status": status,
-            "hypothesis": extra_hyp, "cause": "cause", "evidence": [], "changed_paths": [rel],
-            "invariants": ["inv"], "tradeoffs": ["tr"], "fails_if": ["fi"], "unknowns": ["u"], "checks": [],
-            "artifact_digest": "0" * 64 if bad_digest else compute_artifact_digest(cdir),
-        }))
-        return cdir
 
-    bad = mk("bad", "src/app.py", "VALUE = 9\n", bad_digest=True)
-    c1 = mk("c1", "src/app.py", "VALUE = 10\n", extra_hyp="ten")
-    c1_dup = mk("c1dup", "src/app.py", "VALUE = 10\n", extra_hyp="ten copy")
-    c2 = mk("c2", "src/app.py", "VALUE = 20\n", extra_hyp="twenty")
-    c3 = mk("c3", "src/app.py", "VALUE = 30\n")
-    c4 = mk("c4", "src/app.py", "VALUE = 40\n")
-    c5 = mk("c5", "src/app.py", "VALUE = 50\n")
-    d1 = mk("d1", "src/mod_a.py", "A = 1\n")
-    d2 = mk("d2", "src/mod_b.py", "B = 2\n")
-    # 0 passing -> repair_or_block (exit 3)
-    rc0, out0 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad)])
-    expect("select 0 passing repair_or_block", rc0 == 3 and out0["action"] == "repair_or_block")
-    # 1 unique passing (plus duplicate tree collapse) -> direct_integrate (exit 0)
-    rc1, out1 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c1_dup), str(bad)])
-    expect("select 1 unique + dup collapse", rc1 == 0 and out1["action"] == "direct_integrate" and len(out1["duplicates"]) == 1 and len(out1["rejected"]) == 1)
-    # Disjoint passing shards -> direct_integrate
-    rc_dj, out_dj = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(d1), str(d2), "--disjoint"])
-    expect("select disjoint direct_integrate", rc_dj == 0 and out_dj["action"] == "direct_integrate" and out_dj["disjoint"])
-    # Overlapping with --disjoint -> merge_model
-    rc_ov, out_ov = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), "--disjoint", "--seed", "7"])
-    expect("select overlapping overrides --disjoint", rc_ov == 0 and out_ov["action"] == "merge_model")
-    # 2-4 passing -> anonymized, deterministic shuffle, token cap, worker identity stripped
-    rc_m1, out_m1 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
-    rc_m2, out_m2 = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
+def _selftest_select_routing(sdir: Path, sel_state: Path, repo: Path, mpath: Path, cands: dict[str, Path], expect) -> None:
+    c1, c2, c3, c4, c5 = cands["c1"], cands["c2"], cands["c3"], cands["c4"], cands["c5"]
+    rc_m1, out_m1 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
+    rc_m2, out_m2 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), "--seed", "42"])
     stripped = all(
         "worker-" not in json.dumps(p) and "id" not in p and "task_id" not in p and _est_tokens(p) <= MAX_PACKET_TOKENS
         for p in out_m1["packets"]
@@ -2149,21 +2260,106 @@ def _selftest_select(tmp: Path, repo: Path, base_sha: str, expect) -> None:
         and out_m1["anonymization_map"] == out_m2["anonymization_map"]
         and stripped and sum(_est_tokens(p) for p in out_m1["packets"]) <= MAX_TOTAL_PACKET_TOKENS,
     )
-    # 5+ passing -> bracket_merge with brackets of 2-4
-    rc_b, out_b = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), str(c4), str(c5), "--seed", "9"])
+    rc_b, out_b = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(c2), str(c3), str(c4), str(c5), "--seed", "9"])
     sizes = [len(b["packets"]) for b in out_b["brackets"]]
     expect("select 5+ bracket_merge sizes 2-4", rc_b == 0 and out_b["action"] == "bracket_merge" and all(2 <= n <= 4 for n in sizes))
-    # --lease-dir rejects missing lease ticket and accepts active lease
     ldir = sdir / "leases"
     ldir.mkdir()
-    rc_nl, out_nl = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir)])
+    rc_nl, out_nl = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir)])
     expect("select --lease-dir rejects missing lease", rc_nl == 3 and out_nl["action"] == "repair_or_block")
-    (ldir / "c1.json").write_text(json.dumps({
+    lease_rec = {
         "schema": LEASE_SCHEMA, "lease_id": "l1", "run_id": "rs", "task_id": "ts",
         "status": "active", "fenced": False, "nonce": "n1", "expires_at": "2099-01-01T00:00:00Z",
-    }))
-    rc_wl, out_wl = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir), "--now", "2026-12-27T00:00:00Z"])
+    }
+    (ldir / "c1.json").write_text(json.dumps(lease_rec))
+    _save_state(sel_state, {**empty_state(), "leases": {"l1": lease_rec}})
+    rc_wl, out_wl = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--lease-dir", str(ldir), "--now", "2026-12-27T00:00:00Z"])
     expect("select --lease-dir accepts valid lease", rc_wl == 0 and out_wl["action"] == "direct_integrate")
+
+
+def _selftest_select(tmp: Path, repo: Path, base_sha: str, expect) -> None:
+    sdir = tmp / "select"
+    sdir.mkdir()
+    sel_state = sdir / "state.json"
+    saved = {k: os.environ.get(k) for k in ("JSTACK_WAVE_STATE", "XDG_STATE_HOME")}
+    try:
+        os.environ["JSTACK_WAVE_STATE"] = str(sel_state)
+        os.environ["XDG_STATE_HOME"] = str(sdir / "xdg")
+        manifest = {
+            "schema": MANIFEST_SCHEMA, "run_id": "rs", "task_id": "ts", "base_sha": base_sha,
+            "path_allowlist": ["src/**"], "protected_paths": ["hooks/**"],
+            "gates": {"ok": {"argv": [sys.executable, "-c", "print('gate-ok')"], "timeout_seconds": 10}},
+            "gate_ids": ["ok"],
+        }
+        mpath = sdir / "manifest.json"
+        mpath.write_text(json.dumps(manifest))
+
+        def mk(name: str, rel: str, content: str, *, extra_hyp: str = "fix", status: str = "solved", bad_digest: bool = False) -> Path:
+            fpath = repo / rel
+            old = fpath.read_text() if fpath.exists() else None
+            fpath.parent.mkdir(parents=True, exist_ok=True)
+            fpath.write_text(content)
+            if old is None:
+                patch = subprocess.run(["git", "-C", str(repo), "diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/", "/dev/null", rel], capture_output=True, text=True, check=False).stdout
+                patch = patch.replace("diff --git a/dev/null b/", f"diff --git a/{rel} b/")
+                fpath.unlink()
+            else:
+                patch = subprocess.run(["git", "-C", str(repo), "diff", "--src-prefix=a/", "--dst-prefix=b/", "--", rel], capture_output=True, text=True, check=True).stdout
+                fpath.write_text(old)
+            cdir = sdir / name
+            cdir.mkdir()
+            (cdir / "patch.diff").write_text(patch)
+            (cdir / "result.json").write_text(json.dumps({
+                "id": f"worker-{name}", "task_id": "ts", "base_sha": base_sha, "status": status,
+                "hypothesis": extra_hyp, "cause": "cause", "evidence": [], "changed_paths": [rel],
+                "invariants": ["inv"], "tradeoffs": ["tr"], "fails_if": ["fi"], "unknowns": ["u"], "checks": [],
+                "artifact_digest": "0" * 64 if bad_digest else compute_artifact_digest(cdir),
+            }))
+            return cdir
+
+        bad = mk("bad", "src/app.py", "VALUE = 9\n", bad_digest=True)
+        c1 = mk("c1", "src/app.py", "VALUE = 10\n", extra_hyp="ten")
+        c1_dup = mk("c1dup", "src/app.py", "VALUE = 10\n", extra_hyp="ten copy")
+        cands = {f"c{i}": mk(f"c{i}", "src/app.py", f"VALUE = {i * 10}\n", extra_hyp="twenty" if i == 2 else "fix") for i in range(2, 6)}
+        cands["c1"] = c1
+        d1, d2 = mk("d1", "src/mod_a.py", "A = 1\n"), mk("d2", "src/mod_b.py", "B = 2\n")
+        anc1, anc2 = mk("anc1", "src/config", "cfg = 1\n"), mk("anc2", "src/config/default.toml", "k = 1\n")
+        rc0, out0 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad)])
+        expect("select 0 passing repair_or_block", rc0 == 3 and out0["action"] == "repair_or_block")
+        sel_seen, cnt_log, cnt_mpath = sdir / "seen.json", sdir / "gate-count.log", sdir / "cnt-manifest.json"
+        cnt_mpath.write_text(json.dumps({
+            **manifest,
+            "gates": {"cnt": {"argv": [sys.executable, "-c", f"open({str(cnt_log)!r}, 'a').write('1\\n')"], "timeout_seconds": 10}},
+            "gate_ids": ["cnt"],
+        }))
+        rc1, out1 = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(cnt_mpath), "--candidates", str(c1), str(c1_dup), str(bad), "--seen-trees", str(sel_seen)])
+        rc1_re, out1_re = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), "--seen-trees", str(sel_seen)])
+        rc_gate_dup, _ = _run_cli(["gate", "--repo", str(repo), "--manifest", str(mpath), "--candidate", str(c1), "--seen-trees", str(sel_seen)])
+        expect(
+            "select 1 unique + dup collapse + reused seen-trees",
+            rc1 == 0 and out1["action"] == "direct_integrate" and len(out1["duplicates"]) == 1 and len(out1["rejected"]) == 1
+            and cnt_log.read_text(encoding="utf-8").splitlines() == ["1"]
+            and isinstance(json.loads(sel_seen.read_text(encoding="utf-8")), list)
+            and rc1_re == 0 and out1_re["action"] == "direct_integrate"
+            and rc_gate_dup == 4,
+        )
+        rc_dj, out_dj = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(d1), str(d2), "--disjoint"])
+        expect("select disjoint direct_integrate", rc_dj == 0 and out_dj["action"] == "direct_integrate" and out_dj["disjoint"])
+        rc_ov, out_ov = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(c1), str(cands["c2"]), "--disjoint", "--seed", "7"])
+        rc_anc, out_anc = _run_cli(["select", "--state", str(sel_state), "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(anc1), str(anc2), "--disjoint", "--seed", "7"])
+        expect(
+            "select overlapping and ancestor-path override --disjoint",
+            rc_ov == 0 and out_ov["action"] == "merge_model" and out_ov["disjoint"] is False
+            and rc_anc == 0 and out_anc["action"] == "merge_model" and out_anc["disjoint"] is False,
+        )
+        _selftest_select_routing(sdir, sel_state, repo, mpath, cands, expect)
+        _selftest_select_packets(sdir, repo, base_sha, mk, expect)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def cmd_self_test(_args: argparse.Namespace) -> int:

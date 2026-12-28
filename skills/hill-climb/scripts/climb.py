@@ -27,6 +27,7 @@ import argparse
 import ast
 import contextlib
 import datetime as dt
+import fcntl
 import hashlib
 import io
 import json
@@ -283,10 +284,38 @@ def read_state(d: Path) -> dict:
         raise ClimbError(f"no readable state in {d}; run init first") from exc
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+@contextlib.contextmanager
+def locked_run(d: Path, *, shared: bool = False):
+    """Acquire a sidecar flock on the climb run directory so os.replace keeps mutual exclusion."""
+    d.mkdir(parents=True, exist_ok=True)
+    lock_path = d / ".climb.lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def write_state(d: Path, state: dict) -> None:
-    tmp = d / "state.json.tmp"
-    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(d / "state.json")
+    _atomic_write_text(d / "state.json", json.dumps(state, indent=2) + "\n")
 
 
 def rung_records(ledger: list[dict]) -> list[dict]:
@@ -369,8 +398,6 @@ def progress(state: dict, charter: dict) -> dict:
 def cmd_init(args) -> tuple[int, dict]:
     d, cpath = Path(args.dir), Path(args.charter)
     charter = parse_charter(cpath)
-    if lock_file(d).exists():
-        raise ClimbError(f"{d} is already initialized; end this run and start a new one")
     digest = sha256_file(cpath)
     run_id = args.run_id or f"run-{digest[:8]}"
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
@@ -385,10 +412,12 @@ def cmd_init(args) -> tuple[int, dict]:
         "evaluator_pins": {k: v for k, v in pins.items() if k in charter["evaluator"]["pin_files"]},
         "holdout_pins": {k: v for k, v in pins.items() if k in charter["holdout"]["pin_files"]},
     }
-    d.mkdir(parents=True, exist_ok=True)
-    lock_file(d).write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
-    (d / "ledger.jsonl").write_text("", encoding="utf-8")
-    write_state(d, new_state(run_id))
+    with locked_run(d):
+        if lock_file(d).exists():
+            raise ClimbError(f"{d} is already initialized; end this run and start a new one")
+        _atomic_write_text(lock_file(d), json.dumps(lock, indent=2) + "\n")
+        _atomic_write_text(d / "ledger.jsonl", "")
+        write_state(d, new_state(run_id))
     return OK, {"ok": True, "run_id": run_id, "charter_sha256": digest, "pinned_files": sorted(pins), "lock": str(lock_file(d))}
 
 
@@ -686,8 +715,8 @@ def cmd_eval(args) -> tuple[int, dict]:
 
 def cmd_record(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    _, charter = load_locked(d)
-    ledger, state = read_ledger(d), read_state(d)
+    if not lock_file(d).is_file():
+        load_locked(d)
     metrics = json_arg(args.metrics, "--metrics") if args.metrics is not None else {}
     if not isinstance(metrics, dict):
         raise ClimbError("--metrics must be a JSON object")
@@ -695,41 +724,48 @@ def cmd_record(args) -> tuple[int, dict]:
         raise ClimbError("metered pool is disallowed for writer rungs")
     if args.outcome == "kept" and args.wave_gate == "fail":
         raise ClimbError("cannot keep a rung with --wave-gate fail")
-    if args.outcome == "kept" and not all(is_number(metrics.get(n)) for n in charter["objectives"]):
-        raise ClimbError("a kept rung needs numeric metrics for every objective: " + ", ".join(charter["objectives"]))
-    rung_id = args.rung_id or f"r{len(rung_records(ledger)) + 1:03d}"
-    if any(r.get("rung_id") == rung_id for r in rung_records(ledger)):
-        raise ClimbError(f"rung id {rung_id} already exists")
-    record = {
-        "kind": "rung", "rung_id": rung_id, "parent_id": args.parent_id, "lane": args.lane, "hypothesis": args.hypothesis,
-        "commit_sha": args.commit_sha, "ref": args.ref, "metrics": metrics, "net_loc": args.net_loc, "gate_reached": args.gate_reached,
-        "outcome": args.outcome, "reason": args.reason, "cost_usd": args.cost_usd, "wall_sec": args.wall_sec,
-        "pool": args.pool, "lease_id": args.lease_id, "wave_gate": args.wave_gate, "tree_sha": args.tree_sha, "timestamp": now(),
-    }
-    append_ledger(d, record)
-    state["cost_usd"] += args.cost_usd
-    state["wall_sec"] += args.wall_sec
-    state["counts"][args.outcome] += 1
-    if args.outcome != "infra_error":
-        state["rungs"] += 1
-    if args.outcome == "kept":
-        state["stall_count"] = 0
-        state["keeps_since_holdout"] += 1
-        state["keeps_since_simplify"] += 1
-    elif args.outcome == "reverted":
-        state["stall_count"] += 1
-    if args.lane == "simplification" and args.outcome != "infra_error":
-        state["keeps_since_simplify"] = 0
-    write_state(d, state)
-    return OK, {"ok": True, "rung_id": rung_id, "outcome": args.outcome, **progress(state, charter)}
+    with locked_run(d):
+        _, charter = load_locked(d)
+        ledger, state = read_ledger(d), read_state(d)
+        if args.outcome == "kept" and not all(is_number(metrics.get(n)) for n in charter["objectives"]):
+            raise ClimbError("a kept rung needs numeric metrics for every objective: " + ", ".join(charter["objectives"]))
+        rung_id = args.rung_id or f"r{len(rung_records(ledger)) + 1:03d}"
+        if any(r.get("rung_id") == rung_id for r in rung_records(ledger)):
+            raise ClimbError(f"rung id {rung_id} already exists")
+        record = {
+            "kind": "rung", "rung_id": rung_id, "parent_id": args.parent_id, "lane": args.lane, "hypothesis": args.hypothesis,
+            "commit_sha": args.commit_sha, "ref": args.ref, "metrics": metrics, "net_loc": args.net_loc, "gate_reached": args.gate_reached,
+            "outcome": args.outcome, "reason": args.reason, "cost_usd": args.cost_usd, "wall_sec": args.wall_sec,
+            "pool": args.pool, "lease_id": args.lease_id, "wave_gate": args.wave_gate, "tree_sha": args.tree_sha, "timestamp": now(),
+        }
+        append_ledger(d, record)
+        state["cost_usd"] += args.cost_usd
+        state["wall_sec"] += args.wall_sec
+        state["counts"][args.outcome] += 1
+        if args.outcome != "infra_error":
+            state["rungs"] += 1
+        if args.outcome == "kept":
+            state["stall_count"] = 0
+            state["keeps_since_holdout"] += 1
+            state["keeps_since_simplify"] += 1
+        elif args.outcome == "reverted":
+            state["stall_count"] += 1
+        if args.lane == "simplification" and args.outcome != "infra_error":
+            state["keeps_since_simplify"] = 0
+        write_state(d, state)
+        prog = progress(state, charter)
+    return OK, {"ok": True, "rung_id": rung_id, "outcome": args.outcome, **prog}
 
 
 def cmd_select(args) -> tuple[int, dict]:
     if not 1 <= args.count <= MAX_WRITER_SLOTS:
         raise ClimbError(f"--count must be between 1 and {MAX_WRITER_SLOTS} (Lane B writer cap)")
     d = Path(args.dir)
-    _, charter = load_locked(d)
-    ledger, state = read_ledger(d), read_state(d)
+    if not lock_file(d).is_file():
+        load_locked(d)
+    with locked_run(d, shared=True):
+        _, charter = load_locked(d)
+        ledger, state = read_ledger(d), read_state(d)
     ranked = score_archive(ledger, charter, args.exploration)
     prog = progress(state, charter)
     offset = (state["stall_count"] // 3) % len(LANES)
@@ -779,24 +815,29 @@ def render_digest(charter: dict, state: dict, ledger: list[dict], ranked: list[d
 
 def cmd_digest(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    _, charter = load_locked(d)
-    ledger, state = read_ledger(d), read_state(d)
-    ranked = score_archive(ledger, charter, 0.5)
-    text = ""
-    for wins, grave, trim in ((5, 12, 100), (4, 8, 80), (3, 5, 60), (2, 3, 40), (1, 1, 30), (0, 0, 0)):
-        text = render_digest(charter, state, ledger, ranked, wins, grave, trim)
-        if est_tokens(text) < args.max_tokens:
-            break
-    if est_tokens(text) >= args.max_tokens:
-        text = text[: max(0, 4 * (args.max_tokens - 1))]
-    (d / "digest.md").write_text(text, encoding="utf-8")
+    if not lock_file(d).is_file():
+        load_locked(d)
+    with locked_run(d):
+        _, charter = load_locked(d)
+        ledger, state = read_ledger(d), read_state(d)
+        ranked = score_archive(ledger, charter, 0.5)
+        text = ""
+        for wins, grave, trim in ((5, 12, 100), (4, 8, 80), (3, 5, 60), (2, 3, 40), (1, 1, 30), (0, 0, 0)):
+            text = render_digest(charter, state, ledger, ranked, wins, grave, trim)
+            if est_tokens(text) < args.max_tokens:
+                break
+        if est_tokens(text) >= args.max_tokens:
+            text = text[: max(0, 4 * (args.max_tokens - 1))]
+        _atomic_write_text(d / "digest.md", text)
     return OK, {"ok": True, "tokens": est_tokens(text), "max_tokens": args.max_tokens, "digest": text, "_text": text}
 
 
 def cmd_holdout(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    lock, charter = load_locked(d)
-    state = read_state(d)
+    if not lock_file(d).is_file():
+        load_locked(d)
+    with locked_run(d, shared=True):
+        lock, charter = load_locked(d)
     hold = charter["holdout"]
     root = lock.get("root") or str(d.resolve().parent)
     for flag, value in (("--dev-delta", args.dev_delta), ("--holdout-delta", args.holdout_delta)):
@@ -824,23 +865,30 @@ def cmd_holdout(args) -> tuple[int, dict]:
         if args.dev_delta is None or args.holdout_delta is None:
             raise ClimbError("give --dev-delta and --holdout-delta, or --run")
         dev_delta, hold_delta = args.dev_delta, args.holdout_delta
-    gap = dev_delta - hold_delta
-    alert = gap > hold["max_goodhart_gap"] + 1e-12
-    state["holdout_checks"] += 1
-    if alert:
-        state["goodhart_alerts"] += 1
-    else:
-        state["keeps_since_holdout"] = 0
-    write_state(d, state)
-    verdict = "goodhart_alert" if alert else "pass"
-    append_ledger(d, {"kind": "holdout", "dev_delta": dev_delta, "holdout_delta": hold_delta, "goodhart_gap": gap, "max_goodhart_gap": hold["max_goodhart_gap"], "verdict": verdict, "timestamp": now()})
+    with locked_run(d):
+        _, charter = load_locked(d)
+        state = read_state(d)
+        hold = charter["holdout"]
+        gap = dev_delta - hold_delta
+        alert = gap > hold["max_goodhart_gap"] + 1e-12
+        state["holdout_checks"] += 1
+        if alert:
+            state["goodhart_alerts"] += 1
+        else:
+            state["keeps_since_holdout"] = 0
+        write_state(d, state)
+        verdict = "goodhart_alert" if alert else "pass"
+        append_ledger(d, {"kind": "holdout", "dev_delta": dev_delta, "holdout_delta": hold_delta, "goodhart_gap": gap, "max_goodhart_gap": hold["max_goodhart_gap"], "verdict": verdict, "timestamp": now()})
     return (GOODHART if alert else OK), {"ok": not alert, "verdict": verdict, "dev_delta": dev_delta, "holdout_delta": hold_delta, "goodhart_gap": round(gap, 9), "max_goodhart_gap": hold["max_goodhart_gap"]}
 
 
 def cmd_status(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    lock, charter = load_locked(d)
-    ledger, state = read_ledger(d), read_state(d)
+    if not lock_file(d).is_file():
+        load_locked(d)
+    with locked_run(d, shared=True):
+        lock, charter = load_locked(d)
+        ledger, state = read_ledger(d), read_state(d)
     archive = archive_of(ledger, charter)
     best = {}
     for name in charter["objectives"]:
@@ -855,8 +903,11 @@ def cmd_status(args) -> tuple[int, dict]:
 
 def cmd_report(args) -> tuple[int, dict]:
     d = Path(args.dir)
-    lock, charter = load_locked(d)
-    ledger = read_ledger(d)
+    if not lock_file(d).is_file():
+        load_locked(d)
+    with locked_run(d, shared=True):
+        lock, charter = load_locked(d)
+        ledger = read_ledger(d)
     rungs = rung_records(ledger)
     timeline = [{k: r[k] for k in ("rung_id", "parent_id", "lane", "outcome", "metrics", "net_loc", "cost_usd", "wall_sec", "timestamp")} for r in rungs]
     kept, progression = [], []
@@ -1115,6 +1166,18 @@ def _st_ledger(t: SelfTest) -> None:
     t.expect("digest keeps the graveyard", "graveyard-idea" in out["digest"] or "idea" in out["digest"], True)
     t.expect("digest honors a small cap", t.climb("digest", "--max-tokens", "150")[1]["tokens"] < 150, True)
     t.code("record accepts gemini pass with lease", OK, "record", "--outcome", "reverted", "--rung-id", "rm3", "--pool", "gemini", "--lease-id", "lease-1", "--wave-gate", "pass", "--tree-sha", "a" * 40)
+    # 4-way concurrent record race test: no lost updates, no temp-file collisions, unique rung IDs.
+    from concurrent.futures import ThreadPoolExecutor
+
+    before_status = t.climb("status")[1]
+    race_cmd = [sys.executable, t.script, "record", "--outcome", "reverted", "--lane", "structural", "--cost-usd", "0.25", "--json"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        procs = list(pool.map(lambda _: subprocess.run(race_cmd, cwd=t.repo, env=t.env, capture_output=True, text=True, check=False), range(4)))
+    after_status = t.climb("status")[1]
+    rids = [json.loads(p.stdout)["rung_id"] for p in procs if p.returncode == 0]
+    t.expect("4 concurrent records exit 0 with unique ids", ([p.returncode for p in procs], len(set(rids))), ([0, 0, 0, 0], 4))
+    t.expect("4 concurrent records keep all updates", after_status["rungs"] - before_status["rungs"], 4)
+    t.expect("4 concurrent records leave no temp files", list((t.repo / ".climb").glob("*.tmp")), [])
 
 
 def _st_holdout(t: SelfTest) -> None:
