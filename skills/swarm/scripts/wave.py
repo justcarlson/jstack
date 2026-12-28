@@ -1119,7 +1119,8 @@ def _check_result_fields(manifest: dict, result: dict, cand_dir: Path) -> list[s
         errors.append(f"result.json missing keys: {', '.join(missing)}")
     if result.get("task_id") != manifest["task_id"] or result.get("base_sha") != manifest["base_sha"]:
         errors.append("result.json task_id or base_sha mismatch")
-    if result.get("status") not in VALID_STATUSES:
+    status = result.get("status")
+    if not isinstance(status, str) or status not in VALID_STATUSES:
         errors.append("result.json status is invalid")
     errors.extend(f"result.json.{f} must be a list" for f in RESULT_LIST_FIELDS if f in result and not isinstance(result[f], list))
     errors.extend(f"result.json.{f} must be a string" for f in RESULT_STR_FIELDS if f in result and not isinstance(result[f], str))
@@ -1348,23 +1349,26 @@ def _est_tokens(obj: object) -> int:
     return (len(json.dumps(obj, sort_keys=True).encode("utf-8")) + 3) // 4
 
 
-def _trim_utf8(text: str, max_bytes: int) -> str:
-    if max_bytes <= 0:
-        return ""
-    return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
-
-
 def _anon_label(idx: int) -> str:
     return f"cand-{chr(ord('A') + idx)}" if idx < 26 else f"cand-{idx + 1}"
 
 
-def _trim_str_for_excess(text: str, excess_bytes: int) -> str:
-    raw_len = len(text.encode("utf-8"))
-    if raw_len == 0:
+def _trim_str_to_fit(packet: dict, assign, text: str, max_tokens: int) -> str:
+    """Binary-search the longest character prefix of text keeping packet <= max_tokens."""
+    assign("")
+    if _est_tokens(packet) > max_tokens:
         return ""
-    target = max(0, raw_len - excess_bytes - 16)
-    trimmed = _trim_utf8(text, target)
-    return trimmed if len(trimmed.encode("utf-8")) < raw_len else _trim_utf8(text, raw_len // 2)
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        assign(text[:mid])
+        if _est_tokens(packet) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    best = text[:lo]
+    assign(best)
+    return best
 
 
 def _field_json_bytes(val: object) -> int:
@@ -1373,12 +1377,12 @@ def _field_json_bytes(val: object) -> int:
     return len(json.dumps(val, sort_keys=True).encode("utf-8"))
 
 
-def _shrink_meta_field(packet: dict, field: str, excess_bytes: int) -> bool:
+def _shrink_meta_field(packet: dict, field: str, max_tokens: int) -> bool:
     val = packet.get(field)
     if isinstance(val, str):
         if not val:
             return False
-        packet[field] = _trim_str_for_excess(val, excess_bytes)
+        _trim_str_to_fit(packet, lambda s: packet.__setitem__(field, s), val, max_tokens)
         return True
     if isinstance(val, list):
         if not val:
@@ -1389,10 +1393,8 @@ def _shrink_meta_field(packet: dict, field: str, excess_bytes: int) -> bool:
             idx = sizes.index(max_sz)
             item = val[idx]
             if isinstance(item, str):
-                shrunk = _trim_str_for_excess(item, excess_bytes)
-                if shrunk:
-                    val[idx] = shrunk
-                else:
+                shrunk = _trim_str_to_fit(packet, lambda s: val.__setitem__(idx, s), item, max_tokens)
+                if not shrunk:
                     val.pop(idx)
             else:
                 val.pop(idx)
@@ -1432,19 +1434,18 @@ def _cap_packet_list(packets: list[dict], total_cap: int = MAX_TOTAL_PACKET_TOKE
 
 def _shrink_packet(packet: dict, max_tokens: int) -> dict:
     trimmed = json.loads(json.dumps(packet))
-    budget = max_tokens * 4
     while _est_tokens(trimmed) > max_tokens:
-        excess = len(json.dumps(trimmed, sort_keys=True).encode("utf-8")) - budget
         gates = trimmed.get("gates") if isinstance(trimmed.get("gates"), dict) else {}
         non_empty_gates = [
-            (len(str(g.get("output", "")).encode("utf-8")), gid)
+            (_field_json_bytes(str(g.get("output", ""))), gid)
             for gid, g in gates.items()
             if isinstance(g, dict) and g.get("output")
         ]
         # Always trim gate outputs first so verbose logs never wipe patch_diff.
         if non_empty_gates:
             _, gid = max(non_empty_gates)
-            gates[gid]["output"] = _trim_str_for_excess(str(gates[gid]["output"]), excess)
+            gate = gates[gid]
+            _trim_str_to_fit(trimmed, lambda s, g=gate: g.__setitem__("output", s), str(gate["output"]), max_tokens)
             continue
         candidates = [(_field_json_bytes(trimmed.get("patch_diff")), "patch_diff")]
         candidates.extend((_field_json_bytes(trimmed.get(f)), f) for f in PACKET_META_FIELDS)
@@ -1452,10 +1453,10 @@ def _shrink_packet(packet: dict, max_tokens: int) -> dict:
         if best_sz > 0:
             if best_field == "patch_diff":
                 trimmed["patch_truncated"] = True
-                trimmed["patch_diff"] = _trim_str_for_excess(str(trimmed.get("patch_diff", "")), excess)
+                _trim_str_to_fit(trimmed, lambda s: trimmed.__setitem__("patch_diff", s), str(trimmed.get("patch_diff", "")), max_tokens)
             else:
                 trimmed["metadata_truncated"] = True
-                if not _shrink_meta_field(trimmed, best_field, excess):
+                if not _shrink_meta_field(trimmed, best_field, max_tokens):
                     trimmed[best_field] = "" if isinstance(trimmed.get(best_field), str) else []
             continue
         if gates:
@@ -2243,6 +2244,37 @@ def _selftest_select_packets(sdir: Path, repo: Path, base_sha: str, mk, expect) 
         rc_s4 == 0 and out_s4["action"] == "direct_integrate" and len(out_s4["rejected"]) == 1
         and any("unknowns" in e for e in out_s4["rejected"][0]["errors"])
         and any("hypothesis" in e for e in out_s4["rejected"][0]["errors"]),
+    )
+    # S4: unhashable status (e.g. []) rejects cleanly as JSON instead of raising TypeError.
+    bad_status = mk("badstatus", "src/app.py", "VALUE = 79\n")
+    bs_res = json.loads((bad_status / "result.json").read_text(encoding="utf-8"))
+    bs_res["status"] = []
+    (bad_status / "result.json").write_text(json.dumps(bs_res))
+    rc_bs, out_bs = _run_cli(["select", "--repo", str(repo), "--manifest", str(mpath), "--candidates", str(bad_status), str(good_s4)])
+    expect(
+        "S4 unhashable status rejects cleanly",
+        rc_bs == 0 and out_bs["action"] == "direct_integrate" and len(out_bs["rejected"]) == 1
+        and any("status" in e for e in out_bs["rejected"][0]["errors"]),
+    )
+    # S9: non-ASCII UTF-8 patch retains a multi-KB prefix instead of shrinking to 0 bytes.
+    jp_patch = "diff --git a/src/app.py b/src/app.py\n+" + ("あ" * 6800) + "\n"
+    jp_cand = {
+        "result": {
+            "changed_paths": ["src/app.py"], "hypothesis": "jp", "cause": "jp",
+            "invariants": [], "tradeoffs": [], "fails_if": [], "unknowns": [],
+        },
+        "patch_text": jp_patch,
+        "tree_sha": "b" * 40,
+        "gates": {"ok": {"exit_code": 0, "timed_out": False, "output": "ok\n"}},
+    }
+    jp_pkt = _build_anon_packet("cand-A", jp_cand)
+    expect(
+        "S9 Japanese UTF-8 patch keeps non-empty prefix under token cap",
+        len(jp_patch.encode("utf-8")) > 20000
+        and jp_pkt.get("patch_truncated") is True
+        and jp_patch.startswith(jp_pkt["patch_diff"])
+        and len(jp_pkt["patch_diff"].encode("utf-8")) >= 4096
+        and _est_tokens(jp_pkt) <= MAX_PACKET_TOKENS,
     )
 
 
