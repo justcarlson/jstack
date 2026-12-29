@@ -9,9 +9,8 @@ const install = (d: string, ...args: string[]) => cli(d, script, ["--home", d, .
 const rig = { schema: "jstack.rig/1", lanes: { web: ["browser"] } }
 const bundle = "/.local/share/jstack/rendered/plugin"
 test("closure resolves cycles, rejects unknown skills and stock links run from anywhere", (d) => {
-  expect(resolveSkills(["orchestrate"])).toEqual(
-    expect.arrayContaining(["ship", "investigate", "evolve", "principles"]),
-  )
+  const deps = ["ship", "investigate", "evolve", "principles"]
+  expect(resolveSkills(["orchestrate"])).toEqual(expect.arrayContaining(deps))
   expect(install(d, "--client", "codex", "--only", "missing").status).toBe(2)
   mkdir(d + "/.codex")
   mkdir(d + "/.config/opencode")
@@ -43,14 +42,12 @@ test("copy, stale, conflict, retirement and uninstall respect ownership and loca
   atomic(pr + "/" + marker, json({ ...info, version: "0" }))
   expect(run("--check").status).toBe(1)
   ok(run())
-  atomic(pr + "/local", "mine")
-  for (const flags of [["--check"], [], ["--uninstall"]]) expect(run(...flags).status).toBe(1)
-  expect(read(pr + "/local")).toBe("mine")
-  remove(pr + "/local")
-  atomic(pr + "/local.mts", "mine")
-  expect(run("--uninstall").status).toBe(1)
-  expect(read(pr + "/local.mts")).toBe("mine")
-  remove(pr + "/local.mts")
+  for (const path of [pr + "/local", pr + "/local.mts"]) {
+    atomic(path, "mine")
+    for (const flags of [["--check"], [], ["--uninstall"]]) expect(run(...flags).status).toBe(1)
+    expect(read(path)).toBe("mine")
+    remove(path)
+  }
   symlinkSync(pr, dir + "/renamed")
   expect(owns(dir + "/renamed")).toBe(false)
   atomic(pr + "/" + marker, json({ ...info, source: "." }))
@@ -111,18 +108,14 @@ test("v1 API plans without writing, renders bounded overlays, reports drift and 
 })
 test("managed hooks preserve paths and never clobber user hooks", (d) => {
   const hooks = d + "/my hooks",
-    args = [
-      "--client=codex",
-      "--only=project-goals",
-      "--install-hook",
-      "--hooks-dir=" + hooks,
-      "--render-dir=" + d + "/my render",
-    ]
+    dirs = ["--hooks-dir=" + hooks, "--render-dir=" + d + "/my render"]
+  const args = ["--client=codex", "--only=project-goals", "--install-hook", ...dirs]
   atomic(hooks + "/post-merge", "mine")
   expect(install(d, ...args).status).toBe(1)
   expect(read(hooks + "/post-merge")).toBe("mine")
   expect(read(hooks + "/post-checkout")).toContain(d + "/my render")
   ok(proc(["sh", hooks + "/post-checkout"], d, { env: env(d) }))
+  expect(stat(d + "/.codex/hooks.json")).toBeUndefined()
 })
 test("a symlinked home and its real path share the same installed plugin", (d) => {
   const home = d + "/home",
@@ -133,8 +126,8 @@ test("a symlinked home and its real path share the same installed plugin", (d) =
   for (const dir of [alias, home]) ok(install(dir, "--client", "antigravity", "--check"))
 })
 test("twin install keeps the previous complete release reachable across an atomic generation switch", (d) => {
-  const run = (...args: string[]) =>
-    cli(d, "scripts/install.mts", ["--home", d, "--client", "antigravity", ...args])
+  const argv = ["--home", d, "--client", "antigravity"]
+  const run = (...args: string[]) => cli(d, "scripts/install.mts", [...argv, ...args])
   const path = d + bundle,
     profile = d + "/.t3/userdata/providers/antigravity/one/config"
   mkdir(profile)
@@ -154,10 +147,7 @@ test("twin install keeps the previous complete release reachable across an atomi
     entries: [{ path: d + "/.gemini/config/plugins" }],
   })
   atomic(d + "/.config/jstack/rig.json", json(rig))
-  expect(
-    cli(d, "scripts/install.mts", ["--home", d, "--client", "antigravity"], "", interruptPublish(d, path))
-      .status,
-  ).toBe(86)
+  expect(cli(d, "scripts/install.mts", argv, "", interruptPublish(d, path)).status).toBe(86)
   expect(readlinkSync(path)).toBe(first)
   expect(run("--check").status).toBe(1)
   ok(run())
@@ -244,15 +234,66 @@ test("T3 profiles share one plugin path, omit linked configs and keep foreign en
   expect(load(list).entries).toEqual([{ path: "/other" }])
 })
 test("over-cap overlays refuse the custom text and retain stock", (d) => {
-  const lanes = Object.fromEntries(
-    Array.from({ length: 12 }, (_, i) => [
-      "lane" + i,
-      Array.from({ length: 8 }, (_, j) => "tool-" + i + "-" + j + "-padding-padding"),
-    ]),
-  )
+  const tools = (i: number) => Array.from({ length: 8 }, (_, j) => `tool-${i}-${j}-padding-padding`)
+  const lanes = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ["lane" + i, tools(i)]))
   atomic(d + "/rig.json", json({ schema: "jstack.rig/1", lanes }))
   const r = install(d, "--client", "codex", "--only", "project-goals", "--no-deps", "--rig", d + "/rig.json")
   expect(r.status).toBe(1)
   expect(r.stderr).toContain("1024-byte cap")
   expect(read(d + "/.codex/skills/project-goals/SKILL.md")).toContain("Stock defaults, no local rig")
+})
+test("Codex trusts only installed commands, repairs drift and preserves user slots on uninstall", (d) => {
+  const bin = d + "/mock.mjs",
+    file = d + "/.codex/hooks.json",
+    state = d + "/.codex/state"
+  const user = { hooks: [{ type: "command", command: "echo user" }] }
+  atomic(file, json({ hooks: { Stop: [user] } }))
+  atomic(state, "{}")
+  atomic(
+    bin,
+    `#!/usr/bin/env node
+import fs from "node:fs"
+import {createInterface} from "node:readline"
+const sourcePath=process.env.CODEX_HOME+"/hooks.json", state=process.env.CODEX_HOME+"/state"
+const trust=JSON.parse(fs.readFileSync(state))
+for await (const line of createInterface({input:process.stdin})) {
+  const {method,id,params}=JSON.parse(line)
+  if (!id) continue
+  if (method==="config/batchWrite") {
+    for(const {keyPath,value} of params.edits) {
+      const key=keyPath.split('"')[1]
+      if(value===null) delete trust[key]
+      else trust[key]=value
+    }
+    fs.writeFileSync(state,JSON.stringify(trust))
+  }
+  const hooks=Object.entries(JSON.parse(fs.readFileSync(sourcePath)).hooks).flatMap(([eventName,groups])=>
+    groups.map(({hooks:[{command}]},i)=>{
+      const key=sourcePath+":"+eventName.replace(/[A-Z]/g,c=>"_"+c.toLowerCase()).slice(1)+":"+i+":0"
+      const trustStatus=!trust[key]?"untrusted":trust[key]===command?"trusted":"modified"
+      return {key,sourcePath,eventName,command,currentHash:command,trustStatus}
+    }))
+  console.log(JSON.stringify({id,result:{data:[{hooks}]}}))
+}`,
+    0o755,
+  )
+  const args = ["--client", "codex", "--hooks-only", "--codex-bin", bin]
+  const api = (op: string) => install(d, ...args, "--json-api", op)
+  ok(api("apply"))
+  ok(api("check"))
+  expect(stat(d + "/.codex/skills")).toBeUndefined()
+  const { hooks } = load<{ hooks: Record<string, Doc[]> }>(file)
+  expect(hooks.PreToolUse?.[0]?.matcher).toBe(".*")
+  const slots = ["post_compact:0", "pre_tool_use:0", "stop:1"]
+  expect(Object.keys(load(state)).sort()).toEqual(slots.map((slot) => file + ":" + slot + ":0"))
+  const prior = { [file + ":stop:0:0"]: "echo user" }
+  atomic(state, json({ ...prior, [file + ":stop:1:0"]: "old" }))
+  const drift = api("check")
+  expect(drift.status).toBe(1)
+  for (const status of ["untrusted", "modified"]) expect(drift.stdout).toContain(status)
+  ok(api("reconcile"))
+  ok(api("check"))
+  ok(install(d, ...args, "--uninstall"))
+  expect(load(state)).toEqual(prior)
+  expect(load(file)).toEqual({ hooks: { Stop: [user] } })
 })
