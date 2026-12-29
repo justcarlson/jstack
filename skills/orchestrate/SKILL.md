@@ -31,11 +31,11 @@ unattended runs, read Main's id, group and pin from `t3_thread_list`. Pin
 unpinned Main except in `t3-slack-inbox`. Track who pinned it.
 
 Plan or same-project nested work uses `delegate_task`. Linked-machine work
-uses its `environmentId`. Cross-repo execution or top-level waves require
-a permitted, user-requested `t3_thread_launch` in the target or hub project
-with root strategy, `notifyOnCompletion: false` and explicit wakes to
-`mainThreadId`. Otherwise return blocked. See [T3 launch](references/launch.md)
-for verified `baseRef`, lazy `t3_thread_group`, uncertain launches and closeout.
+uses its `environmentId`. Unless new threads are explicitly banned, top-level
+callers launch cross-repo or top-level waves directly via `t3_thread_launch`
+in the target/hub project: root strategy, `notifyOnCompletion: false`,
+explicit wakes to `mainThreadId`. See [T3 launch](references/launch.md) for
+verified `baseRef`, lazy `t3_thread_group`, uncertain launches and closeout.
 
 Main ends the turn after dispatch. No polling, discovery, editing, synthesis,
 grouping, watching, heartbeats or PR/issue writes. Answer side questions from
