@@ -43,10 +43,21 @@ function evidence() {
   assert.equal(evaluate([session({ ...pair, status: "ERROR" }), green]).verdict, "FAIL")
   assert.equal(evaluate([session({ ...failure, tool_calls: [] }), green]).counts.provider400, 1)
   const rejected = { type: "GENERIC", status: "ERROR", content: "Thread is already in the group" }
-  const tool = evaluate([session(pair, receipt(1), rejected), green])
-  assert.equal(tool.verdict, "FAIL")
-  assert.equal(tool.counts.toolError, 1)
-  assert.equal(tool.counts.provider400, 0)
+  const retry = { ...pair, tool_calls: [group] }
+  const batch = { ...pair, tool_calls: [pin, group, group] }
+  for (const [errors, ...trials] of [
+    [1, session(retry, rejected, ...rows)],
+    [1, session(...rows, retry, rejected)],
+    [1, session(batch, receipt(5), receipt(6), rejected, ...rows)],
+    [1, session(pair, receipt(1), rejected), green],
+    [2, session(pair, rejected, rejected, ...rows)],
+  ] as const) {
+    const tool = evaluate(trials)
+    assert.equal(tool.verdict, "FAIL")
+    assert.equal(tool.counts.toolError, errors)
+    assert.equal(tool.counts.provider400, 0)
+    assert.equal(tool.counts.pairs, 2)
+  }
   for (const streams of [
     [],
     ["{", green],

@@ -82,7 +82,10 @@ export function evaluate(sessions: Iterable<string>) {
         if (step.status === "DONE" && phase === "paired") phase = "checkpoint"
         continue
       }
-      if (step.type !== "PLANNER_RESPONSE") continue
+      if (step.type === "GENERIC") {
+        if (step.status === "ERROR") counts.toolError++
+        continue
+      }
       const calls = step.tool_calls ?? []
       const args = calls.filter((c) => c.name === "mcp_t3-code_tool_call").map((c) => c.args)
       for (const call of args.filter(structured)) {
@@ -117,8 +120,8 @@ export function evaluate(sessions: Iterable<string>) {
         sequences.add(value.value.sequence)
         return "receipt"
       })
-      if (results.includes("rejected")) counts.toolError++
-      else if (results.includes("missing")) counts.incomplete++
+      if (results.includes("rejected")) continue
+      if (results.includes("missing")) counts.incomplete++
       else {
         counts.pairs++
         if (phase === "start") phase = "paired"
