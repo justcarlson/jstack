@@ -10,7 +10,7 @@ const job = (name: string, q: number, end: number, steps: unknown[], conclusion 
   conclusion,
 })
 test("recorded jobs split setup from work, exclude skips, and preserve wall time and failure percentiles", (d) => {
-  const run = (flag: string) => cli(d, "skills/ci-retro/scripts/ci-timings", ["o/r", flag])
+  const run = (flag: string) => cli(d, "bin/jstack.mjs eval ci-timings", ["o/r", flag])
   atomic(
     d + "/gh",
     '#!/bin/sh\ncase "$4" in */jobs*) cat "$(basename "$(dirname "$4")")";; *) cat runs;; esac\n',

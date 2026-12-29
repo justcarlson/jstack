@@ -7,8 +7,8 @@ Apply when: a reader must open many files or hold many names to follow one flow.
 - Prefer one obvious path to a set of options with one live value.
 - Text an agent reads every session costs bytes on each turn. Keep it short.
 
-Check: `distill-metrics.mjs` reports `tiny_files` and `branches`;
-`validate-skills.mjs` caps skill and description bytes.
+Check: `jstack gate distill` reports `tiny_files` and `branches`;
+`jstack validate-skills` caps skill and description bytes.
 
 Counter-signal: a module that real callers share. A shared name is cheaper
 than three copies.

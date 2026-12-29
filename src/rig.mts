@@ -203,7 +203,6 @@ const slots: Record<string, string[]> = {
     "worker_strong",
     ...Object.keys(defaults),
   ],
-  "swarm-roles": [...Object.keys(defaults), "worker_strong", "review", "design", "fallback"],
   "review-roles": ["review", "council", "lead", "worker_strong"],
 }
 const tick = (s: unknown) => "\x60" + s + "\x60"
@@ -233,7 +232,7 @@ function slotBody(slot: string, rig: Doc, short = false): string {
   }
   for (const name of slots[slot] ?? []) {
     let roles = roleList(rig, name)
-    if (!roles.length && slot === "swarm-roles" && name === "fallback" && fallback.model) roles = [fallback]
+    if (!roles.length && name === "fallback" && fallback.model) roles = [fallback]
     if (!roles.length) continue
     const prefix = "- Role " + name
     if (roles.length > 1)

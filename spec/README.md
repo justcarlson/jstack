@@ -3,8 +3,8 @@
 Run `pnpm run spec` at the repository root. The runner starts one `tla-ts@0.0.33` process per configuration, with one search worker, a 15-second deadline and final liveness checking. It writes `spec-report.json`. Then run the base-branch and report checks.
 
 ```sh
-node skills/model-protocol/scripts/spec-lock.mjs lock --base origin/main
-node skills/model-protocol/scripts/spec-lock.mjs check-report spec-report.json --base origin/main --strict-liveness
+node bin/jstack.mjs gate spec lock --base origin/main
+node bin/jstack.mjs gate spec check-report spec-report.json --base origin/main --strict-liveness
 pnpm exec vitest run -t 'twin '
 ```
 
@@ -29,4 +29,4 @@ The commands share a local filesystem with exclusive file creation, same-filesys
 
 The executable twins use `.mts` sources directly so mutations cannot accidentally run an unchanged bundle. `tests/protocols.test.mts` covers wave, epic and climb. `tests/install.test.mts` interrupts publication at the rename boundary. `tests/pr-wait.test.mts` resumes a saved notification. `tests/prove-and-rig.test.mts` changes the Git head between recording and verification. The other integration tests run the actual distributed files.
 
-For each twin, run `proof-pack.mjs mutation` with its source file, one exact guard replacement and `-- pnpm exec vitest run -t "twin NAME"`. Inspect the failed assertion in the planted log and the passing restoration before accepting the proof. The packet records both log hashes. No model result substitutes for the behavior check.
+For each twin, run `jstack gate mutate` with its source file, one exact guard replacement and `-- pnpm exec vitest run -t "twin NAME"`. Inspect the failed assertion in the planted log and the passing restoration before accepting the proof. The packet records both log hashes. No model result substitutes for the behavior check.

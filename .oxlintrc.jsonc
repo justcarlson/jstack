@@ -34,7 +34,7 @@
     "executor/prefer-yield-tagged-error": "error",
   },
   "ignorePatterns": [
-    "**/*.mjs", "patches/",
+    "**/*.mjs",
     "node_modules/",
     "scripts/oxlint-plugin-executor/",
     "scripts/oxlint-plugin-executor.js",

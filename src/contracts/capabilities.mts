@@ -34,8 +34,19 @@ function contract<const Name extends string, const Actions extends readonly stri
   }
 }
 export const capabilities = {
-  gate: contract("gate", ["proof", "test-budget", "mutate", "bench", "distill", "spec", "debt"]),
+  gate: contract("gate", [
+    "proof",
+    "test-budget",
+    "mutate",
+    "bench",
+    "sprt",
+    "distill",
+    "guardrails",
+    "spec",
+    "debt",
+  ]),
   wave: contract("wave", [
+    "worker",
     "admit",
     "close",
     "status",
@@ -58,6 +69,10 @@ export const capabilities = {
     "ci-timings",
     "ablate",
   ]),
+  "validate-skills": contract("validate-skills", ["validate-skills"]),
+  "ci-benchmark": contract("ci-benchmark", ["ci-benchmark"]),
+  "check-privacy": contract("check-privacy", ["check-privacy"]),
+  "test-budget": contract("test-budget", ["test-budget"]),
   install: contract("install", ["install"]),
   rig: contract("rig", ["rig"]),
   debt: contract("debt", ["debt"]),

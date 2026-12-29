@@ -1,7 +1,7 @@
 import { cpSync, globSync, realpathSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, resolve, dirname } from "node:path"
-import { atomic, ensure, json, proc, stat, temporary } from "../src/cli.mts"
+import { atomic, ensure, json, proc, temporary } from "../src/cli.mts"
 
 const root = resolve(import.meta.dirname, "..")
 temporary((home) => {
@@ -40,6 +40,10 @@ globalThis.fetch = denied
   )
   const main = join(cache, "bin/jstack.mjs")
   ensure(check([main, "doctor", "--json"]).includes('"full_install": true'), "incomplete copied install")
+  const partial = join(home, "partial/bin/jstack.mjs")
+  cpSync(main, partial)
+  const diagnosis = proc([process.execPath, partial, "doctor"], "/", { env })
+  ensure(diagnosis.status === 1 && diagnosis.stdout.includes("npx skills add"), "missing runtime diagnosis")
   check([main, "gate", "proof", "self-test"])
   check([main, "wave", "self-test"])
   check([main, "eval", "scenarios", "--self-test"])
@@ -72,25 +76,16 @@ globalThis.fetch = denied
     }
   `,
   ])
-  const entry = (name: string) => join(cache, "skills", name)
-  for (const f of [
-    "swarm/scripts/wave.mjs",
-    "prove/scripts/proof-pack.mjs",
-    "hill-climb/scripts/climb.mjs",
-    "epic/scripts/epic-state.mjs",
-    "jstack-setup/scripts/jstack-rig.mjs",
-    "model-protocol/scripts/spec-lock.mjs",
-    "distill/scripts/distill-metrics.mjs",
-    "distill/scripts/guardrails.mjs",
+  for (const args of [
+    ["wave", "climb"],
+    ["wave", "checkpoint"],
+    ["rig"],
+    ["gate", "spec"],
+    ["gate", "distill"],
+    ["gate", "guardrails"],
   ])
-    check([entry(f), "self-test"])
-  for (const f of [
-    "babysit-pr/scripts/pr-wait",
-    "ci-retro/scripts/ci-timings",
-    "hindsight/scripts/hindsight-discover",
-  ])
-    ensure((stat(entry(f))!.mode & 0o777) === 0o755, f)
-  check([entry("hindsight/scripts/hindsight-discover"), "--home", home, "--no-gh"])
+    check([main, ...args, "self-test"])
+  check([main, "eval", "discover", "--home", home, "--no-gh"])
   atomic(
     join(home, "gh"),
     `#!/bin/sh
@@ -102,11 +97,8 @@ esac
 `,
     0o755,
   )
-  ensure(
-    check([entry("babysit-pr/scripts/pr-wait"), "7", "--repo", "example/repo"]).includes("merged"),
-    "PR fixture",
-  )
-  ensure(check([entry("ci-retro/scripts/ci-timings"), "example/repo"]).includes("0 runs"), "CI fixture")
+  ensure(check([main, "ship", "wait", "7", "--repo", "example/repo"]).includes("merged"), "PR fixture")
+  ensure(check([main, "eval", "ci-timings", "example/repo"]).includes("0 runs"), "CI fixture")
   const cases = [
     [
       "guard",

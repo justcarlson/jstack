@@ -1,8 +1,8 @@
 {
   "name": "jstack",
   "displayName": "jstack",
-  "version": "2.6.0",
-  "description": "A pure cross-harness plugin of 27 skills, guard hooks and proof gates for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
+  "version": "3.0.0",
+  "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
   "author": {
     "name": "justcarlson"
   },

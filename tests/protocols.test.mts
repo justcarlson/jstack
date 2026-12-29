@@ -16,7 +16,8 @@ import { locked } from "../src/lock.mts"
 import { dec } from "../src/money.mts"
 import { reserve } from "../src/quota.mts"
 import { defaults, profiles } from "../src/wave-policy.mts"
-const wave = "skills/swarm/scripts/wave"
+const wave = "bin/jstack.mjs wave",
+  waveSource = "bin/jstack.mts wave"
 const when = "2026-12-27T19:24:54Z"
 const admission = [
   "admit",
@@ -48,7 +49,7 @@ it("metered scout defaults allow reasoning and fund four concurrent leases", () 
 })
 test("twin wave rounds cold reserves up once and rejects the very first excess micro-cent", (d) => {
   atomic(d + "/policy", json({ metered: { run_cap_usd: "0.50" } }))
-  const call = (...args: string[]) => cli(d, wave + ".mts", args)
+  const call = (...args: string[]) => cli(d, waveSource, args)
   const admit = (key: string, amount: string) =>
     call(
       ...admission,
@@ -136,7 +137,7 @@ it(
       const result = await new Promise<{ status: number | string; stdout: string; stderr: string }>((done) =>
         execFile(
           process.execPath,
-          [root + "/" + wave + ".mjs", ...args],
+          [root + "/bin/jstack.mjs", "wave", ...args],
           { cwd: d, env: env(d, extra) },
           (e, stdout, stderr) => done({ status: e?.code ?? 0, stdout, stderr }),
         ),
@@ -208,7 +209,8 @@ test("competing writers share one lease and recover only the dead owner's ticket
         'for i in 1 2 3 4; do "$@" > "$i" & done; wait',
         "test",
         process.execPath,
-        root + "/" + wave + ".mjs",
+        root + "/bin/jstack.mjs",
+        "wave",
         ...argv,
       ],
       d,
@@ -258,7 +260,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
     }),
   )
   const gate = () =>
-    cli(d, wave + ".mjs", ["gate", "--manifest=manifest", "--candidate=candidate", "--seen-trees=seen"])
+    cli(d, wave, ["gate", "--manifest=manifest", "--candidate=candidate", "--seen-trees=seen"])
   atomic(d + "/manifest", json({ ...manifest, gate_ids: [] }))
   expect(gate().status).not.toBe(0)
   atomic(d + "/manifest", json(manifest))
@@ -269,7 +271,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   expect(gate().status).not.toBe(0)
 })
 test("twin epic rejects intersecting ownership and stale proof even after approval", (d) => {
-  const invoke = (...a: string[]) => cli(d, "skills/epic/scripts/epic-state.mts", a)
+  const invoke = (...a: string[]) => cli(d, "bin/jstack.mts wave checkpoint", a)
   const flags = ["--wave", "one", "--task", "core"]
   ok(invoke("init", "--goal", "demo"))
   ok(invoke("add-wave", "--wave", "one"))
@@ -303,8 +305,7 @@ test("twin epic rejects intersecting ownership and stale proof even after approv
   expect(invoke("checkpoint", ...flags, "--status", "merged").status).toBe(1)
 })
 test("twin climb advances the ledger and budget together and rejects duplicate rungs", (d) => {
-  const call = (...a: string[]) =>
-    cli(d, "skills/hill-climb/scripts/climb.mts", [...a, "--dir", "state", "--json"])
+  const call = (...a: string[]) => cli(d, "bin/jstack.mts wave climb", [...a, "--dir", "state", "--json"])
   const path = d + "/state/"
   atomic(
     d + "/charter.toml",
@@ -316,7 +317,7 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
   expect(
     cli(
       d,
-      "skills/hill-climb/scripts/climb.mts",
+      "bin/jstack.mts wave climb",
       [...record, "--dir", "state", "--json"],
       "",
       interruptPublish(d, path + ".current"),
@@ -339,7 +340,7 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
 test("gate0 counts a full deletion against the replacement's line budget", (d) => {
   repo(d)
   const climb = (...args: string[]) =>
-    cli(d, "skills/hill-climb/scripts/climb.mjs", [...args, "--dir", "state", "--json"])
+    cli(d, "bin/jstack.mjs wave climb", [...args, "--dir", "state", "--json"])
   atomic(d + "/app.mts", "a\nb\nc\nd\ne\n")
   atomic(
     d + "/charter.toml",
@@ -355,7 +356,7 @@ test("gate0 counts a full deletion against the replacement's line budget", (d) =
 })
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
-  const tool = "skills/model-protocol/scripts/spec-lock.mjs"
+  const tool = "bin/jstack.mjs gate spec"
   const config = "spec/Test.cfg",
     safety = [{ config, min_states: 2 }],
     liveness = [{ config: "spec/Live.cfg" }]
@@ -387,9 +388,7 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
     cli(d, tool, ["check-report", "-", "--strict-liveness"], json({ ...report, ...patch }))
   ok(check({}))
   const incomplete = { ...report, liveness: [{ ...report.liveness[0], queue_empty: false }] }
-  expect(ok(cli(d, tool, ["check-report", "-"], json(incomplete)))).toContain(
-    "::warning::not-checked: spec/Live.cfg",
-  )
+  expect(cli(d, tool, ["check-report", "-"], json(incomplete)).status).toBe(1)
   for (const patch of [
     { safety: [] },
     { safety: [{ config, ...checked, distinct_states: 1 }] },
@@ -401,7 +400,7 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
 })
 test("the spec lock normalizes relative, trailing, backslash and root prefixes", (d) => {
   repo(d)
-  const tool = "skills/model-protocol/scripts/spec-lock.mjs"
+  const tool = "bin/jstack.mjs gate spec"
   const lock = (...a: string[]) => cli(d, tool, ["lock", "--base", "HEAD", ...a])
   const cfg = "models/Test.cfg",
     manifest = "models/spec-lock.json"
@@ -512,7 +511,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const writer = [...admission, "--profile=epic-code", "--pool=claude", "--allow-claude"]
   atomic(d + "/policy", json({ claude: { max_active: 2 } }))
   const claim = (glob: string, state = "writers") =>
-    cli(d, wave + ".mjs", [...writer, "--policy=policy", "--state", state, "--glob", glob])
+    cli(d, wave, [...writer, "--policy=policy", "--state", state, "--glob", glob])
   ok(claim("docs/readme.md"))
   ok(claim("tests/ui.test.ts"))
   for (const path of ["src/auth.ts", "src/**"]) expect(claim(path).stdout).toContain("requires exclusive")
@@ -523,11 +522,11 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     expect(claim(path, "groups").stdout).toContain("requires exclusive")
   atomic(goals, json({ core_solo: ["./src/core/**"] }))
   const admit = [...writer, "--path", ".\\src\\core\\a", "--ticket-out", ticket]
-  expect(cli(d, wave + ".mts", admit, "", interruptPublish(d, ticket)).status).toBe(86)
-  ok(cli(d, wave + ".mts", admit))
+  expect(cli(d, waveSource, admit, "", interruptPublish(d, ticket)).status).toBe(86)
+  ok(cli(d, waveSource, admit))
   const lease = load(ticket)
   expect(load(d + "/ledger")).toMatchObject({ claude_starts: [{ lease_id: lease.lease_id }] })
-  expect(cli(d, wave + ".mts", [...admit, "--ticket-out", "other", "--path", "other"]).stdout).toContain(
+  expect(cli(d, waveSource, [...admit, "--ticket-out", "other", "--path", "other"]).stdout).toContain(
     "core_solo",
   )
   const base_sha = git(d, "rev-parse", "HEAD")
@@ -574,22 +573,20 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     )
   manifest(["sh", "-c", "! test -f other.mts || grep -q true app.mts"])
   const flags = ["--manifest", "manifest"]
-  const select = cli(d, wave + ".mjs", ["select", ...flags, "--candidates", "a", "b", "--disjoint"])
+  const select = cli(d, wave, ["select", ...flags, "--candidates", "a", "b", "--disjoint"])
   expect(parse(select.stdout)).toMatchObject({
     action: "interaction_escalation",
     passing_count: 2,
     ok: false,
   })
   manifest(["sh", "-c", 'sed -i \'s/"fenced": false/"fenced": true/\' "$1"', "gate", d + "/ledger"])
-  const late = cli(d, wave + ".mts", [
+  const late = cli(d, waveSource, [
     "gate",
     ...flags,
     "--candidate=a",
-    "--lease-file",
-    ticket,
+    "--lease-file=" + ticket,
     "--state=ledger",
-    "--now",
-    when,
+    "--now=" + when,
   ])
   expect(late.stdout).toContain("lease not active in state ledger")
 })

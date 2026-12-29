@@ -1,0 +1,120 @@
+{
+  "schema": "jstack.rig/1",
+  "harnesses": [
+    "codex",
+    "claude",
+    "opencode",
+    "antigravity"
+  ],
+  "endpoints": {
+    "metered_snapshot": "https://quota.example/snapshot"
+  },
+  "media_uploader": "upload-media",
+  "fallback": "@local",
+  "aliases": {
+    "lead": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "variant": "high"
+    },
+    "strong": {
+      "provider": "claude",
+      "model": "claude-opus-4",
+      "variant": "high"
+    },
+    "flash": {
+      "provider": "antigravity",
+      "model": "gemini-4-flash",
+      "variant": "high"
+    },
+    "review": {
+      "provider": "antigravity",
+      "model": "gemini-4-pro",
+      "variant": "high"
+    },
+    "local": {
+      "provider": "ollama",
+      "model": "qwen3-coder",
+      "variant": "high"
+    },
+    "design": {
+      "provider": "claude",
+      "model": "claude-sonnet-4",
+      "variant": "high"
+    },
+    "coord": {
+      "provider": "codex",
+      "model": "gpt-6.3",
+      "variant": "high"
+    },
+    "scout": {
+      "provider": "opencode",
+      "model": "venice-gateway/swarm-fast",
+      "variant": "high",
+      "providers": [
+        "opencode-a",
+        "opencode-b"
+      ],
+      "max_concurrent": 4
+    },
+    "critic": {
+      "provider": "opencode",
+      "model": "vendor/deepseek-v4-pro",
+      "variant": "high"
+    }
+  },
+  "lanes": {
+    "web": [
+      "chromium",
+      "playwright"
+    ],
+    "ssh": [
+      "ssh"
+    ],
+    "video": [
+      "ffmpeg",
+      "ffprobe"
+    ],
+    "audio": [
+      "whisper",
+      "sox"
+    ],
+    "native_gui": [
+      "grim",
+      "slurp"
+    ],
+    "vm": [
+      "qemu-system-x86_64"
+    ],
+    "auth": [
+      "op"
+    ],
+    "vnc": [
+      "vncviewer"
+    ],
+    "secrets": [
+      "op"
+    ]
+  },
+  "references": {
+    "upstream": "/opt/src/upstream"
+  },
+  "roles": {
+    "lead": "@lead",
+    "worker_cheap": "@flash",
+    "worker_strong": "@strong",
+    "review": "@review",
+    "council": [
+      "@critic",
+      "@review",
+      "@strong"
+    ],
+    "design": "@design",
+    "fallback": "@local",
+    "swarm_orchestrator": "@coord",
+    "swarm_worker": [
+      "@flash",
+      "@scout"
+    ]
+  }
+}

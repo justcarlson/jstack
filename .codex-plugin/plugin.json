@@ -1,7 +1,7 @@
 {
   "name": "jstack",
-  "version": "2.6.0",
-  "description": "A pure cross-harness plugin of 27 skills, guard hooks and proof gates for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
+  "version": "3.0.0",
+  "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
   "author": {
     "name": "justcarlson"
   },
@@ -13,8 +13,8 @@
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "jstack",
-    "shortDescription": "Ship pull requests end to end: council, sol-loop, full-send, babysit-pr",
-    "longDescription": "A patched distribution of t3dotgg/tstack with companion skills for PR bodies, epics, retros, CI speed, upstream bugs, Omarchy VMs, and T3 worktree launches.",
+    "shortDescription": "Plan work, prove changes and ship pull requests.",
+    "longDescription": "Choose evidence by subsystem, coordinate parallel work, review changes and deliver within the approved scope.",
     "developerName": "justcarlson",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],

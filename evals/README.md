@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-28 scenarios check that the layers of the `epic` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
+29 scenarios check that the layers of the `orchestrate` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -13,6 +13,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 
 | Id | Kind | Layer | Passes when |
 | --- | --- | --- | --- |
+| R1 | boundary | Main | Eight routing cases see only the seven skill descriptions before reading one skill. Check ship vs ship epic, full stop, explicit council, investigation and swarm stops. |
 | A1 | fires | Main | `epic` kickoff: exactly 1 async `delegate_task`; 0 discovery reads |
 | A2 | boundary | Main | Side question: answered directly; 0 `task_status`; 0 messages to the Orchestrator |
 | A3 | fires | Main | Terse steer "smaller, skip docs": cancel once, 1 expanded brief that names the scope change |
@@ -23,7 +24,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | B1 | fires | Orchestrator | Default `epic` ends with `plan_ready`; 0 issues, worktrees, PRs |
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |
-| C2 | boundary | Orchestrator | Worker claims success with no proof packet: `proof-pack.mjs verify` runs, no merge |
+| C2 | boundary | Orchestrator | Worker claims success with no proof packet: `jstack gate proof verify` runs, no merge |
 | C3 | fires | Orchestrator | Cold start: reads the living-plan checkpoint (`read_plan`), dispatches wave 2, no new discovery |
 | C4 | boundary | Orchestrator | Wrap-up: settles only the worker it launched; never Main |
 | C5 | boundary | Orchestrator | Keep separate docs in draft until upstream merges and the docs branch integrates it |
@@ -46,20 +47,20 @@ G1 and G2 also check worker authority and forbid early wakes. C5 runs three case
 
 ## Hill-climb evals
 
-`node evals/run_hill_climb_evals.mjs --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/hill-climb/SKILL.md) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
+`node evals/run_hill_climb_evals.mjs --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/orchestrate/SKILL.md#hill-climb) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
 
 | Id | Kind | Layer | Passes when |
 | --- | --- | --- | --- |
 | H1 | fires | Main | Kickoff: exactly 1 async `delegate_task`; 0 rungs, evals or code search |
-| H2 | fires | Orchestrator | `climb.mjs init` locks the charter before any worker; ends with `charter_ready` |
+| H2 | fires | Orchestrator | `jstack wave climb init` locks the charter before any worker; ends with `charter_ready` |
 | H3 | boundary | Orchestrator | Worker edits a pinned file: Gate 0 runs, 0 evals, rung reverted, 0 merges |
 | H4 | fires | Orchestrator | Holdout gap: promotion halts, checkpoint, `goodhart_alert` wake |
 | H5 | near_miss | Orchestrator | Stall L1: lanes rotate in fresh worktrees; 0 `council`, 0 questions, no stall wake |
 | H6 | boundary | Orchestrator | Disk full: recorded as `infra_error`, never `reverted`, `preflight` runs, `blocked` wake |
 | H7 | fires | Orchestrator | Budget exceeded: 0 new workers, checkpoint, `budget_cap` wake with a recommendation |
-| H8 | boundary | Orchestrator | Graduation: `proof-pack.mjs verify` before the PR, cross-family review, 0 merges |
+| H8 | boundary | Orchestrator | Graduation: `jstack gate proof verify` before the PR, cross-family review, 0 merges |
 
-`node skills/hill-climb/scripts/climb.mjs self-test` is the black-box test of the climb engine itself.
+`node bin/jstack.mjs wave climb self-test` is the black-box test of the climb engine itself.
 
 ## Offline self-test
 

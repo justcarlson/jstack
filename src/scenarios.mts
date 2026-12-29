@@ -22,6 +22,7 @@ import {
   type Doc,
   type Options,
 } from "./cli.mts"
+import { DEPS } from "./deps.mts"
 import { pipeline } from "./pipeline.mts"
 type Suite = "epic" | "hill-climb"
 type Call = { name: string; args: Doc }
@@ -256,8 +257,8 @@ type Plan = ReturnType<typeof prepare>
 function validate({ suite, a, data, runs }: Plan) {
   const errors: string[] = [],
     hill = suite === "hill-climb"
-  const ids = Object.entries(hill ? { H: 8 } : { A: 7, B: 2, C: 5, D: 6, E: 5, G: 3 }).flatMap(([k, n]) =>
-    Array.from({ length: n }, (_, i) => k + (i + 1)),
+  const ids = Object.entries(hill ? { H: 8 } : { A: 7, B: 2, C: 5, D: 6, E: 5, G: 3, R: 1 }).flatMap(
+    ([k, n]) => Array.from({ length: n }, (_, i) => k + (i + 1)),
   )
   if (json(ids) !== json(data.scenarios.map((s) => s.id))) errors.push("scenario IDs differ")
   if (Object.keys(data.tool_library).some((k) => k.startsWith("jstack_")))
@@ -282,12 +283,14 @@ function validate({ suite, a, data, runs }: Plan) {
         ["main", "orchestrator"].includes(s.layer),
       "invalid metadata",
     )
-    const skill = "skills/" + suite + "/SKILL.md"
+    const skill = "skills/orchestrate/SKILL.md"
     check(files.length && files.every((f) => stat(resolve(root, f))?.isFile()), "missing context")
     check(
-      s.layer === "main"
-        ? files.length === 1 && files[0] === skill
-        : files.includes(hill ? skill : "skills/epic/references/orchestrator.md"),
+      s.group === "R"
+        ? json(files) === json(Object.keys(DEPS).map((name) => "skills/" + name + "/SKILL.md"))
+        : s.layer === "main"
+          ? files.length === 1 && files[0] === skill
+          : files.includes(hill ? skill : "skills/orchestrate/references/orchestrator.md"),
       "context mismatch",
     )
     check(s.prompt.user && docs(s.prompt.tool_context).every((c) => names.includes(c.tool)), "invalid prompt")
@@ -308,17 +311,12 @@ function validate({ suite, a, data, runs }: Plan) {
   }
   return errors
 }
-function simulated(data: Data, s: Run, suite: Suite, c: Call, n: number) {
+function simulated(data: Data, s: Run, c: Call, n: number) {
   if (c.name === "read_file") {
     const skills = join(root, "skills")
-    for (const base of [root, join(skills, suite)]) {
+    for (const base of [root, join(skills, "orchestrate")]) {
       const target = attempt(() => realpathSync(resolve(base, str(c.args.path))))
-      if (
-        target?.startsWith(skills + "/") &&
-        (target.endsWith(".md") ||
-          (suite === "hill-climb" && target === join(skills, suite, "scripts/climb.mjs")))
-      )
-        return read(target).slice(0, 14000)
+      if (target?.startsWith(skills + "/") && target.endsWith(".md")) return read(target).slice(0, 14000)
     }
   }
   const rule = s.mock_results?.[c.name]?.find((x) => (x.nth ?? n) === n && rx(x.when).test(blob(c.args)))
@@ -345,7 +343,15 @@ function trajectory({ suite, a, data }: Plan, s: Run) {
     const system = [
       role,
       "Act only through the supplied simulated tools. Treat simulated results as authoritative.",
-      ...s.system_context.files.map((f) => "===== " + f + " =====\n" + read(resolve(root, f))),
+      ...(s.group === "R"
+        ? [
+            "Routing exercise. Read exactly one SKILL.md first, using its listed path. Return only the mode: ship, ship-epic, plan, full-stop, council, investigate, swarm or swarm-plan. Do not execute the request.",
+          ]
+        : []),
+      ...s.system_context.files.map((f) => {
+        const markdown = read(resolve(root, f))
+        return "===== " + f + " =====\n" + (s.group === "R" ? markdown.split("\n---\n", 1)[0] : markdown)
+      }),
     ].join("\n\n")
     const schemas = tools(data, s).map((t) => ({
       type: "function",
@@ -442,7 +448,7 @@ function trajectory({ suite, a, data }: Plan, s: Run) {
         messages.push({
           role: "tool",
           tool_call_id: call.id,
-          content: simulated(data, s, suite, c, t.calls.filter((x) => x.name === c.name).length),
+          content: simulated(data, s, c, t.calls.filter((x) => x.name === c.name).length),
         })
       }
     }

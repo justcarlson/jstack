@@ -1,6 +1,6 @@
 # Standalone runtime
 
-Use Node 24.22 or newer. Run `node bin/jstack.mjs --help` for the command list. The installed bundle contains both executables. The 27 skill entry points still run independently. A skills-only copy prints a hint when the unified command is missing.
+Use Node 24.22 or newer. Run `node bin/jstack.mjs --help` for the command list. The installed bundle contains both executables. The ten stable launchers resolve these files relative to their own location. A skills-only install lacks both. Run doctor from the full plugin or checkout.
 
 ```sh
 node bin/jstack.mjs doctor --json

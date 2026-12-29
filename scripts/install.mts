@@ -46,12 +46,18 @@ import {
   pointer,
 } from "../src/skills.mts"
 
-const protocol = "jstack.install/1",
+// A newer client may own other names in the same checkout. Only retire known v2 entries.
+const retiredSkills = new Set(
+  "oc-sandbox babysit-pr bug ci-retro council distill epic file-pr full-send full-stop hill-climb hindsight hindsight-setup jstack-setup leaving-pr-comments model-protocol modernize no-prose pr prove shift-left sol-loop swarm t3-ids t3-launch-worktrees takeover".split(
+    " ",
+  ),
+)
+const legacy = "jstack.install/1",
   plugins = ["claude", "antigravity"],
   clients = [...plugins, "codex", "opencode"]
 const options = Result.try(() => {
   const parsed = args(
-    "home only mode rig client render-dir bundle-dir claude-bin hooks-dir json-api inspect",
+    "home only mode rig client render-dir bundle-dir claude-bin hooks-dir json-api schema inspect",
     "check reconcile uninstall install-hook no-deps json help",
   )
   ensure(
@@ -62,16 +68,22 @@ const options = Result.try(() => {
     "use --json-api OP or OP --json",
     2,
   )
+  ensure(
+    [legacy, "jstack.install/2"].includes(parsed.get("schema", legacy)),
+    "unsupported installer schema",
+    2,
+  )
   return parsed
 })
 if (Result.isFailure(options)) {
   const message = describe(options.failure)
   if (process.argv.slice(2).some((v) => /^--json(?:-api)?(?:=|$)/.test(v)))
-    output({ schema: protocol, code: 2, errors: [message] })
+    output({ schema: legacy, code: 2, errors: [message] })
   else console.error(message)
   process.exit(2)
 }
 const a = options.success
+const protocol = a.get("schema", legacy)
 const api = a.get("json-api", a.has("json") ? a.pos[0] : "")
 const env = a.has("home") ? {} : process.env
 const home = resolve(a.get("home", homedir()))
@@ -184,6 +196,9 @@ function execute() {
   const meta = {
     schema: protocol,
     operation: api,
+    ...(protocol === "jstack.install/2"
+      ? { runtime: { cli: join(root, "bin/jstack.mjs"), guard: join(root, "bin/jstack-guard.mjs") } }
+      : {}),
     bin: { jstack: "bin/jstack.mjs", guard: "bin/jstack-guard.mjs" },
     checks,
     version,
@@ -240,10 +255,11 @@ function execute() {
   function skillsFor(c: string) {
     const dir = join(targets[c]!, "skills")
     const requested = uninstall && !a.has("only") ? list(dir) : names
-    for (const name of new Set(["oc-sandbox", ...requested])) {
+    const retired = list(dir).filter((n) => retiredSkills.has(n) && (n === "oc-sandbox" || !a.has("only")))
+    for (const name of new Set([...retired, ...requested])) {
       const path = join(dir, name),
         owned = owns(path)
-      if (uninstall || name === "oc-sandbox") {
+      if (uninstall || retired.includes(name)) {
         if (!owned) continue
         if (modified(path)) {
           refused(path + ": modified locally")
@@ -403,8 +419,9 @@ function execute() {
       else antigravity()
       if (uninstall) continue
       for (const folder of [targets[c]!, ...(c === "antigravity" ? profiles() : [])])
-        for (const name of available) {
+        for (const name of list(join(folder, "skills"))) {
           const path = join(folder, "skills", name)
+          if (!available.includes(name) && !(retiredSkills.has(name) && owns(path))) continue
           if (!stat(path)) continue
           if (check) inspect(path, owns(path) ? "duplicate" : "conflict")
           else if (owns(path) && !modified(path)) remove(path)
@@ -444,7 +461,7 @@ function execute() {
 }
 if (a.has("help"))
   console.log(
-    "install.sh [--client all|codex|opencode|antigravity|claude] [--only LIST] [--mode symlink|copy] [--check|--reconcile|--uninstall] [--json-api meta|plan|check|render|apply|reconcile]",
+    "install.sh [--client all|codex|opencode|antigravity|claude] [--only LIST] [--mode symlink|copy] [--check|--reconcile|--uninstall] [--json-api meta|plan|check|render|apply|reconcile] [--schema jstack.install/1|jstack.install/2]",
   )
 else {
   const result = Result.try(() =>

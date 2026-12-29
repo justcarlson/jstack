@@ -1,0 +1,37 @@
+# Canonical PR-body lint. Copy to .github/workflows/pr-body.yml in each repo,
+# and copy bin/jstack.mjs to .github/scripts/jstack.mjs.
+# No `edited` trigger: ship runs the same script before the body is posted.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    # Bots such as Dependabot write their own bodies.
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.0"
+          package-manager-cache: false
+      - name: Check the body follows the ship skill
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node .github/scripts/jstack.mjs ship pr-body --require-new-tests --base "origin/$BASE_REF"

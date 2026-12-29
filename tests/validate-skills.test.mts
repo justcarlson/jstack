@@ -3,24 +3,12 @@ import { cpSync, symlinkSync } from "node:fs"
 import { cli, git, ok, repo, root, test } from "./helpers.mts"
 import { atomic, load, json, read, remove, stat, using, type Doc } from "../src/cli.mts"
 test("validator rejects drift in frontmatter, link scope, manifests, budgets and enforcement", (d) => {
-  for (const f of [
-    "skills",
-    ".agents",
-    ".claude-plugin",
-    ".codex-plugin",
-    ".github/workflows",
-    "scripts",
-    "hooks",
-    "rules",
-    "README.md",
-    "size-budget.json",
-    "plugin.json",
-    "hooks.json",
-    "ENFORCEMENT.md",
-  ])
+  for (const f of "skills bin .agents .claude-plugin .codex-plugin .github/workflows scripts hooks rules README.md size-budget.json plugin.json hooks.json ENFORCEMENT.md".split(
+    " ",
+  ))
     cpSync(root + "/" + f, d + "/" + f, { recursive: true })
   const run = (...flags: string[]) => cli(d, "scripts/validate-skills.mjs", ["--root", d, ...flags])
-  expect(ok(run())).toContain("27 skills valid")
+  expect(ok(run())).toContain("7 skills valid")
   function broken(file: string, change: (text: string) => string, message: string) {
     const path = d + "/" + file,
       old = stat(path) ? read(path) : null
@@ -34,26 +22,26 @@ test("validator rejects drift in frontmatter, link scope, manifests, budgets and
       () => (old === null ? remove(path) : atomic(path, old)),
     )
   }
-  const pr = "skills/pr/SKILL.md",
+  const pr = "skills/ship/SKILL.md",
     card = "skills/principles/references/smallest-change.md"
   for (const fm of ["name: x\ndescription: a: b", "name: x\nname: y", "- item", 'name: "x'])
     broken(pr, () => "---\n" + fm + "\n---\nbody\n", "frontmatter")
   broken(pr, () => "# title", "frontmatter")
-  broken(pr, (t) => t.replace("name: pr", "name: prs"), "must equal folder")
-  broken(pr, () => '---\nname: pr\ndescription: ""\n---\n', "non-empty")
+  broken(pr, (t) => t.replace("name: ship", "name: ships"), "must equal folder")
+  broken(pr, () => '---\nname: ship\ndescription: ""\n---\n', "non-empty")
   for (const [link, reason] of Object.entries({
-    "../pr/SKILL.md": "leaves skills/council/",
+    "../ship/SKILL.md": "leaves skills/investigate/",
     "/abs": "is absolute",
     "gone.md": "does not resolve",
   }))
-    broken("skills/council/SKILL.md", (t) => t + "\n[x](" + link + ")", reason)
+    broken("skills/investigate/SKILL.md", (t) => t + "\n[x](" + link + ")", reason)
   broken(
-    "skills/council/SKILL.md",
+    "skills/investigate/SKILL.md",
     (t) => t + "\nEvery finding starts as **decline**.",
     "duplicates canonical",
   )
-  broken("skills/no-prose/references/dead.md", () => "# dead", "dead reference")
-  broken("skills/pr/scripts/dead.mjs", () => "// dead", "unwired script")
+  broken("skills/evolve/references/dead.md", () => "# dead", "dead reference")
+  broken("skills/ship/scripts/dead.mjs", () => "// dead", "unwired script")
   broken(card, (t) => t + "- extra\n".repeat(21), "at most 20")
   broken(card, (t) => t.replace("Counter-signal:", "Except:"), "Counter-signal:")
   broken(
@@ -66,7 +54,7 @@ test("validator rejects drift in frontmatter, link scope, manifests, budgets and
   broken("ENFORCEMENT.md", (t) => t + "| Stale rule | judgment | x |\n", "matches no")
   broken(
     ".github/workflows/ci.yml",
-    (t) => t.replaceAll("skills/pr/scripts/check-pr-body.mjs", "other.mjs"),
+    (t) => t.replaceAll("bin/jstack.mjs ship pr-body", "other.mjs"),
     "PR-body lint",
   )
   for (const [key, value, message] of [
@@ -85,12 +73,13 @@ test("validator rejects drift in frontmatter, link scope, manifests, budgets and
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
+    ".agents/plugins/marketplace.json",
   ])
     broken(file, (t) => t.replace(/"version":\s*"[^"]+"/, '"version":"0"'), file)
   broken("plugin.json", () => json({ ...load<Doc>(d + "/plugin.json"), version: "" }), "non-empty")
-  symlinkSync("SKILL.md", d + "/skills/pr/alias.md")
+  symlinkSync("SKILL.md", d + "/skills/ship/alias.md")
   expect(run().stderr).toContain("symlinks are not allowed")
-  remove(d + "/skills/pr/alias.md")
+  remove(d + "/skills/ship/alias.md")
   remove(d + "/hooks/stop-proof-guard.mjs")
   expect(run().stderr).toContain("stop-proof-guard.mjs")
 })

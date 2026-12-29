@@ -9,28 +9,32 @@ const install = (d: string, ...args: string[]) => cli(d, script, ["--home", d, .
 const rig = { schema: "jstack.rig/1", lanes: { web: ["browser"] } }
 const bundle = "/.local/share/jstack/rendered/plugin"
 test("closure resolves cycles, rejects unknown skills and stock links run from anywhere", (d) => {
-  expect(resolveSkills(["epic"])).toEqual(
-    expect.arrayContaining(["sol-loop", "model-protocol", "leaving-pr-comments"]),
+  expect(resolveSkills(["orchestrate"])).toEqual(
+    expect.arrayContaining(["ship", "investigate", "evolve", "principles"]),
   )
   expect(install(d, "--client", "codex", "--only", "missing").status).toBe(2)
   mkdir(d + "/.codex")
   mkdir(d + "/.config/opencode")
-  ok(proc([root + "/install.sh", "--home", d, "--only", "council"], "/", { env: env(d) }))
+  ok(proc([root + "/install.sh", "--home", d, "--only", "ship"], "/", { env: env(d) }))
   for (const dir of ["/.codex", "/.config/opencode"])
-    expect(realpathSync(d + dir + "/skills/prove")).toBe(root + "/skills/prove")
+    expect(realpathSync(d + dir + "/skills/project-goals")).toBe(root + "/skills/project-goals")
   expect(stat(d + "/.local/share/jstack/rendered/skills")).toBeUndefined()
 })
 test("copy, stale, conflict, retirement and uninstall respect ownership and local edits", (d) => {
   const dir = d + "/.codex/skills",
-    pr = dir + "/pr",
+    pr = dir + "/ship",
     run = (...args: string[]) =>
-      install(d, "--client", "codex", "--mode", "copy", "--only", "pr", "--no-deps", ...args)
+      install(d, "--client", "codex", "--mode", "copy", "--only", "ship", "--no-deps", ...args)
   mkdir(pr)
   expect(run().status).toBe(1)
   remove(pr)
   const mark = (name: string) =>
     atomic(dir + "/" + name + "/" + marker, json({ source: root, skill: name, digest: "bad" }))
   mark("synced")
+  symlinkSync(root + "/skills/full-send", dir + "/full-send")
+  ok(run())
+  ok(install(d, "--client", "codex"))
+  expect(stat(dir + "/full-send")).toBeUndefined()
   ok(run())
   ok(run("--check"))
   expect(owns(pr)).toBe(true)
@@ -62,25 +66,13 @@ test("copy, stale, conflict, retirement and uninstall respect ownership and loca
 })
 test("v1 API plans without writing, renders bounded overlays, reports drift and repairs owned entries only", (d) => {
   const dir = d + "/.codex/skills",
-    entry = dir + "/prove",
+    entry = dir + "/project-goals",
     render = d + "/render",
     rigPath = d + "/rig.json"
   mkdir(dir)
   atomic(rigPath, json(rig))
-  const api = (op: string, ...extra: string[]) =>
-    install(
-      d,
-      "--json-api",
-      op,
-      "--rig",
-      rigPath,
-      "--render-dir",
-      render,
-      "--only",
-      "prove",
-      "--no-deps",
-      ...extra,
-    )
+  const selected = ["--rig", rigPath, "--render-dir", render, "--only", "project-goals", "--no-deps"]
+  const api = (op: string, ...extra: string[]) => install(d, "--json-api", op, ...selected, ...extra)
   const plan = api("plan")
   expect(parse(plan.stdout)).toMatchObject({
     schema: "jstack.install/1",
@@ -90,7 +82,7 @@ test("v1 API plans without writing, renders bounded overlays, reports drift and 
     rig_digest: digest(rig),
     marker,
     slots: expect.arrayContaining([
-      expect.objectContaining({ name: "prove", has_slot: true, over_cap: false, owned: false }),
+      expect.objectContaining({ name: "project-goals", has_slot: true, over_cap: false, owned: false }),
     ]),
   })
   expect(stat(render)).toBeUndefined()
@@ -99,20 +91,20 @@ test("v1 API plans without writing, renders bounded overlays, reports drift and 
   expect(stat(entry)).toBeUndefined()
   ok(api("apply"))
   ok(api("check"))
-  expect(realpathSync(entry)).toBe(render + "/prove")
+  expect(realpathSync(entry)).toBe(render + "/project-goals")
   expect(parse(ok(api("meta", "--inspect", entry)))).toMatchObject({ inspection: { owned: true } })
   atomic(rigPath, json({ ...rig, lanes: { web: ["playwright"] } }))
   expect(api("check").status).toBe(1)
   ok(api("apply", "--reconcile"))
   expect(read(entry + "/SKILL.md")).toContain("playwright")
-  atomic(render + "/prove/local", "edit")
+  atomic(render + "/project-goals/local", "edit")
   expect(api("check").stdout).toContain("edited")
   ok(api("apply", "--reconcile"))
   ok(api("check"))
   remove(entry)
   ok(api("apply", "--reconcile"))
   expect(stat(entry)).toBeUndefined()
-  remove(render + "/prove/" + marker)
+  remove(render + "/project-goals/" + marker)
   expect(api("render").status).toBe(1)
   atomic(rigPath, "{}")
   expect(api("apply").status).toBe(2)
@@ -120,15 +112,11 @@ test("v1 API plans without writing, renders bounded overlays, reports drift and 
 test("managed hooks preserve paths and never clobber user hooks", (d) => {
   const hooks = d + "/my hooks",
     args = [
-      "--client",
-      "codex",
-      "--only",
-      "prove",
+      "--client=codex",
+      "--only=project-goals",
       "--install-hook",
-      "--hooks-dir",
-      hooks,
-      "--render-dir",
-      d + "/my render",
+      "--hooks-dir=" + hooks,
+      "--render-dir=" + d + "/my render",
     ]
   atomic(hooks + "/post-merge", "mine")
   expect(install(d, ...args).status).toBe(1)
@@ -175,7 +163,9 @@ test("twin install keeps the previous complete release reachable across an atomi
   ok(run())
   expect(readlinkSync(path)).not.toBe(first)
   expect(load(first + "/" + marker).bundle).toBe(true)
-  expect(read(path + "/skills/prove/SKILL.md")).not.toBe(read(first + "/skills/prove/SKILL.md"))
+  expect(read(path + "/skills/project-goals/SKILL.md")).not.toBe(
+    read(first + "/skills/project-goals/SKILL.md"),
+  )
   ok(run("--check"))
   ok(run("--uninstall"))
   expect(stat(path)).toBeUndefined()
@@ -261,8 +251,8 @@ test("over-cap overlays refuse the custom text and retain stock", (d) => {
     ]),
   )
   atomic(d + "/rig.json", json({ schema: "jstack.rig/1", lanes }))
-  const r = install(d, "--client", "codex", "--only", "prove", "--no-deps", "--rig", d + "/rig.json")
+  const r = install(d, "--client", "codex", "--only", "project-goals", "--no-deps", "--rig", d + "/rig.json")
   expect(r.status).toBe(1)
   expect(r.stderr).toContain("1024-byte cap")
-  expect(read(d + "/.codex/skills/prove/SKILL.md")).toContain("Stock defaults, no local rig")
+  expect(read(d + "/.codex/skills/project-goals/SKILL.md")).toContain("Stock defaults, no local rig")
 })

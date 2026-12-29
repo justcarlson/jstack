@@ -30,7 +30,7 @@ export function stopReason(p: Doc, env: NodeJS.ProcessEnv) {
   const packet = attempt(() => load(file))
   if (packet?.status === "partial" || packet?.status === "blocked") return
   if (!/^[0-9a-f]{40}$/.test(head) || packet?.verified_head_sha !== head)
-    return "The proof packet is not verified at HEAD " + head.slice(0, 12) + ". Run proof-pack.mjs verify."
+    return "The proof packet is not verified at HEAD " + head.slice(0, 12) + ". Run jstack gate proof verify."
   if (!str(packet.verified_tree_hash) || treeHash(top) !== packet.verified_tree_hash)
-    return "Tracked files changed or the tree hash is missing. Run proof-pack.mjs verify again."
+    return "Tracked files changed or the tree hash is missing. Run jstack gate proof verify again."
 }

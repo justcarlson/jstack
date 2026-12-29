@@ -14,7 +14,14 @@ const list = Object.keys(capabilities) as Capability[]
 const [major, minor] = process.versions.node.split(".").map(Number)
 const supported = major! > 24 || (major === 24 && minor! >= 22)
 const runtimeHint =
-  "Install the full jstack plugin with install.sh to use bin/jstack.mjs and its companion files."
+  "Missing jstack runtime. npx skills add installs judgment skills only. Use ./install.sh or the full Claude/Codex plugin for bin/jstack.mjs and bin/jstack-guard.mjs."
+const fullInstall = () =>
+  [
+    "bin/jstack.mjs",
+    "bin/jstack-guard.mjs",
+    ".claude-plugin/plugin.json",
+    "skills/principles/SKILL.md",
+  ].every((file) => stat(join(root, file))?.isFile())
 function checked<T>(effect: Effect.Effect<T, CliFailure>) {
   const result = Effect.runSync(Effect.result(effect))
   if (Result.isFailure(result)) {
@@ -28,28 +35,32 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
   const set = (...words: string[]) => process.argv.splice(2, Infinity, ...words, ...argv)
   set()
   if (group === "doctor") {
-    const full =
-      stat(join(root, "bin/jstack-guard.mjs"))?.isFile() && stat(join(root, "skills"))?.isDirectory()
-    const receipt = checked(capabilities.doctor.receipt(action, supported ? 0 : 1))
+    const full = fullInstall()
+    const receipt = checked(capabilities.doctor.receipt(action, supported && full ? 0 : 1))
     output({
       ...receipt,
       node: process.versions.node,
       capabilities: list,
-      full_install: !!full,
+      full_install: full,
       plugins: hostPlugins.discover(root),
       ...(!full ? { diagnostic: runtimeHint } : {}),
     })
     process.exitCode = receipt.exit_code
     return
   }
-  if (group === "install") {
-    ensure(stat(join(root, ".claude-plugin/plugin.json")) && stat(join(root, "bin/jstack.mjs")), runtimeHint)
-    return import("../scripts/install.mts")
+  if (group === "validate-skills") return import("../scripts/validate-skills.mts")
+  if (group === "ci-benchmark") return import("../scripts/ci-benchmark.mts")
+  if (group === "check-privacy") return import("../scripts/check-privacy.mts")
+  if (group === "test-budget") return import("../scripts/test-budget.mts")
+  if (group === "install" || group === "rig") {
+    ensure(fullInstall(), runtimeHint)
+    return group === "install" ? import("../scripts/install.mts") : import("../src/commands/jstack-rig.mts")
   }
-  if (group === "rig") return import("../skills/jstack-setup/scripts/jstack-rig.mts")
   if (group === "guard") {
-    set(action)
-    return import("./jstack-guard.mts")
+    const guard = join(root, "bin/jstack-guard.mjs")
+    ensure(stat(guard)?.isFile(), runtimeHint)
+    process.exitCode = spawnSync(process.execPath, [guard, action, ...argv], { stdio: "inherit" }).status ?? 1
+    return
   }
   if (group === "debt" || (group === "gate" && action === "debt"))
     return run(() => {
@@ -59,31 +70,33 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
   if (group === "gate") {
     if (action === "proof" || action === "mutate") {
       if (action === "mutate") set("mutation")
-      return import("../skills/prove/scripts/proof-pack.mts")
+      return import("../src/commands/proof-pack.mts")
     }
     if (action === "test-budget") return import("../scripts/test-budget.mts")
     if (action === "spec") {
       if (argv[0] === "check-report" && !argv.includes("--strict-liveness"))
         process.argv.push("--strict-liveness")
-      return import("../skills/model-protocol/scripts/spec-lock.mts")
+      return import("../src/commands/spec-lock.mts")
     }
-    if (action === "distill") return import("../skills/distill/scripts/distill-metrics.mts")
+    if (action === "guardrails") return import("../src/commands/guardrails.mts")
+    if (action === "distill") return import("../src/commands/distill-metrics.mts")
     set("eval-sprt")
-    return import("../skills/hill-climb/scripts/climb.mts")
+    return import("../src/commands/climb.mts")
   }
   if (group === "wave") {
-    if (action === "climb") return import("../skills/hill-climb/scripts/climb.mts")
+    if (action === "worker") return import("../src/commands/worker_guard.mts")
+    if (action === "climb") return import("../src/commands/climb.mts")
     if (action === "checkpoint") {
       if (!argv[0] || argv[0].startsWith("-")) set("checkpoint")
-      return import("../skills/epic/scripts/epic-state.mts")
+      return import("../src/commands/epic-state.mts")
     }
     set(action)
-    return import("../skills/swarm/scripts/wave.mts")
+    return import("../src/commands/wave.mts")
   }
   if (group === "ship") {
-    if (action === "pr-body") return import("../skills/pr/scripts/check-pr-body.mts")
+    if (action === "pr-body") return import("../src/commands/check-pr-body.mts")
     if (action === "review") {
-      const { runCli, writeResult } = await import("../skills/prove/scripts/review-context/review-brief.mts")
+      const { runCli, writeResult } = await import("../src/commands/review-brief.mts")
       return writeResult(runCli(process.argv.slice(2)))
     }
     if (action === "wait") {
@@ -92,13 +105,13 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
         output(directive)
         return
       }
-      return import("../skills/babysit-pr/scripts/pr-wait.mts")
+      return import("../src/commands/pr-wait.mts")
     }
     const { ship } = await import("../src/ship.mts")
     return run(() => ship(action))
   }
-  if (action === "discover") return import("../skills/hindsight/scripts/hindsight-discover.mts")
-  if (action === "ci-timings") return import("../skills/ci-retro/scripts/ci-timings.mts")
+  if (action === "discover") return import("../src/commands/hindsight-discover.mts")
+  if (action === "ci-timings") return import("../src/commands/ci-timings.mts")
   if (action === "hooks") {
     if (!argv.length) set("--self-test")
     return import("../evals/run_hook_evals.mts")
@@ -126,7 +139,7 @@ async function main() {
   const group = (first === "self-test" ? "doctor" : first) as Capability
   ensure(Object.hasOwn(capabilities, group), "unknown capability " + group)
   const definition = capabilities[group]
-  const action = ["install", "rig", "doctor", "debt"].includes(group) ? first : (argv.shift() ?? "")
+  const action = definition.actions[0] === group ? first : (argv.shift() ?? "")
   if (action === "--help") {
     console.log(definition.actions.join(" | "))
     return

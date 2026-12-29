@@ -1,0 +1,60 @@
+# Reusable formal-verification CI gate. Copy to .github/workflows/spec-gate.yml
+# and copy bin/jstack.mjs to .github/scripts/jstack.mjs.
+# Wire this job into branch protection or as a `needs:` dependency of `ci-ok`.
+#
+# Base-branch policy: checks out full history and runs the copy of jstack.mjs
+# from origin/<base_ref>, so a PR cannot weaken its own invariants, state floors,
+# or lock script.
+name: spec-gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.0"
+          package-manager-cache: false
+      - name: Load base-branch jstack.mjs
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          git show "origin/${BASE_REF}:.github/scripts/jstack.mjs" > "$RUNNER_TEMP/jstack.mjs"
+
+      - name: Guard specs and manifests against base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: node "$RUNNER_TEMP/jstack.mjs" gate spec lock --base "origin/${BASE_REF}"
+
+      # Replace this step with your repo's pinned tla-ts / Quint runner command.
+      # It must write JSON matching the base spec-lock.json manifest.
+      - name: Run protocol model checks
+        env:
+          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
+        run: |
+          set -euo pipefail
+          npm run test:spec -- --report "$SPEC_REPORT"
+
+      - name: Verify anti-verification-theater report against base manifest
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
+        run: node "$RUNNER_TEMP/jstack.mjs" gate spec check-report "$SPEC_REPORT" --base "origin/${BASE_REF}"

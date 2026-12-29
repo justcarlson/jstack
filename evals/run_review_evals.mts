@@ -13,7 +13,6 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 const tmp = mkdtempSync(join(tmpdir(), "review-eval-"))
 const repo = join(tmp, "repo")
@@ -94,8 +93,11 @@ function briefArgs(mode: string, ...extra: string[]) {
 
 function briefSubprocess(mode: string, ...extra: string[]) {
   const home = join(tmp, mode)
-  const script = join(home, ".codex/skills/prove/scripts/review-context/review-brief.mjs")
-  return spawnSync(process.execPath, [script, ...briefArgs(mode, ...extra)], { cwd: repo, encoding: "utf8" })
+  const script = join(home, ".local/share/jstack/rendered/plugin/bin/jstack.mjs")
+  return spawnSync(process.execPath, [script, "ship", "review", ...briefArgs(mode, ...extra)], {
+    cwd: repo,
+    encoding: "utf8",
+  })
 }
 
 function brief(mode: string, ...extra: string[]) {
@@ -105,9 +107,8 @@ function brief(mode: string, ...extra: string[]) {
 }
 
 const origCwd = process.cwd()
-const pack = resolve("skills/prove/scripts/proof-pack.mjs")
+const pack = resolve("bin/jstack.mjs")
 const installScript = resolve("scripts/install.mjs")
-const checkBodyScript = resolve("skills/pr/scripts/check-pr-body.mjs")
 
 // oxlint-disable-next-line executor/no-try-catch-or-throw -- restore cwd and remove synthetic repositories on assertion failure
 try {
@@ -130,24 +131,44 @@ try {
   for (const path of ["one file", "two"]) writeFileSync(join(repo, path), "change\n")
   invoke("git", "add", "-A")
   commit()
-  invoke(process.execPath, pack, "init", "--visibility", "public", "--level", "L1", "--task", "demo")
-  invoke(process.execPath, pack, "run", "--level", "L1", "--label", "demo", "--", "git", "status", "--short")
+  invoke(
+    process.execPath,
+    pack,
+    "gate",
+    "proof",
+    "init",
+    "--visibility",
+    "public",
+    "--level",
+    "L1",
+    "--task",
+    "demo",
+  )
+  invoke(
+    process.execPath,
+    pack,
+    "gate",
+    "proof",
+    "run",
+    "--level",
+    "L1",
+    "--label",
+    "demo",
+    "--",
+    "git",
+    "status",
+    "--short",
+  )
   for (const mode of ["sol-loop", "council"]) {
-    invoke(
-      process.execPath,
-      installScript,
-      "--home",
-      join(tmp, mode),
-      "--mode",
-      "copy",
-      "--only",
-      mode,
-      "--client",
-      "codex",
+    invoke(process.execPath, installScript, "--home", join(tmp, mode), "--client", "antigravity")
+    const installed = join(tmp, mode, ".local/share/jstack/rendered/plugin/bin/jstack.mjs")
+    runners.set(mode, (args, input) =>
+      spawnSync(process.execPath, [installed, "ship", "review", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+        input,
+      }),
     )
-    const installed = join(tmp, mode, ".codex/skills/prove/scripts/review-context/review-brief.mjs")
-    const mod = await import(pathToFileURL(installed).href)
-    runners.set(mode, mod.runCli)
     // Real subprocess CLI smoke on each isolated install.
     const result = briefSubprocess(mode, "--paths", "one file")
     assert.equal(result.status, 0, result.stderr)
@@ -237,7 +258,7 @@ try {
   for (const path of pending) rmSync(path)
   assert.equal(pendingProof.status, 0, pendingProof.stderr)
   const pendingOut = decode(pendingProof.stdout)
-  for (const word of ["Proof:", "pack.json", "running in parallel", "proof-pack.mjs verify before merge"])
+  for (const word of ["Proof:", "pack.json", "running in parallel", "jstack gate proof verify before merge"])
     assert(pendingOut.task.includes(word), word)
   assert.equal(pendingOut.metadata.files, 2)
   for (const path of [stray, join(repo, ".proof/logs/.write-AbC-12/unrelated")]) {
@@ -272,7 +293,7 @@ try {
   writeFileSync(join(repo, "src/other.py"), "x\n")
   invoke("git", "add", "-A", "src")
   commit()
-  const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.mjs")
+  const script = join(tmp, "sol-loop", ".local/share/jstack/rendered/plugin/bin/jstack.mjs")
   const solRun = runners.get("sol-loop")!
   const parseSubprocess = (entry: string[], text: string, ...extra: string[]) =>
     spawnSync(
@@ -309,7 +330,7 @@ try {
       text,
     )
   const bodyCheck = (ledger: string) =>
-    spawnSync(process.execPath, [checkBodyScript, "-"], {
+    spawnSync(process.execPath, [pack, "ship", "pr-body", "-"], {
       encoding: "utf8",
       input:
         "## Summary\n\nFix.\n\n```\nx\n```\n\n## Evidence\n\n**Before:** a\n\n**After:** b\n\n" +
@@ -318,7 +339,7 @@ try {
     })
   // Real subprocess CLI smoke for --parse-review stdin/stdout.
   const approval = "All good.\nVERDICT: APPROVE\n"
-  const clean = parseSubprocess([script], approval)
+  const clean = parseSubprocess([script, "ship", "review"], approval)
   for (const ext of ["mts", "mjs"]) {
     const entry = [join(origCwd, "bin/jstack." + ext), "ship", "review"]
     const valid = parseSubprocess(entry, approval)
@@ -332,7 +353,7 @@ try {
   assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/)
   assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout)
   const found = parseSubprocess(
-    [script],
+    [script, "ship", "review"],
     "S1 [should] src/app.py:12, claim a | b, fix, repro: pytest -k x -> fail\nVERDICT: CHANGES\n",
     "--decision",
     "S1=Accepted:fixed a | b in abc1234",

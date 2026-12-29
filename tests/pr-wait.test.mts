@@ -1,7 +1,7 @@
 import { expect } from "@effect/vitest"
 import { cli, fixture, test, ok } from "./helpers.mts"
 import { atomic, json, load, stat, type Doc } from "../src/cli.mts"
-const script = "skills/babysit-pr/scripts/pr-wait"
+const script = "bin/jstack.mjs ship wait"
 const state = "/.local/state/pr-wait/o__r__7.json"
 const shim = `#!/bin/sh
 case "$1 $2" in
@@ -90,7 +90,7 @@ test("a previously active gating bot cannot be forgotten by the next poll", (d) 
 test("twin pr-wait replays pending output before committing a snapshot", (d) => {
   atomic(d + state, json({ pending: { lines: ["still owed"], exit: 0, snapshot: { head: "abc" } } }))
   atomic(d + "/gh", "#!/bin/sh\nexit 1\n", 0o755)
-  expect(ok(cli(d, script + ".mts", ["7", "--repo", "o/r"]))).toBe("#7 still owed")
+  expect(ok(cli(d, script.replace(".mjs", ".mts"), ["7", "--repo", "o/r"]))).toBe("#7 still owed")
   expect(load(d + state)).toEqual({ head: "abc" })
 })
 test("twin pr-wait persists a pending batch before writing to stdout", (d) => {
@@ -108,7 +108,7 @@ fs.writeSync=(fd,...args)=>{
 syncBuiltinESMExports()
 `,
   )
-  const r = watch(d, {}, { NODE_OPTIONS: "--import=" + fail }, undefined, script + ".mts")
+  const r = watch(d, {}, { NODE_OPTIONS: "--import=" + fail }, undefined, script.replace(".mjs", ".mts"))
   expect(r.status).toBe(86)
   expect(load(d + state)).toHaveProperty("pending")
   const { pending } = load<{ pending: { lines: string[] } }>(d + state)
