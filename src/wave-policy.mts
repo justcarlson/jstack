@@ -1,3 +1,9 @@
+export function isMeteredSwarmModel(provider: string, model: string, driver = ""): boolean {
+  return (
+    /venice-gateway\/swarm-/i.test(model) ||
+    ((provider.startsWith("opencode") || driver === "opencode") && /^swarm-/i.test(model))
+  )
+}
 export const defaults = {
   max_live_total: 8,
   max_live_writers: 4,

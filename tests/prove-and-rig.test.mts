@@ -1,5 +1,5 @@
 import { expect } from "@effect/vitest"
-import { chmodSync } from "node:fs"
+import { chmodSync, symlinkSync } from "node:fs"
 import { cli, git, ok, repo, test, root, env } from "./helpers.mts"
 import { atomic, json, load, parse, read, remove, stat, proc } from "../src/cli.mts"
 import { validate } from "../src/rig.mts"
@@ -194,6 +194,49 @@ test("rig discovery stays read-only, writes are private and diagnostics never ec
   expect(rig("check").status).toBe(1)
   atomic(path, "{")
   expect(rig("check").status).not.toBe(0)
+})
+test("metered swarm aliases require a secure endpoint and strict checks require private auth", (d) => {
+  const worker = { provider: "p", model: "venice-gateway/swarm-fast" }
+  const rig = {
+    schema: "jstack.rig/1",
+    aliases: { scout: worker },
+    roles: { swarm_worker: [{ provider: "p", model: "other" }, "@scout"] },
+    fallback: "@scout",
+    media_uploader: "upload",
+  }
+  const wired = (metered_snapshot: string) => ({ ...rig, endpoints: { metered_snapshot } })
+  expect(validate(rig).join()).toContain("endpoints.metered_snapshot")
+  const inherited = { worker_cheap: "@scout" }
+  expect(validate({ ...rig, roles: inherited }).join()).toContain("endpoints.metered_snapshot")
+  expect(
+    validate({ ...rig, roles: { ...inherited, swarm_worker: { provider: "p", model: "other" } } }),
+  ).toEqual([])
+  expect(
+    validate({ ...rig, roles: { swarm_worker: { provider: "opencode-a", model: "swarm-fast" } } }).join(),
+  ).toContain("endpoints.metered_snapshot")
+  for (const url of ["http://example.org", "https://example.org/?x=y", "https://user@example.org"])
+    expect(validate(wired(url))).not.toEqual([])
+  for (const url of ["https://example.org", "http://127.0.0.1:1234", "http://[::1]", "http://localhost"])
+    expect(validate(wired(url))).toEqual([])
+
+  const dir = d + "/.config/jstack/",
+    auth = dir + "metered-auth.json"
+  const check = () => cli(d, "skills/jstack-setup/scripts/jstack-rig.mjs", ["check", "--strict"])
+  for (const roles of [inherited, rig.roles]) {
+    atomic(dir + "rig.json", json({ ...wired("https://example.org"), roles }))
+    expect(check()).toMatchObject({ status: 1, stdout: expect.stringContaining("missing metered auth file") })
+  }
+  atomic(auth, json({ token: "invalid fixture" }))
+  const invalid = check()
+  expect(invalid.status).toBe(1)
+  expect(invalid.stdout + invalid.stderr).not.toContain("invalid fixture")
+  atomic(auth, json({ key: "test-only" }))
+  ok(check())
+  chmodSync(auth, 0o644)
+  expect(check().status).toBe(1)
+  chmodSync(auth, 0o600)
+  symlinkSync(auth, dir + "metered-auth.token")
+  expect(check().status).toBe(1)
 })
 test("concurrent proof runs share admission but fence verification and duplicate labels", (d) => {
   repo(d)

@@ -59,6 +59,7 @@ const secrets = [
 
 import { Predicate } from "effect"
 import { array, attempt, compact, ensure, load, record, sha, str, type Doc } from "./cli.mts"
+import { isMeteredSwarmModel } from "./wave-policy.mts"
 export const schema = "jstack.rig/1"
 export const cap = 1024
 const simple = /^(?:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}|<[A-Za-z0-9._ -]{1,40}>)$/
@@ -78,9 +79,26 @@ export function binding(rig: Doc, raw: unknown): Doc {
   const entry: Doc = typeof raw === "string" ? { alias: raw.slice(1) } : record(raw)
   return { ...record(record(rig.aliases)[str(entry.alias)]), ...entry }
 }
+const defaults: Record<string, string> = { swarm_orchestrator: "lead", swarm_worker: "worker_cheap" }
 export function roleList(rig: Doc, name: string) {
-  const raw = record(rig.roles)[name]
-  return (Array.isArray(raw) ? raw : [raw]).map((v) => binding(rig, v)).filter((v) => v.model && v.provider)
+  const roles = record(rig.roles)
+  const resolve = (raw: unknown) =>
+    (Array.isArray(raw) ? raw : [raw]).map((v) => binding(rig, v)).filter((v) => v.model && v.provider)
+  const entries = resolve(roles[name]),
+    fallback = defaults[name]
+  return entries.length || !fallback ? entries : resolve(roles[fallback])
+}
+export function hasMeteredSwarmWorker(rig: Doc): boolean {
+  return roleList(rig, "swarm_worker").some(({ provider, model, providers }) =>
+    [provider, ...array(providers)].some((p) => isMeteredSwarmModel(str(p).toLowerCase(), str(model))),
+  )
+}
+export function validMeteredUrl(value: string) {
+  return (
+    url.test(value) &&
+    URL.canParse(value) &&
+    (value.startsWith("https://") || /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i.test(value))
+  )
 }
 export function validate(rig: Doc) {
   const errors: string[] = []
@@ -103,6 +121,10 @@ export function validate(rig: Doc) {
     check("endpoint name", key, lane)
     check("endpoints", value, url)
   }
+  if (hasMeteredSwarmWorker(rig) && !validMeteredUrl(str(record(rig.endpoints).metered_snapshot)))
+    errors.push(
+      "roles.swarm_worker includes a metered swarm model; endpoints.metered_snapshot (https or loopback http) is required",
+    )
   for (const [key, value] of Object.entries(record(rig.lanes))) {
     check("lane name", key, lane)
     if (!Array.isArray(value) || value.length > 16) problem("lanes")
@@ -170,7 +192,6 @@ export function loadRig(path: string) {
   ensure(!errors.length, "rig file is invalid:\n" + errors.join("\n"), 2)
   return rig
 }
-const defaults: Record<string, string> = { swarm_orchestrator: "lead", swarm_worker: "worker_cheap" }
 const slots: Record<string, string[]> = {
   roles: [
     "council",
@@ -212,7 +233,6 @@ function slotBody(slot: string, rig: Doc, short = false): string {
   }
   for (const name of slots[slot] ?? []) {
     let roles = roleList(rig, name)
-    if (!roles.length && defaults[name]) roles = roleList(rig, defaults[name]!)
     if (!roles.length && slot === "swarm-roles" && name === "fallback" && fallback.model) roles = [fallback]
     if (!roles.length) continue
     const prefix = "- Role " + name

@@ -1,4 +1,4 @@
-import { Result, Match } from "effect"
+import { Effect, Result, Match } from "effect"
 import { homedir } from "node:os"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
@@ -12,7 +12,6 @@ import {
   load,
   output,
   parse,
-  run,
   stat,
   str,
   temporary,
@@ -22,7 +21,18 @@ import {
 import { locked } from "../../../src/lock.mts"
 import { profiles, trip } from "../../../src/wave-policy.mts"
 import { amount, day, dec, time, iso, usd } from "../../../src/money.mts"
-import { policy, quota, reserve, totals, type State, type Pool, type Lease } from "../../../src/quota.mts"
+import {
+  policy,
+  probeSnapshot,
+  quota,
+  reserve,
+  resolveSnapshot,
+  totals,
+  type Snapshot,
+  type State,
+  type Pool,
+  type Lease,
+} from "../../../src/quota.mts"
 import { gate } from "../../../src/gate.mts"
 const pools: Pool[] = ["metered", "gemini", "claude"]
 const stateSchema = "jstack.wave-state/1"
@@ -42,7 +52,7 @@ const fresh = (): State => ({
 })
 type Reply = { ok: boolean; code?: number; lease?: Lease } & Doc
 type Action = { _tag: "Status" } | { _tag: "Close" } | { _tag: "Admit" }
-function update(a: Options, state: State, now: bigint, action: Action): Reply {
+function update(a: Options, state: State, now: bigint, action: Action, input?: Snapshot): Reply {
   const stamp = iso(now),
     fenced: string[] = [],
     leases = Object.values(state.leases)
@@ -208,7 +218,7 @@ function update(a: Options, state: State, now: bigint, action: Action): Reply {
         return { ok: false, reason: "max_live_writers reached", fenced }
     }
     const verdict = Result.try(() =>
-      quota(a, state, p, pool, now, active.filter((x) => x.pool === pool).length, cold),
+      quota(a, state, p, pool, now, active.filter((x) => x.pool === pool).length, cold, input),
     )
     if (Result.isFailure(verdict)) return { ok: false, reason: describe(verdict.failure), pool, fenced }
     const detail = verdict.success
@@ -255,20 +265,35 @@ function update(a: Options, state: State, now: bigint, action: Action): Reply {
     Match.exhaustive,
   )
 }
-function main(argv: string[]): Reply {
+function options(argv: string[]) {
   const a = args(
-    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees",
+    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees",
     "allow-claude disjoint help",
     argv,
   )
+  for (const key of ["metered-snapshot", "metered-snapshot-url", "metered-auth-file", "rig"])
+    if (a.has(key)) a.need(key)
+  return a
+}
+function execute(a: Options, input?: Snapshot): Reply {
   const cmd = a.pos[0],
+    now = () => time(a.get("now", new Date().toISOString())),
     statePath = a.get(
       "state",
       process.env.JSTACK_WAVE_STATE?.trim() ||
         join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "jstack/wave/state.json"),
     )
   if (a.has("help"))
-    return { ok: true, commands: ["profiles", "admit", "close", "status", "gate", "select", "self-test"] }
+    return {
+      ok: true,
+      commands: ["profiles", "snapshot", "admit", "close", "status", "gate", "select", "self-test"],
+    }
+  if (cmd === "snapshot") {
+    const c = policy(a).metered,
+      stamp = now()
+    const result = Result.try(() => probeSnapshot(input, c, stamp))
+    return Result.isSuccess(result) ? result.success : { ok: false, reason: describe(result.failure) }
+  }
   if (cmd === "profiles") return { ok: true, profiles }
   if (cmd === "gate" || cmd === "select")
     return gate(
@@ -279,6 +304,7 @@ function main(argv: string[]): Reply {
     )
   if (cmd === "self-test")
     return temporary((tmp) => {
+      const main = (argv: string[]) => execute(options(argv))
       const common = ["--state", join(tmp, "state"), "--now", "2026-03-01T00:00:00Z"]
       const params = [
         "admit",
@@ -319,20 +345,29 @@ function main(argv: string[]): Reply {
       for (const k of Object.keys(breaker()))
         if (k in legacy) Object.assign(state.breakers.metered, { [k]: legacy[k] })
     }
-    const reply = update(a, state, time(a.get("now", new Date().toISOString())), {
-      _tag: cmd === "status" ? "Status" : cmd === "close" ? "Close" : "Admit",
-    })
+    const reply = update(
+      a,
+      state,
+      now(),
+      {
+        _tag: cmd === "status" ? "Status" : cmd === "close" ? "Close" : "Admit",
+      },
+      input,
+    )
     atomic(statePath, json(state))
     return reply
   })
   if (reply.lease && a.has("ticket-out")) atomic(a.need("ticket-out"), json(reply.lease))
   return reply
 }
-run(() => {
-  const result = Result.try(() => main(process.argv.slice(2)))
-  const reply: Reply = Result.isSuccess(result)
-    ? result.success
-    : { ok: false, code: 2, error: describe(result.failure) }
-  output(reply)
-  return reply.ok ? 0 : (reply.code ?? 3)
+const command = Effect.gen(function* () {
+  const a = yield* Effect.try({ try: () => options(process.argv.slice(2)), catch: describe })
+  const cmd = a.pos[0]
+  const metered = cmd === "snapshot" || (cmd === "admit" && a.get("pool") === "metered")
+  const input = metered && !a.has("help") ? yield* resolveSnapshot(a) : undefined
+  return yield* Effect.try({ try: () => execute(a, input), catch: describe })
 })
+const result = await Effect.runPromise(Effect.result(command))
+const reply: Reply = Result.isSuccess(result) ? result.success : { ok: false, code: 2, error: result.failure }
+output(reply)
+process.exitCode = reply.ok ? 0 : (reply.code ?? 3)

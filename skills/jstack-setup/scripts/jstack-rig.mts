@@ -2,11 +2,12 @@ import { accessSync, existsSync, statSync, constants } from "node:fs"
 import { join } from "node:path"
 import { homedir } from "node:os"
 import { connect } from "node:net"
-import { Predicate } from "effect"
+import { Predicate, Result } from "effect"
 import {
   args,
   atomic,
   attempt,
+  describe,
   ensure,
   fail,
   json,
@@ -21,7 +22,9 @@ import {
   type Options,
 } from "../../../src/cli.mts"
 import { pipeline } from "../../../src/pipeline.mts"
+import { meteredAuthFile } from "../../../src/quota.mts"
 import {
+  hasMeteredSwarmWorker,
   schema,
   validate,
   HARNESSES,
@@ -221,6 +224,10 @@ await pipeline(
       }
     } else if (cmd === "check") {
       const warnings: string[] = []
+      if (hasMeteredSwarmWorker(rig)) {
+        const auth = Result.try(() => meteredAuthFile())
+        if (Result.isFailure(auth)) warnings.push(describe(auth.failure))
+      }
       for (const [lane, v] of Object.entries(record(rig.lanes)))
         for (const item of array(v))
           if (!str(item).startsWith("<") && !which(str(item)))
