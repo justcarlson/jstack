@@ -1,11 +1,13 @@
 import { join, resolve } from "node:path"
 import { args, atomic, ensure, json, output, report, run } from "../src/cli.mts"
+import { debt } from "../src/debt.mts"
 import { measure, budget } from "../src/budget.mts"
 run(() => {
-  const a = args("repo engine budget", "json write"),
+  const a = args("repo engine budget", "json write check-debt"),
     repo = resolve(a.get("repo", ".")),
     file = a.get("budget", join(repo, "test-budget.json")),
     old = budget(file)
+  if (a.has("check-debt")) debt(repo)
   const engine = a.get("engine", "auto")
   ensure(["auto", "ast-grep", "regex"].includes(engine), "invalid --engine", 2)
   const m = measure(repo, engine, old)

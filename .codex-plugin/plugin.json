@@ -10,6 +10,7 @@
   "license": "MIT",
   "keywords": ["skills", "tstack", "pull-requests", "code-review", "ci"],
   "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "jstack",
     "shortDescription": "Ship pull requests end to end: council, sol-loop, full-send, babysit-pr",

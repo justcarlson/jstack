@@ -1,3 +1,4 @@
+import { declineReason } from "../../../src/decline.mts"
 import { Match } from "effect"
 import { args, read, run, proc } from "../../../src/cli.mts"
 const word = (s: string) =>
@@ -70,6 +71,8 @@ function ledger(text: string) {
       errors.push(id + " minor/nit finding must be declined")
     if (/^(blocker|critical|p0)$/.test(severity) && defer) errors.push(id + " blocker cannot be deferred")
     if (!value("reason").replace(/[*_\x60 -]/g, "")) errors.push(id + " needs a Reason")
+    if (decline && !declineReason.test(value("reason")))
+      errors.push(id + " needs a canonical decline reason code and explanation")
     return errors
   })
 }

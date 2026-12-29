@@ -56,11 +56,11 @@
       "subheading"
     ],
     [
-      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted | fixed in abc123 |\n| R2-1 | opus | 1 | P1 | Fixed | guard added |\n| CX-1 | opus | 1 | should | Fix later | ok |\n| S2 | opus | 1 | low | Declined | style |\n",
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted | fixed in abc123 |\n| R2-1 | opus | 1 | P1 | Fixed | guard added |\n| CX-1 | opus | 1 | should | Fix later | ok |\n| S2 | opus | 1 | low | Declined | low_value: style |\n",
       null
     ],
     [
-      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | nit | Declined | style only |\n| S2 | opus | 1 | minor | Fixed in follow-up | ticket |\n",
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | nit | Declined | low_value: style only |\n| S2 | opus | 1 | minor | Fixed in follow-up | ticket |\n",
       "minor/nit finding must be declined"
     ],
     [
@@ -74,6 +74,10 @@
     [
       "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Accepted |  |\n",
       "needs a Reason"
+    ],
+    [
+      "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Declined | style only |\n",
+      "canonical decline reason"
     ],
     [
       "\n## Review ledger\n\n| Id | Reviewer | Round | Severity | Decision | Reason |\n| --- | --- | --- | --- | --- | --- |\n| S1 | opus | 1 | should | Declined |  |\n",

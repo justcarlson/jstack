@@ -134,11 +134,23 @@ run(() => {
       "dropped: Workspace-named path",
       3,
     )
-    ensure(recent(fs.statSync(path).mtimeMs / 1000), "dropped: outside lookback window", 4)
+    const fallback = fs.statSync(path).mtimeMs / 1000
     const text = path.endsWith(".gz") ? gunzipSync(fs.readFileSync(path)).toString() : read(path)
     const lines = text.split(/\r?\n/)
     ensure(!lines.some(tainted), "dropped: Workspace-tainted session", 3)
-    if (text) process.stdout.write(lines.join("\n") + (text.endsWith("\n") ? "" : "\n"))
+    const kept = lines.filter((line) => {
+      if (!line.trim()) return false
+      const event = record(attempt(() => parse(line)))
+      const stamp =
+        event.timestamp ?? event.time ?? event.ts ?? event.created_at ?? record(event.payload).timestamp
+      if (stamp == null) return recent(fallback)
+      const value = Number(stamp)
+      return recent(
+        Number.isFinite(value) ? (value > 1e11 ? value / 1000 : value) : Date.parse(str(stamp)) / 1000,
+      )
+    })
+    ensure(!text || kept.length, "dropped: outside lookback window", 4)
+    if (kept.length) process.stdout.write(kept.join("\n") + "\n")
     return
   }
   const path = a

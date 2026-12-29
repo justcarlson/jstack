@@ -1,3 +1,4 @@
+import { declineReason } from "../../../../src/decline.mts"
 import { Result } from "effect"
 import { attempt, describe, fail, parse, using } from "../../../../src/cli.mts"
 import { execFileSync } from "node:child_process"
@@ -161,7 +162,14 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
   const dir = dirname(proof)
   if (!allowPendingProof) {
     if (pack.head_sha !== head) fail("Stale proof packet.")
-    const verifier = fileURLToPath(new URL("../proof-pack.mjs", import.meta.url))
+    const verifier = fileURLToPath(
+      new URL(
+        basename(import.meta.filename).startsWith("jstack.")
+          ? "../skills/prove/scripts/proof-pack.mjs"
+          : "../proof-pack.mjs",
+        import.meta.url,
+      ),
+    )
     execFileSync(process.execPath, [verifier, "verify", "--dir", dir], { stdio: "pipe" })
   }
   const allowed = new Set<string>()
@@ -173,7 +181,7 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
       if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file)
     }
     for (const mut of pack.mutations ?? []) {
-      for (const key of ["planted_log", "restored_log"]) {
+      for (const key of ["baseline_log", "planted_log", "restored_log"]) {
         if (!mut[key]) continue
         const file = resolve(dirname(dir), mut[key]!)
         if (!outside(dir, file) && existsSync(file) && realpathSync(file) === file) allowed.add(file)
@@ -202,7 +210,14 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
 }
 
 function rules(mode: string, allowPendingProof = false) {
-  const bar = fileURLToPath(new URL("../../references/test-bar.md", import.meta.url))
+  const bar = fileURLToPath(
+    new URL(
+      basename(import.meta.filename).startsWith("jstack.")
+        ? "../skills/prove/references/test-bar.md"
+        : "../../references/test-bar.md",
+      import.meta.url,
+    ),
+  )
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
     "Check intent, callers and proof. Only verified [blocker]/[should] bugs hit on this target. Leave out anything you did not verify against real code/runs. No findings is a valid result. No nits or post-approval notes.",
@@ -241,7 +256,7 @@ const EVIDENCE_FIELD =
 const STATIC_FIELD =
   /\bstatic-proof\s*[:=]([\s\S]*?)(?=\b(?:fix|claim|repro|evidence|static-proof)\s*[:=]|$)/gi
 const CONCRETE_EVIDENCE =
-  /`[^`]+`|https?:\/\/\S+|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\b[A-Za-z0-9._-]+\.[a-z0-9]{1,5}(?::\d+)?\b|--[a-z0-9]|\bexit\s+\d+\b|\b(?:status|code|http)\s*\d{3}\b|->|=>|\b(?:pytest|node|python3?|npm|npx|uvx?|git|gh|curl|bash|cargo|bun|ruff|actionlint|shellcheck|fail(?:ed|s|ure)?|error|exception|traceback|assert|panic|timeout)\b/i
+  /(?:[\w./-]+\.[\w-]+(?::|#L)\d+\b|\b(?:exit\s+\d+|(?:status|code|http)\s*\d{3})\b|\b(?:pytest|vitest|actionlint)\b|\b(?:node|pnpm|python3?|npm|npx|uvx?|git|gh|curl|bash|cargo|go|bun|ruff|shellcheck)\s+\S+|\b(?:AssertionError|TypeError|RangeError|panic|expected)[: ]+\S+|\d+ (?:failed|passed)\b)/i
 const STATIC_LOC = /^(?:file:\/\/)?[^\s<>,"'`()]+(?::\d+|#L\d+)\b/
 const SLACK = 3
 
@@ -469,6 +484,8 @@ function parseReview(
     if (!o)
       fail(`${f.id}: missing explicit decision; pass --decision ${f.id}=Accepted|Declined|Deferred:<reason>.`)
     const reason = cell(o.reason).slice(0, 200)
+    if (reason && o.decision === "Declined" && !declineReason.test(reason))
+      fail(f.id + ": expected a canonical decline reason and explanation.")
     if (!reason) fail(`${f.id}: a ${o.decision} finding needs a reason (fix/evidence).`)
     if (f.severity === "blocker" && o.decision === "Deferred") fail(`${f.id}: a blocker cannot be deferred.`)
     return { ...f, decision: o.decision, reason }

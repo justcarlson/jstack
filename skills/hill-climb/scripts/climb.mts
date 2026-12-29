@@ -478,7 +478,7 @@ function processRun(a: Options, d: string, cmd: string): Doc {
 }
 function cli(argv: string[]): Doc {
   const a = args(
-    "dir charter run-id min-free-mb base diff-file mode direction min-delta baseline candidate pairs alpha beta net-loc eps seed min-pairs max-pairs outcome rung-id parent-id lane hypothesis commit-sha ref metrics gate-reached reason cost-usd wall-sec pool lease-id wave-gate tree-sha count exploration max-tokens dev-delta holdout-delta timeout",
+    "dir charter run-id min-free-mb base diff-file mode direction min-delta min-worthwhile-gain max-acceptable-loss baseline-command candidate-command rounds warmup max-p95-ms max-peak-rss max-bundle-bytes baseline candidate pairs alpha beta net-loc eps seed min-pairs max-pairs outcome rung-id parent-id lane hypothesis commit-sha ref metrics gate-reached reason cost-usd wall-sec pool lease-id wave-gate tree-sha count exploration max-tokens dev-delta holdout-delta timeout",
     "json allow-dirty run help",
     argv,
   )

@@ -18,6 +18,10 @@ export const banned = {
     String.raw`\b[A-Z][A-Z0-9_]{1,}\.read_text\(|${anchor}[^\n]*?\.read_text\(|\breadFileSync\([^)\n]*${anchor}`,
   ),
   minimum_floor: /--minimum(?:[ =]+|\s*["']\s*,\s*["'])\d+/,
+  disabled_test:
+    /\.(?:skip|only)\b|\b(?:xit|xdescribe|xtest|unittest\.skip\w*|t\.Skip\w*)\b|@pytest\.mark\.skip\w*\b|#\[ignore\b/,
+  empty_test:
+    /\b(?:it|test|specify)\s*\([^\n]*?(?:=>|function\s*\([^)]*\))\s*\{\s*\}|\bfunc Test\w*\([^)]*\)\s*\{\s*\}|(?:\bfn test\w*|#\[test\]\s*fn \w+)\([^)]*\)\s*\{\s*\}|\bdef test\w*\([^)]*\)\s*:\s*(?:pass|\.\.\.)(?:\s|$)/,
   mock_count_only: /\bassert_called_once\(\)|\.toHaveBeenCalledTimes\(/,
 }
 function walk(base: string, prefix = ""): string[] {
@@ -36,7 +40,8 @@ export function measure(repo: string, engine = "auto", scope: Budget = {}) {
   const tracked = proc(["git", "ls-files", "-z"], repo)
   const names = tracked.status || !tracked.stdout ? walk(repo) : tracked.stdout.split("\0").filter(Boolean)
   const testFiles: string[] = [],
-    lines: string[] = []
+    lines: string[] = [],
+    bodies: string[] = []
   let source_loc = 0,
     generated_bytes = 0
   for (const name of names) {
@@ -62,12 +67,14 @@ export function measure(repo: string, engine = "auto", scope: Budget = {}) {
     const rows = content.split(/\r?\n/).filter((line) => line.trim())
     if (tests.test(name)) {
       testFiles.push(name)
+      bodies.push(content.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|^\s*# [^\n]*/gm, "").replace(/\s+/g, " "))
       for (const row of rows) lines.push(row)
     } else source_loc += rows.length
   }
   const banned_regex = Object.fromEntries(
     Object.entries(banned).map(([key, re]) => [key, lines.filter((l) => re.test(l)).length]),
   )
+  banned_regex.empty_test = bodies.filter((b) => banned.empty_test.test(b)).length
   const counts = { ...banned_regex }
   const ast = engine !== "regex" && proc(["ast-grep", "--version"], repo).status === 0
   if (ast && testFiles.length) {
@@ -78,10 +85,7 @@ export function measure(repo: string, engine = "auto", scope: Budget = {}) {
         ["ast-grep", "run", "--pattern", pattern, "--lang", lang, "--json=stream", ...testFiles],
         repo,
       )
-      if (check.status > 1) {
-        hits = 0
-        break
-      }
+      if (check.status > 1) continue
       hits += check.stdout.split("\n").filter((l) => l.trim().startsWith("{")).length
     }
     counts.mock_count_only = Math.max(counts.mock_count_only ?? 0, hits)

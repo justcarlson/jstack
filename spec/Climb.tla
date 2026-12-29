@@ -30,7 +30,13 @@ Crash ==
     /\ crashes' = 1 /\ staged' = 0
     /\ UNCHANGED <<rung, ledger, holdout, spent>>
 
-Next == Decide \/ Commit \/ Audit \/ Crash
+\* One inconclusive evaluation may be retried without publishing a rung.
+Inconclusive ==
+    /\ staged > 0 /\ crashes = 0
+    /\ staged' = 0 /\ crashes' = 2
+    /\ UNCHANGED <<rung, ledger, holdout, spent>>
+
+Next == Inconclusive \/ Decide \/ Commit \/ Audit \/ Crash
 Spec == Init /\ [][Next]_vars
 LiveSpec == Spec /\ WF_vars(Next)
 Settled == <> (rung = 2 /\ holdout = 0)

@@ -155,6 +155,13 @@ test("twin install keeps the previous complete release reachable across an atomi
   const first = readlinkSync(path)
   ok(run("--check"))
   expect(read(path + "/hooks/pre-tool-guard.mjs")).toMatch(/^#!\/usr\/bin\/env node/)
+  for (const f of [
+    "bin/jstack.mjs",
+    "bin/jstack-guard.mjs",
+    ".codex-plugin/plugin.json",
+    "plugins/opencode/jstack-guard.ts",
+  ])
+    expect(stat(path + "/" + f)?.isFile()).toBe(true)
   expect(load(profile + "/plugins.json")).toMatchObject({
     entries: [{ path: d + "/.gemini/config/plugins" }],
   })

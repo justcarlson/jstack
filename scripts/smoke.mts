@@ -1,4 +1,5 @@
 import { cpSync, globSync, realpathSync } from "node:fs"
+import { pathToFileURL } from "node:url"
 import { join, resolve, dirname } from "node:path"
 import { atomic, ensure, json, proc, stat, temporary } from "../src/cli.mts"
 
@@ -37,6 +38,40 @@ globalThis.fetch = denied
     !globSync(["**/node_modules", "**/*.mts", "**/*.py"], { cwd: cache }).length,
     "cache contains build inputs",
   )
+  const main = join(cache, "bin/jstack.mjs")
+  ensure(check([main, "doctor", "--json"]).includes('"full_install": true'), "incomplete copied install")
+  check([main, "gate", "proof", "self-test"])
+  check([main, "wave", "self-test"])
+  check([main, "eval", "scenarios", "--self-test"])
+  check([join(cache, "bin/jstack-guard.mjs"), "self-test"])
+  check([
+    process.execPath,
+    "--input-type=module",
+    "-e",
+    `
+    import assert from "node:assert/strict"
+    import {readFileSync} from "node:fs"
+    import adapter, {policy} from ${JSON.stringify(pathToFileURL(join(cache, "plugins/opencode/jstack-guard.ts")).href)}
+    const events = {}
+    const api = {async hook(k, f) { events[k] = f }}
+    await adapter.setup({tool: api, permission: api, session: api})
+    assert(policy.policies.every(p => p.action === "tool.use" && p.effect === "deny"))
+    const command = "git commit -n"
+    events["execute.before"]({tool:"bash", input:{command:"git status"}})
+    assert.throws(() => events["execute.before"]({tool:"bash", input:{command}}), /jstack denied/)
+    const event = { action:"shell", resources:[command] }
+    events.evaluate(event)
+    assert.equal(event.effect, "deny")
+    events.compaction()
+    const load = file => JSON.parse(readFileSync(${JSON.stringify(cache + "/")} + file))
+    const { hooks } = load(load(".codex-plugin/plugin.json").hooks)
+    for (const name of ["PreToolUse", "PostCompact", "Stop"]) {
+      const command = hooks[name][0].hooks[0].command
+      assert(command.includes("CLAUDE_PLUGIN_ROOT"))
+      assert(command.endsWith(name === "Stop" ? 'stop-proof-guard.mjs"' : 'pre-tool-guard.mjs"'))
+    }
+  `,
+  ])
   const entry = (name: string) => join(cache, "skills", name)
   for (const f of [
     "swarm/scripts/wave.mjs",
@@ -73,16 +108,24 @@ esac
   )
   ensure(check([entry("ci-retro/scripts/ci-timings"), "example/repo"]).includes("0 runs"), "CI fixture")
   const cases = [
+    [
+      "guard",
+      json({ tool_name: "execute", tool_input: { code: "tools.t3.delegate_task(dynamic)" } }),
+      "deny",
+    ],
     ["pre-tool", json({ tool_name: "Bash", tool_input: { command: "git push origin HEAD:main" } }), "deny"],
     ["stop-proof", json({ conversationId: "test", workspacePaths: ["/"] }), "allow"],
   ] as const
   for (const [name, payload, want] of cases) {
-    const hook = join(cache, "hooks", name + "-guard.mjs")
-    ensure(check([hook], payload).includes(want), "offline " + name + " decision")
+    const hook =
+      name === "guard"
+        ? [join(cache, "bin/jstack-guard.mjs"), "pre-tool"]
+        : [join(cache, "hooks", name + "-guard.mjs")]
+    ensure(check(hook, payload).includes(want), "offline " + name + " decision")
     // No preload, compile cache or warm process. Measure from spawn to exit.
     const samples = Array.from({ length: 31 }, () => {
       const t = performance.now()
-      const result = check([process.execPath, hook], payload, false)
+      const result = check([process.execPath, ...hook], payload, false)
       const elapsed = performance.now() - t
       ensure(result.includes(want), "unexpected " + name + " response")
       return elapsed

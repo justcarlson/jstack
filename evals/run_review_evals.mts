@@ -339,7 +339,7 @@ try {
     "--decision",
     "S1=Accepted:fixed guard",
     "--decision",
-    "F2=Declined:out of scope",
+    "F2=Declined:out_of_scope: unrelated to this fix",
     "--decision",
     "R3-1=Accepted:patched parser",
   )
@@ -398,6 +398,8 @@ try {
     "evidence: no run",
     "repro: not applicable",
     "repro: looks wrong",
+    "repro: error",
+    "repro: file.ts",
     "repro: just a guess",
     "repro: pytest was never run",
     "repro: pytest skipped",

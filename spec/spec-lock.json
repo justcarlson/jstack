@@ -2,27 +2,27 @@
   "safety": [
     {
       "config": "spec/Install.cfg",
-      "min_states": 10
+      "min_states": 12
     },
     {
       "config": "spec/Climb.cfg",
-      "min_states": 14
+      "min_states": 21
     },
     {
       "config": "spec/PrWait.cfg",
-      "min_states": 11
+      "min_states": 13
     },
     {
       "config": "spec/ProofPack.cfg",
-      "min_states": 488
+      "min_states": 732
     },
     {
       "config": "spec/Epic.cfg",
-      "min_states": 29
+      "min_states": 90
     },
     {
       "config": "spec/Wave.cfg",
-      "min_states": 81
+      "min_states": 497
     }
   ],
   "liveness": [

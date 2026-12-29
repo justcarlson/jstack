@@ -98,12 +98,12 @@ const fields =
 function ready(task: Task) {
   const problems: string[] = []
   if (task.status === "blocked") problems.push("status is blocked")
-  if (!task.head_sha) problems.push("no head_sha")
+  if (!/^[0-9a-f]{40}$/.test(task.head_sha)) problems.push("no head_sha")
   else if (task.proof_head_sha !== task.head_sha)
     problems.push("proof head " + (task.proof_head_sha || "unset") + " is not head " + task.head_sha)
   if (!["APPROVE", "SKIP_LOW_RISK"].includes(task.review_verdict))
     problems.push("review verdict is " + task.review_verdict)
-  if (task.wave_gate === "fail") problems.push("wave_gate is fail")
+  if (task.wave_gate !== "pass") problems.push("wave_gate must pass")
   return problems
 }
 function selfTest() {
@@ -112,7 +112,16 @@ function selfTest() {
     "scope check",
   )
   temporary((dir) => {
-    const invoke = (...argv: string[]) => proc([process.execPath, import.meta.filename, ...argv], dir)
+    const invoke = (...argv: string[]) =>
+      proc(
+        [
+          process.execPath,
+          import.meta.filename,
+          ...(/\/jstack\.m?ts$|\/jstack\.mjs$/.test(import.meta.filename) ? ["wave", "checkpoint"] : []),
+          ...argv,
+        ],
+        dir,
+      )
     ensure(!invoke("init", "--goal", "demo").status && !invoke("add-wave", "--wave", "w").status, "init")
     const flags = ["--wave", "w", "--task", "t"]
     ensure(!invoke("add-task", ...flags, "--title", "demo", "--glob", "src/**").status, "task")
@@ -125,16 +134,18 @@ function selfTest() {
         "checkpoint",
         ...flags,
         "--head-sha",
-        "abcdef1",
+        "a".repeat(40),
         "--proof-head-sha",
-        "abcdef1",
+        "a".repeat(40),
         "--review-verdict",
         "APPROVE",
+        "--wave-gate",
+        "pass",
       ).status && !invoke("check-ready", ...flags).status,
       "ready",
     )
     ensure(
-      !invoke("checkpoint", ...flags, "--head-sha", "abcdef2", "--review-verdict", "APPROVE").status &&
+      !invoke("checkpoint", ...flags, "--head-sha", "b".repeat(40), "--review-verdict", "APPROVE").status &&
         invoke("check-ready", ...flags).status === 1,
       "stale proof accepted",
     )
@@ -248,7 +259,7 @@ run(() => {
         for (const field of fields.split(" "))
           if (a.has(field)) {
             const value = a.get(field)
-            ensure(!field.endsWith("sha") || !value || /^[0-9a-f]{7,64}$/.test(value), "invalid hex SHA")
+            ensure(!field.endsWith("sha") || /^[0-9a-f]{40}$/.test(value), "invalid hex SHA")
             Object.assign(task, { [field.replaceAll("-", "_")]: value })
           }
         if (task.status === "merged") ensure(!ready(task).length, "not ready: " + ready(task).join(", "))

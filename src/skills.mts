@@ -171,7 +171,7 @@ export function status(entry: string, src: string, mode: string) {
   if (m.version !== version || !fs.existsSync(src) || m.digest !== tree(src, "copy")) return "stale"
   return mode === "copy" ? "ok" : "mode"
 }
-export const bundleDirs = [".claude-plugin", "hooks", "rules"]
+export const bundleDirs = [".claude-plugin", ".codex-plugin", "bin", "plugins", "hooks", "rules", "evals"]
 export const bundleFiles = ["plugin.json", "hooks.json"]
 export function inputs(rig: string) {
   const h = createHash("sha256").update("skills\0" + tree(skills, "source"))
