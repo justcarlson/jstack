@@ -206,6 +206,11 @@ test("metered swarm aliases require a secure endpoint and strict checks require 
   }
   const wired = (metered_snapshot: string) => ({ ...rig, endpoints: { metered_snapshot } })
   expect(validate(rig).join()).toContain("endpoints.metered_snapshot")
+  const inherited = { worker_cheap: "@scout" }
+  expect(validate({ ...rig, roles: inherited }).join()).toContain("endpoints.metered_snapshot")
+  expect(
+    validate({ ...rig, roles: { ...inherited, swarm_worker: { provider: "p", model: "other" } } }),
+  ).toEqual([])
   expect(
     validate({ ...rig, roles: { swarm_worker: { provider: "opencode-a", model: "swarm-fast" } } }).join(),
   ).toContain("endpoints.metered_snapshot")
@@ -216,9 +221,11 @@ test("metered swarm aliases require a secure endpoint and strict checks require 
 
   const dir = d + "/.config/jstack/",
     auth = dir + "metered-auth.json"
-  atomic(dir + "rig.json", json(wired("https://example.org")))
   const check = () => cli(d, "skills/jstack-setup/scripts/jstack-rig.mjs", ["check", "--strict"])
-  expect(check()).toMatchObject({ status: 1, stdout: expect.stringContaining("missing metered auth file") })
+  for (const roles of [inherited, rig.roles]) {
+    atomic(dir + "rig.json", json({ ...wired("https://example.org"), roles }))
+    expect(check()).toMatchObject({ status: 1, stdout: expect.stringContaining("missing metered auth file") })
+  }
   atomic(auth, json({ token: "invalid fixture" }))
   const invalid = check()
   expect(invalid.status).toBe(1)
