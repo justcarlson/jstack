@@ -184,6 +184,7 @@ function execute() {
   const meta = {
     schema: protocol,
     operation: api,
+    bin: { jstack: "bin/jstack.mjs", guard: "bin/jstack-guard.mjs" },
     checks,
     version,
     source: root,
@@ -427,7 +428,7 @@ function execute() {
       }
       atomic(
         file,
-        `#!/bin/sh\n${tag}\nnode ${quote(import.meta.filename)} --reconcile ${args.map(quote).join(" ")} >/dev/null 2>&1 || true\n`,
+        `#!/bin/sh\n${tag}\nnode ${quote(import.meta.filename) + (basename(import.meta.filename).startsWith("jstack.") ? " install" : "")} --reconcile ${args.map(quote).join(" ")} >/dev/null 2>&1 || true\n`,
         0o755,
       )
     }

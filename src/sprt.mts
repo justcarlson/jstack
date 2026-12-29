@@ -1,3 +1,4 @@
+import { benchmark } from "./bench.mts"
 import { ensure, load, parse, type Options } from "./cli.mts"
 export const round = (v: number) => Number(v.toFixed(6))
 const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
@@ -7,13 +8,32 @@ function median(v: number[]) {
 }
 export const arg = (s: string) => (s.startsWith("@") ? load<unknown>(s.slice(1)) : parse(s))
 export function evaluate(a: Options) {
-  const mode = a.get("mode", "deterministic"),
+  const trial = a.has("baseline-command") || a.has("candidate-command") ? benchmark(a) : undefined
+  const mode = a.get("mode", trial ? "stochastic" : "deterministic"),
     direction = a.get("direction", "max"),
-    min_delta = a.num("min-delta", 0),
+    min_delta = a.num("min-worthwhile-gain", a.num("min-delta", 0)),
+    max_acceptable_loss = a.num("max-acceptable-loss", 0),
     net_loc = a.num("net-loc", 0),
     eps = a.num("eps", 1e-9),
     sign = direction === "max" ? 1 : -1
-  const common = { mode, direction, min_delta, net_loc }
+  const common = {
+    mode,
+    direction,
+    min_delta,
+    min_worthwhile_gain: min_delta,
+    max_acceptable_loss,
+    net_loc,
+    ...trial,
+  }
+  ensure(max_acceptable_loss >= 0 && min_delta >= 0, "invalid gain or loss margin")
+  if (trial?.regressions.length)
+    return {
+      ...common,
+      ok: false,
+      decision: "reject",
+      outcome: "discard",
+      reason: "secondary guardrail exceeded",
+    }
   ensure(
     ["deterministic", "stochastic"].includes(mode) && ["min", "max"].includes(direction),
     "invalid evaluation mode",
@@ -25,14 +45,14 @@ export function evaluate(a: Options) {
     return v as number[]
   }
   const pairs = a.has("pairs") ? load<number[][]>(a.need("pairs")) : undefined
-  const base = values(pairs ? pairs.map((x) => x[0]) : arg(a.need("baseline"))),
-    cand = values(pairs ? pairs.map((x) => x[1]) : arg(a.need("candidate")))
+  const base = values(trial?.baseline ?? (pairs ? pairs.map((x) => x[0]) : arg(a.need("baseline")))),
+    cand = values(trial?.candidate ?? (pairs ? pairs.map((x) => x[1]) : arg(a.need("candidate"))))
   if (mode === "deterministic") {
     const delta = sign * (avg(cand) - avg(base))
     const decision =
       delta >= min_delta && delta > eps
         ? "keep"
-        : delta >= -eps && net_loc < 0
+        : delta >= -max_acceptable_loss && net_loc < 0
           ? "keep_simplicity"
           : "discard"
     return { ...common, delta, eps, decision, ok: decision !== "discard" }
@@ -77,15 +97,19 @@ export function evaluate(a: Options) {
       decision = "accept"
       reason = "evidence favors the gain"
     }
-  } else if (llr <= lower || n >= a.num("max-pairs", 200)) {
+  } else if (llr <= lower) {
     decision = "reject"
-    reason = llr <= lower ? "evidence favors no gain" : "pair cap reached without proof of gain"
+    reason = "evidence favors no gain"
   }
-  let outcome = decision === "accept" ? "keep" : decision === "reject" ? "discard" : "continue"
-  if (decision === "reject" && net_loc < 0 && lo >= -min_delta && hi >= 0) {
+  if (decision === "continue" && n >= a.num("max-pairs", 200)) {
+    decision = "inconclusive"
+    reason = "pair cap reached without a decision"
+  }
+  let outcome = decision === "accept" ? "keep" : decision === "reject" ? "discard" : decision
+  if (decision === "reject" && net_loc < 0 && lo >= -max_acceptable_loss) {
     decision = "accept"
     outcome = "keep_simplicity"
-    reason = "no proven loss and fewer lines"
+    reason = "noninferior within the loss margin and fewer lines"
   }
   return {
     ...common,

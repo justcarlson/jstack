@@ -121,6 +121,10 @@ test("a single workspace reference drops the entire session including earlier cl
     filter = (file = path, ...args: string[]) => run(d, "--filter-jsonl", file, ...args)
   const { clean, tainted } = fixture<{ clean: Doc[]; tainted: Doc[] }>("envelopes")
   const lines = clean.map((x) => JSON.stringify(x)).join("\n")
+  touch(path, JSON.stringify({ timestamp: now - 31 * 86400 }))
+  expect(filter().status).toBe(4)
+  touch(path, JSON.stringify({ timestamp: new Date(now * 1000).toISOString() }), 31)
+  expect(filter().status).toBe(0)
   touch(path, lines + "\n")
   expect(ok(filter())).toBe(lines)
   for (const line of [

@@ -1,7 +1,8 @@
+import { intersectGlobs, normalizeGlob } from "../../../src/globs.mts"
 import { Effect, Result, Match } from "effect"
 import { homedir } from "node:os"
 import { randomBytes } from "node:crypto"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import {
   args,
   atomic,
@@ -98,6 +99,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       closed_at: stamp,
       settled_micro_cents: amount(settled),
       settled_usd: usd(settled),
+      error_class: a.get("error-class") || null,
     })
     for (const e of state.ledger)
       if (e.lease_id === id)
@@ -108,7 +110,11 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
           closed_at: stamp,
         })
     const error = a.get("error-class")
-    ensure(!error || trip.includes(error) || error === "transient", "invalid error class", 2)
+    ensure(
+      !error || trip.includes(error) || ["transient", "compaction_disabled"].includes(error),
+      "invalid error class",
+      2,
+    )
     let reason = charge > cold ? "spend_overrun" : ""
     if (trip.includes(error)) reason = error
     if (error === "transient") {
@@ -167,7 +173,16 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
     )
     const run_id = a.need("run-id"),
       lane = preset?.lane ?? null,
-      key = a.get("idempotency-key")
+      key = a.get("idempotency-key", a.has("ticket-out") ? "ticket:" + resolve(a.need("ticket-out")) : "")
+    const goals = join(a.get("repo", "."), ".jstack/goals.json")
+    const solo = stat(goals) ? (load(goals).core_solo ?? []) : []
+    ensure(Array.isArray(solo) && solo.every((p) => typeof p === "string" && p), "invalid core_solo")
+    const paths = [...a.all("path"), ...a.all("glob")].map(normalizeGlob)
+    const core_solo =
+      kind === "writer" &&
+      solo
+        .map(normalizeGlob)
+        .some((pattern) => !paths.length || paths.some((path) => intersectGlobs(path, pattern)))
     const target = { providerInstanceId: a.need("provider"), model: a.need("model"), options }
     const price =
         pool === "metered" || a.has("cold-reserve-usd") ? reserve(a, p.metered, max_requests) : null,
@@ -182,6 +197,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       target,
       isolation,
       max_requests,
+      ...(paths.length || core_solo ? { paths, core_solo } : {}),
     }
     const sig = {
       ...common,
@@ -208,9 +224,12 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
     const active = leases.filter((x) => x.status === "active")
     if (active.length >= p.max_live_total) return { ok: false, reason: "max_live_total reached", fenced }
     if (kind === "writer") {
+      if (active.some((l) => l.kind === "writer" && (core_solo || l.core_solo)))
+        return { ok: false, reason: "core_solo writer requires exclusive admission", fenced }
       if (isolation !== "worktree") return { ok: false, reason: "writers require worktree isolation", fenced }
       if (pool === "metered") return { ok: false, reason: "metered writers are disallowed", fenced }
       const cap = Math.min(
+        4,
         p.max_live_writers,
         preset && "max_writers" in preset ? Number(preset.max_writers) : Infinity,
       )
@@ -267,7 +286,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
 }
 function options(argv: string[]) {
   const a = args(
-    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees",
+    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
     "allow-claude disjoint help",
     argv,
   )
@@ -298,7 +317,7 @@ function execute(a: Options, input?: Snapshot): Reply {
   if (cmd === "gate" || cmd === "select")
     return gate(
       a,
-      a.has("state") || process.env.JSTACK_WAVE_STATE || (cmd === "select" && stat(statePath))
+      a.has("state") || process.env.JSTACK_WAVE_STATE || a.has("lease-file") || a.has("lease-dir")
         ? statePath
         : "",
     )
@@ -345,6 +364,11 @@ function execute(a: Options, input?: Snapshot): Reply {
       for (const k of Object.keys(breaker()))
         if (k in legacy) Object.assign(state.breakers.metered, { [k]: legacy[k] })
     }
+    const ticket = a.has("ticket-out") ? resolve(a.need("ticket-out")) : ""
+    ensure(
+      !ticket || ![resolve(statePath), resolve(statePath + ".lock")].includes(ticket),
+      "ticket conflicts with ledger",
+    )
     const reply = update(
       a,
       state,
@@ -354,10 +378,12 @@ function execute(a: Options, input?: Snapshot): Reply {
       },
       input,
     )
+    // The ticket and its recovery key commit in the same ledger rename.
+    // A retry after interruption republishes the exact stored nonce.
     atomic(statePath, json(state))
+    if (reply.lease && ticket) atomic(ticket, json(reply.lease))
     return reply
   })
-  if (reply.lease && a.has("ticket-out")) atomic(a.need("ticket-out"), json(reply.lease))
   return reply
 }
 const command = Effect.gen(function* () {

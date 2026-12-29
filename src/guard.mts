@@ -1,3 +1,4 @@
+import { client, envelope } from "./envelope.mts"
 const AUTH_TOKEN_REASON =
   "Printing a gh credential is blocked by the jstack guard. Use gh auth status to check a login; agents may not read the host token."
 const RULESET_REASON =
@@ -8,8 +9,7 @@ const SCHEDULE_REASON =
   "The native schedule tool keeps the turn running. Use T3 schedule_task for a long wait or watch_pull_request for PR monitoring."
 const SELF_SETTLE_REASON =
   "Settle and archive are user actions for this thread. Leave it open for the user to settle in T3."
-const CHILD_SETTLE_REASON =
-  "A delegated child may settle only mcp: worker threads it launched, never a parent or user thread."
+const CHILD_SETTLE_REASON = "Delegated children cannot settle or archive threads."
 const ADMIN_MERGE_REASON =
   "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
 const UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
@@ -30,8 +30,11 @@ import { basename, dirname, join, resolve, relative } from "node:path"
 import { homedir } from "node:os"
 import { parse as program } from "acorn"
 import { Predicate } from "effect"
-import { initialTransition, transition } from "xstate"
-import { setupEffect } from "@xstate/effect"
+const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
+const childMerge = "Delegated children cannot merge pull requests."
+const privileged =
+  /(?:t3thread(?:organize|launch|group)|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
+export const isChild = (id: string) => /^thread:(delegated-task|subagent):/.test(decoded(id))
 import {
   attempt,
   ensure,
@@ -74,6 +77,7 @@ function literal(v: unknown): unknown {
   if (n.type === "Identifier" && n.name === "undefined") return undefined
   if (n.type === "TemplateLiteral" && !array(n.expressions).length)
     return record(record(array(n.quasis)[0]).value).cooked
+  if (n.type === "ArrayExpression") return array(n.elements).map(literal)
   if (n.type === "ObjectExpression") {
     const out: Doc = {}
     for (const item of array(n.properties)) {
@@ -81,6 +85,7 @@ function literal(v: unknown): unknown {
         key = record(prop.key)
       const name = prop.computed ? literal(key) : (key.name ?? key.value)
       if (typeof name === "string" && name !== "__proto__") out[name] = literal(prop.value)
+      else return dynamic
     }
     return out
   }
@@ -171,8 +176,9 @@ function leaseValid(env: NodeJS.ProcessEnv, self: string, provider: string, mode
     () => fs.closeSync(fd),
   )
 }
-function github(name: string, args: string[]): Reason {
+function github(name: string, args: string[], child: boolean): Reason {
   const joined = args.join(" ")
+  if (child && /\/merge(?:[/?#\s]|$)|\bmergePullRequest\b/i.test(joined)) return childMerge
   let write = false,
     method = ""
   if (name === "gh") {
@@ -199,6 +205,7 @@ function github(name: string, args: string[]): Reason {
       flags.some((f) => /^--admin($|=)/.test(f) && f.toLowerCase() !== "--admin=false")
     )
       return ADMIN_MERGE_REASON
+    if (child && group === "pr" && verb === "merge") return childMerge
     if (group !== "api") return
   }
   for (const [i, x] of args.entries()) {
@@ -222,7 +229,12 @@ function push(argv: string[], base: string): Reason {
     if (x === "-C") base = resolve(base, args.shift() ?? ".")
     else if (has(x, "-c --git-dir --work-tree --namespace")) args.shift()
   }
-  if (args.shift() !== "push") return
+  const operation = args.shift()
+  if (operation !== "push" && operation !== "commit") return
+  const flags = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length)
+  if (flags.some((f) => /^--no-verify($|=)/.test(f) || (operation === "commit" && /^-[avqes]*n/.test(f))))
+    return "Git verification hooks are required."
+  if (operation !== "push") return
   const refs: string[] = []
   let remote = "positional"
   while (args.length) {
@@ -256,12 +268,25 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     input = ag.args ?? p.tool_input
   const cwd = str(p.cwd) || str(array(p.workspacePaths)[0]) || process.cwd()
   const self = decoded(env.T3CODE_THREAD_ID),
-    child = /^thread:(delegated-task|subagent):/.test(self)
+    child = isChild(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
   function tool(id: string, params: unknown): Reason {
     const key = tail(id),
       v = flat(params),
       action = str(v.action).trim().toLowerCase()
+    if (child && (key.endsWith("pullrequestmerge") || key.endsWith("mergepullrequest"))) return childMerge
+    if (
+      privileged.test(key) &&
+      !Predicate.isObject(typeof params === "string" ? attempt(() => parse(params)) : params)
+    )
+      return unknownTarget
+    if (
+      (key === "t3threadorganize" || key === "t3threadgroup") &&
+      !action &&
+      params !== undefined &&
+      Object.keys(v).length
+    )
+      return unknownTarget
     if (id === "schedule") return SCHEDULE_REASON
     if (
       /ruleset|branchprotection/.test(norm(id)) &&
@@ -271,18 +296,13 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (key === "watchpullrequest" && child) return CHILD_WATCH_REASON
     if (key === "t3threadgroup" && has(action, "ungroup remove move")) return UNGROUP_REASON
     if (key === "t3threadorganize" && has(action, "settle archive")) {
-      if (v.threadid === dynamic) return
+      if (child) return CHILD_SETTLE_REASON
       const target = decoded(v.threadid)
       if (!target || (target === self && !v.environmentid)) return SELF_SETTLE_REASON
-      if (child && !target.startsWith("mcp:")) return CHILD_SETTLE_REASON
     }
     if (key === "t3threadlaunch") {
       const ws = flat(v.workspacestrategy)
-      if (
-        str(ws.type).trim().toLowerCase() === "worktree" &&
-        ws.baseref !== dynamic &&
-        !str(ws.baseref).trim()
-      )
+      if (str(ws.type).trim().toLowerCase() === "worktree" && !str(ws.baseref).trim())
         return WORKTREE_BASE_REF_REASON
     }
     if (key === "delegatetask" || (key.endsWith("delegatetask") && /^(mcp_|tools\.)/i.test(id))) {
@@ -319,9 +339,16 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       if (n.type === "CallExpression") {
         const callee = record(n.callee),
           prop = record(callee.property)
-        const id = str(callee.name ?? prop.name ?? prop.value)
-        if (/^(t3_thread_(organize|launch|group)|watch_pull_request)$/.test(id)) {
-          const why = tool(id, literal(array(n.arguments)[0]))
+        const target = callee.computed ? literal(prop) : (callee.name ?? prop.name ?? prop.value)
+        if (target === dynamic && /^tools\b/.test(text.slice(Number(callee.start), Number(callee.end))))
+          return unknownTarget
+        const id = str(target)
+        if (privileged.test(tail(id))) {
+          const params = literal(array(n.arguments)[0])
+          const computed = (v: unknown): boolean =>
+            v === dynamic || (Predicate.isObjectOrArray(v) && Object.values(v).some(computed))
+          if (computed(params) || !Predicate.isObject(params)) return unknownTarget
+          const why = tool(id, params)
           if (why) return why
         }
       }
@@ -330,21 +357,24 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         if (why) return why
       }
     }
-    if (/t3_thread_|watch_pull_request/.test(text))
-      return visit(
-        attempt(() =>
-          program(text, {
-            ecmaVersion: "latest",
-            allowAwaitOutsideFunction: true,
-            allowReturnOutsideFunction: true,
-          }),
-        ),
+    if (
+      /t3_?thread|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request|\btools\s*(?:\?\.|\[|\.)/i.test(
+        text,
       )
+    ) {
+      const ast = attempt(() =>
+        program(text, {
+          ecmaVersion: "latest",
+          allowAwaitOutsideFunction: true,
+          allowReturnOutsideFunction: true,
+        }),
+      )
+      return ast ? visit(ast) : unknownTarget
+    }
   }
   function wrapped(words: string[], stdin: string[], depth: number): Reason {
-    const id =
-      words.find((w) => /^(t3thread(organize|launch|group)|watchpullrequest|delegatetask)$/.test(tail(w))) ??
-      ""
+    const id = words.find((w) => privileged.test(tail(w))) ?? ""
+    let parsed = false
     const items = words.some((w) => w === "-" || w.endsWith("=-")) ? [...words, ...stdin] : words
     for (let i = 0; i < items.length; i++) {
       let text = items[i]!
@@ -354,24 +384,70 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         text = match[1] === "--input" ? raw : (attempt(() => read(resolve(cwd, raw)).slice(0, 1e6)) ?? "")
       }
       const data = attempt(() => parse(text))
+      if (Predicate.isObject(data)) parsed = true
       const why =
         data === undefined
           ? (!text.startsWith("-") ? tool(text, {}) : undefined) || code(text)
           : tool(id, data) || walk(data, depth + 1)
       if (why) return why
     }
+    if (id && !parsed) return unknownTarget
   }
   function shell(text: string, depth = 0): Reason {
-    if (depth > 12) return
+    if (depth > 12) return unknownTarget
     if (text.includes("JSTACK_HUMAN_BREAK_GLASS")) return BREAK_GLASS_REASON
     const stdin: string[] = []
-    const source = text
-      .replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$/gms, (all, _quote, _name, head, body) => {
+    const raw = text.replace(
+      /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$/gms,
+      (all, _quote, _name, head, body) => {
         if (/\b(?:ba|z|da|k)?sh\b/.test(head)) return all
         stdin.push(body)
         return head
-      })
-      .replace(/\x60|\$\(/g, " ; ")
+      },
+    )
+    // Keep a placeholder in the parent argv and inspect the nested command separately.
+    let source = "",
+      quote = ""
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i]!
+      if (ch === "\\" && quote !== "'") {
+        source += raw.slice(i, i + 2)
+        i++
+        continue
+      }
+      if (quote !== "'" && (ch === "\x60" || raw.startsWith("$(", i))) {
+        const tick = ch === "\x60",
+          start = i + (tick ? 1 : 2)
+        let level = 1,
+          q = ""
+        for (i = start; i < raw.length; i++) {
+          const c = raw[i]!
+          if (c === "\\" && q !== "'") {
+            i++
+            continue
+          }
+          if (q) {
+            if (c === q) q = ""
+            continue
+          }
+          if (c === "'" || c === '"') {
+            q = c
+            continue
+          }
+          if (tick && c === "\x60") break
+          if (!tick && c === "(") level++
+          if (!tick && c === ")" && --level === 0) break
+        }
+        if (i >= raw.length) return unknownTarget
+        const why = shell(raw.slice(start, i), depth + 1)
+        if (why) return why
+        source += "\u0001"
+        continue
+      }
+      if (ch === quote) quote = ""
+      else if (!quote && (ch === "'" || ch === '"')) quote = ch
+      source += ch
+    }
     const segments: string[][] = [[]]
     const tokens =
       source.match(/(?:[^\s\\"'();|&#]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|[();|&\n]+/g) ?? []
@@ -394,17 +470,18 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
   }
   function command(words: string[], depth: number, stdin: string[]): Reason {
-    if (depth > 12) return
+    if (depth > 12) return unknownTarget
     let cmd = basename(words[0] ?? ""),
       args = words.slice(1)
     if (!cmd) return
     if (
       /^[A-Za-z_]\w*=/.test(words[0]!) ||
-      has(cmd, "if then elif else fi do done while until { } ! function coproc")
+      has(words[0]!, "if then elif else fi do done while until { } ! function coproc")
     ) {
       if (cmd === "function" || (cmd === "coproc" && args[1] === "{")) args.shift()
       return command(args, depth, stdin)
     }
+    if (words[0]?.includes("\u0001")) return unknownTarget
     if (has(cmd, "env command exec sudo nohup time nice builtin doas timeout stdbuf xargs")) {
       while (args.length && /^(-|[a-z_]\w*=)/i.test(args[0]!)) {
         if (
@@ -439,8 +516,16 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         if (why) return why
       }
     }
+    if (has(cmd, "git gh curl wget http https xh") && args.some((x) => x.includes("\u0001")))
+      return unknownTarget
     if (cmd === "git") return push(args, cwd)
-    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args)
+    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child)
+    if (has(cmd, "node nodejs bun deno tsx")) {
+      for (const [i, x] of args.entries()) {
+        if (has(x, "-e --eval -p --print")) return code(args[i + 1] ?? "")
+        if (x.startsWith("--eval=")) return code(x.slice(7))
+      }
+    }
     if (cmd === "codex") {
       for (let i = 0; i < args.length && args[i] !== "--"; i++) {
         const flag = args[i]!
@@ -462,7 +547,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (has(cmd, "executor acp-mcp-call")) return wrapped(args, stdin, depth)
   }
   function walk(v: unknown, depth: number): Reason {
-    if (depth > 12) return
+    if (depth > 12) return unknownTarget
     const entries = Object.entries(record(v))
     const params = entries.find(([k]) =>
       has(norm(k), "arguments args input params parameters toolinput toolargs toolarguments"),
@@ -529,49 +614,37 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         return SCOPE_REASON.replace("{path}", rel)
     }
   }
+  if (!name && p.hook_event_name !== "PostCompact") return unknownTarget
+  if (
+    name &&
+    !Predicate.isObject(input) &&
+    !(typeof input === "string" && has(name.toLowerCase(), "bash shell run_command exec_command"))
+  )
+    return unknownTarget
+  if (
+    has(name.toLowerCase(), "bash shell run_command exec_command") &&
+    typeof input !== "string" &&
+    !Object.entries(record(input)).some(
+      ([k, v]) => has(norm(k), "command commandline cmd script shellcommand bash") && str(v).trim(),
+    )
+  )
+    return unknownTarget
   const deny =
     tool(name, input) ||
     scope() ||
     (typeof input === "string" && has(name.toLowerCase(), "bash run_command shell exec_command")
       ? shell(input)
       : walk(input, 0))
-  if (deny || !child) return deny
-  if (!name && p.hook_event_name === "PostCompact") attempt(() => reserve(self, true, env))
-  else if (name) return attempt(() => reserve(self, false, env))
+  return deny
 }
-// The two clients use different deny envelopes. Only Claude requires silence
-// on allow. Keep reservations outside transitions so replay cannot double bill.
-const contract = setupEffect().createMachine({
-  initial: "reading",
-  states: {
-    reading: { on: { Claude: { target: "claude" }, Antigravity: { target: "antigravity" } } },
-    claude: { on: { Allow: { target: "silent" }, Deny: { target: "block" } } },
-    antigravity: { on: { Allow: { target: "allow" }, Deny: { target: "deny" } } },
-    allow: { type: "final" },
-    deny: { type: "final" },
-    silent: { type: "final" },
-    block: { type: "final" },
-  },
-})
-export function response(p: Doc, env: NodeJS.ProcessEnv) {
-  const antigravity =
-    Predicate.isObject(p.toolCall) ||
-    (!p.tool_name &&
-      ["toolCall", "conversationId", "hookEventName", "workspacePaths", "continuationActive"].some(
-        (k) => k in p,
-      ))
-  const [start] = initialTransition(contract)
-  const [client] = transition(contract, start, { type: antigravity ? "Antigravity" : "Claude" })
-  const reason = evaluate(p, env)
-  const [reply] = transition(contract, client, { type: reason ? "Deny" : "Allow" })
-  if (reply.matches("silent")) return
-  if (reply.matches("allow")) return { decision: "allow" }
-  if (reply.matches("deny")) return { decision: "deny", reason }
-  return {
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: reason,
-    },
-  }
+export function response(p: Doc, env: NodeJS.ProcessEnv, preview = false) {
+  const kind = client(p)
+  const event = kind === "opencode" && p.tool ? { ...p, tool_name: p.tool, tool_input: p.args } : p
+  const result = attempt(() => {
+    const denial = evaluate(event, env)
+    const id = decoded(env.T3CODE_THREAD_ID)
+    if (preview || denial || !isChild(id) || env.JSTACK_HUMAN_BREAK_GLASS === "1") return { denial }
+    return { denial: reserve(id, event.hook_event_name === "PostCompact", env) }
+  })
+  return envelope(kind, result ? result.denial : "Worker reservation or policy check failed.")
 }

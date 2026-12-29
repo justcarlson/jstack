@@ -1,3 +1,6 @@
+import { debt } from "../../../src/debt.mts"
+import { checkTests } from "../../../src/test-report.mts"
+import { scratchMutation } from "../../../src/mutation.mts"
 import * as fs from "node:fs"
 import { basename, dirname, resolve, relative, join, isAbsolute } from "node:path"
 import { homedir } from "node:os"
@@ -28,7 +31,7 @@ import { diffTools } from "../../../src/proof-diff.mts"
 import { redact, safeArgv } from "../../../src/redact.mts"
 
 type Head = string | null
-type Item = { id: string; head_sha: Head }
+type Item = { id: string; head_sha: Head; tree_hash?: string }
 type Log = {
   argv: string[]
   log: string
@@ -37,6 +40,7 @@ type Log = {
   output_bytes: number
   timed_out: boolean
   needs_git?: boolean
+  test_error?: string | undefined
 }
 type Step = Item & Log & { level: string; label: string; allow_empty: boolean; expect_fail: boolean }
 type Replay = Item & Log & { label: string; commit: string; overlays: Record<string, string>; kind: "replay" }
@@ -44,6 +48,8 @@ type Mutation = Item & {
   label: string
   file: string
   argv: string[]
+  baseline_log: string
+  baseline_log_sha256: string
   planted_log: string
   planted_log_sha256: string
   restored_log: string
@@ -77,6 +83,8 @@ type Block = Surface & {
 type Packet = {
   schema: string
   generation: string
+  repo: string
+  status?: string
   task: string
   created: string
   head_sha: Head
@@ -100,22 +108,36 @@ const schema = "jstack.proof/1",
   gates = ["captcha", "anti-bot", "2fa", "access-denied", "approval"],
   sensitive = ["auth", "native_gui", "vnc", "desktop"]
 const realFailure = (code: number) => Number.isInteger(code) && ![0, 124, 126, 127].includes(code)
+const assertionFailure = (code: number) => realFailure(code) && ![2, 125, 137, 143].includes(code)
 const digest = (file: string) => sha(fs.readFileSync(file))
 const effective = <T extends Item & { label: string }>(items: T[]) => [
   ...new Map(items.map((x) => [x.label || x.id, x])).values(),
 ]
 function main() {
   const a = args(
-    "dir repo head rig task level visibility test-justification review-growth-justification timeout label cwd commit overlay file find replace planted-bug surface kind note reason class tried check-test-bar check-spec-lock spec-report max-review-churn base",
-    "force guard allow-empty expect-fail redacted human-only allow-blocked markdown help",
+    "dir repo head rig task level visibility test-justification review-growth-justification timeout label cwd commit overlay file find replace planted-bug surface kind note reason class tried check-test-bar check-spec-lock spec-report max-review-churn base report-format test-format test-report report mutation-runner status",
+    "force guard check-debt require-tests allow-empty expect-fail redacted human-only allow-blocked markdown help",
   )
   const [cmd, path] = a.pos,
-    repo = resolve(a.get("repo", ".")),
-    dir = resolve(a.get("dir", process.env.JSTACK_PROOF_DIR || ".proof")),
+    requested = fs.realpathSync(a.get("repo", ".")),
+    repo = attempt(() => exec(["git", "rev-parse", "--show-toplevel"], requested)) || requested,
+    dir = resolve(a.get("dir", process.env.JSTACK_PROOF_DIR || join(repo, ".proof"))),
     file = join(dir, "pack.json"),
     root = dirname(dir)
   const { git, snapshot, review, mix, analyze } = diffTools(repo, dir)
-  const head = () => a.get("head") || attempt(() => git("rev-parse", "HEAD")) || null
+  function head() {
+    const current = git("rev-parse", "--verify", "HEAD")
+    ensure(
+      /^[a-f0-9]{40}$/.test(current) && (!a.has("head") || current === a.need("head")),
+      "expected full live HEAD",
+    )
+    return current
+  }
+  function tree() {
+    const hash = treeHash(repo)
+    ensure(hash, "could not bind tracked inputs")
+    return hash
+  }
   const level = a.get("level", cmd === "init" ? "L2" : cmd === "attach" ? "L3" : "L1")
   ensure(levels.includes(level), "invalid --level", 2)
   const lock = (name: string) => join(dir, "." + name + ".lock")
@@ -123,11 +145,13 @@ function main() {
   function readPacket() {
     const data = attempt(() => load<Packet>(file))
     ensure(data?.schema === schema, "no readable " + schema + " packet at " + file + "; run init first")
+    ensure(data.repo === repo, "packet belongs to another repo or needs reinitialization")
     data.replays ??= []
     data.mutations ??= []
     return data
   }
   function save(data: Packet, verified = false) {
+    if (verified) delete data.status
     if (!verified) {
       delete data.verified_head_sha
       delete data.verified_tree_hash
@@ -188,19 +212,42 @@ function main() {
     return src
   }
   const argv = a.tail.length ? a.tail : a.pos.slice(1)
-  function capture(cwd: string) {
-    ensure(argv.length, "expected -- COMMAND", 2)
+  function capture(cwd: string, phase = "") {
+    ensure(argv.length || a.has("mutation-runner"), "expected -- COMMAND", 2)
     const started = now(),
       start = performance.now(),
       timeout = a.num("timeout", 900) * 1000
     ensure(timeout > 0, "invalid timeout", 2)
-    const r = proc(argv, cwd, { timeout }),
+    const command =
+      phase && a.has("mutation-runner") ? [a.need("mutation-runner"), phase, a.need("file"), ...argv] : argv
+    const report = a.get("test-report", a.get("report"))
+    const previous = report ? stat(resolve(cwd, report))?.mtimeMs : undefined
+    const r = proc(command, cwd, { timeout }),
       text = redact(r.stdout + r.stderr)
+    const result =
+      cmd === "run" && r.status === 0
+        ? attempt(() => ({
+            executed: checkTests(
+              argv,
+              report
+                ? previous !== undefined && stat(resolve(cwd, report))?.mtimeMs === previous
+                  ? ""
+                  : fs.readFileSync(resolve(cwd, report), "utf8")
+                : r.stdout,
+              a.get("report-format", a.get("test-format")) || undefined,
+              !!report || a.has("require-tests"),
+            ),
+          }))
+        : {}
+    const test_error = result ? undefined : "missing, empty, failed or incomplete test report"
+    if (test_error) console.error(test_error)
     const log = join(dir, "logs", randomUUID() + ".log")
     atomic(log, text)
     process.stdout.write(text)
     return {
-      argv: safeArgv(argv),
+      ...result,
+      test_error,
+      argv: safeArgv(command),
       exit_code: r.status,
       started,
       finished: now(),
@@ -242,8 +289,15 @@ function main() {
       kind === "replay"
         ? git("rev-parse", "--verify", "--end-of-options", a.need("commit") + "^{commit}")
         : ""
-    const cwd = resolve(a.get("cwd", ".")),
+    const cwd = fs.realpathSync(a.get("cwd", ".")),
       overlays: Record<string, string> = Object.create(null)
+    ensure(
+      a.has("cwd") ||
+        cwd === repo ||
+        attempt(() => exec(["git", "rev-parse", "--show-toplevel"], cwd)) === repo,
+      "outside --repo, specify --cwd explicitly",
+      2,
+    )
     const label = redact(
       a.get(
         "label",
@@ -262,7 +316,10 @@ function main() {
           return data.generation
         })
         const head_sha = head(),
+          tree_hash = tree(),
           rec = kind === "run" ? capture(cwd) : replay(commit, overlays)
+        const moved = head_sha !== head() || tree_hash !== tree()
+        if (moved) rec.test_error = "HEAD or tracked tree changed during execution"
         return packet(() => {
           const data = readPacket()
           ensure(data.generation === generation, "packet was re-initialized; discarding stale result")
@@ -274,14 +331,16 @@ function main() {
               id,
               label,
               head_sha,
+              tree_hash,
               level,
               allow_empty: a.has("allow-empty"),
               expect_fail,
             })
             if (!expect_fail && head_sha) data.head_sha = head_sha
-          } else data.replays.push({ ...rec, id, label, head_sha, commit, overlays, kind })
+          } else data.replays.push({ ...rec, id, label, head_sha, tree_hash, commit, overlays, kind })
           save(data)
           console.error("[proof-pack]", id, label, "exit", rec.exit_code, rec.output_bytes, "bytes logged")
+          if (rec.test_error) return 1
           return expect_fail
             ? realFailure(rec.exit_code) && !rec.needs_git
               ? 0
@@ -299,28 +358,36 @@ function main() {
       to = Buffer.from(a.get("replace")),
       index = before.indexOf(find)
     ensure(
-      a.has("replace") && index >= 0 && !find.equals(to),
-      "--find must occur and differ from --replace",
+      a.has("replace") && index >= 0 && index === before.lastIndexOf(find) && !find.equals(to),
+      "--find must occur exactly once and differ from --replace",
       2,
     )
     const label = redact(a.get("label", a.get("planted-bug", basename(rel) + "-planted-bug"))),
       id = "m" + (data.mutations.length + 1),
-      mode = fs.statSync(target).mode,
+      tree_hash = tree(),
       head_sha = head()
     save(data)
     const changed = Buffer.concat([before.subarray(0, index), to, before.subarray(index + find.length)])
-    atomic(target, changed, mode)
-    const red = using(
-        () => capture(repo),
-        () => atomic(target, before, mode),
-      ),
-      green = capture(repo)
-    const ok = realFailure(red.exit_code) && green.exit_code === 0
+    const { red, green, baseline } = scratchMutation(
+      repo,
+      rel,
+      changed,
+      a.get("mutation-runner"),
+      (cwd, phase) => {
+        const rec = capture(cwd, phase)
+        return { ...rec, output: fs.readFileSync(resolve(root, rec.log), "utf8") }
+      },
+    )
+    const ok =
+      assertionFailure(red.exit_code) && green.exit_code === 0 && head_sha === head() && tree_hash === tree()
     data.mutations.push({
       id,
       label,
       file: rel,
       head_sha,
+      tree_hash,
+      baseline_log: baseline.log,
+      baseline_log_sha256: baseline.log_sha256,
       argv: red.argv,
       planted_exit_code: red.exit_code,
       planted_timed_out: red.timed_out,
@@ -335,7 +402,7 @@ function main() {
     })
     save(data)
     console.error("[proof-pack]", id, label, "planted exit", red.exit_code, "restored exit", green.exit_code)
-    ensure(realFailure(red.exit_code), "the check did not fail on the planted bug")
+    ensure(ok, "the check did not fail on the planted bug")
     return green.exit_code
   }
   function verify(data: Packet) {
@@ -373,6 +440,8 @@ function main() {
         older = x.expect_fail && ancestor(x.head_sha)
       const title = `step ${x.id} (${x.label})`
       if (!older) stale(x, "step")
+      if (!older && (!tree || x.tree_hash !== tree)) errors.push(title + ": stale tracked tree")
+      if (x.test_error) errors.push(title + ": " + x.test_error)
       if (x.expect_fail) {
         if (!realFailure(x.exit_code) || x.timed_out)
           errors.push(title + ": expected a failure but exit was " + x.exit_code)
@@ -394,6 +463,7 @@ function main() {
     let guard = false
     for (const x of effective(data.replays)) {
       const n = errors.length
+      if (x.test_error) errors.push(x.test_error)
       if (!realFailure(x.exit_code) || x.needs_git || x.timed_out)
         errors.push(x.id + " did not fail at " + x.commit)
       if (!ancestor(x.commit)) errors.push(x.commit + " is not a past commit of HEAD")
@@ -416,11 +486,12 @@ function main() {
     for (const x of effective(data.mutations)) {
       const n = errors.length
       stale(x, "mutation")
-      if (!realFailure(x.planted_exit_code) || x.planted_error || x.planted_timed_out)
+      if (!tree || x.tree_hash !== tree) errors.push("stale mutation tree")
+      if (!assertionFailure(x.planted_exit_code) || x.planted_error || x.planted_timed_out)
         errors.push(x.id + " did not fail on the planted bug")
       if (x.restored_exit_code !== 0 || x.restored_error || x.restored_timed_out || !x.ok)
         errors.push(x.id + " mutation failed")
-      for (const phase of ["planted", "restored"] as const)
+      for (const phase of ["baseline", "planted", "restored"] as const)
         if (!validLog(x[`${phase}_log`], x[`${phase}_log_sha256`]))
           errors.push(x.id + " " + phase + " log is missing or changed")
       row(
@@ -460,6 +531,7 @@ function main() {
       note("Blocked", cell(msg))
       if (!a.has("allow-blocked")) errors.push(msg)
     }
+    if (a.has("check-debt") && !attempt(() => debt(repo))) errors.push("debt ledger rejected")
     const base = a.get("check-test-bar")
     if (base) {
       const b = attempt(() => analyze(git("merge-base", "HEAD", base), "HEAD", true))
@@ -471,9 +543,10 @@ function main() {
       }
     }
     const spec = a.get("check-spec-lock"),
-      report = a.get("spec-report")
+      report = a.get("spec-report", spec ? join(repo, "spec-report.json") : "")
     if (spec || report) {
       const script = [
+        resolve(import.meta.dirname, "../skills/model-protocol/scripts/spec-lock.mjs"),
         resolve(import.meta.dirname, "../../model-protocol/scripts/spec-lock.mjs"),
         join(repo, ".github/scripts/spec-lock.mjs"),
       ].find((p) => stat(p)?.isFile())
@@ -484,6 +557,7 @@ function main() {
             process.execPath,
             script,
             ...check,
+            "--strict-liveness",
             "--repo",
             repo,
             ...(spec ? ["--base", spec] : []),
@@ -509,6 +583,7 @@ function main() {
       errors.push("level " + required + " required, reached " + got)
     if (current !== head() || tree !== treeHash(repo))
       errors.push("HEAD or tracked tree changed during verification")
+    if (!tree) errors.push("missing tracked tree digest")
     const ok = errors.length === 0
     if (ok && current) {
       data.head_sha = current
@@ -551,8 +626,34 @@ function main() {
   }
   if (cmd === "self-test")
     return temporary((tmp) => {
+      exec(["git", "init", "-q"], tmp)
+      exec(
+        [
+          "git",
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.org",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init",
+        ],
+        tmp,
+      )
       const call = (...p: string[]) =>
-        proc([process.execPath, process.argv[1]!, p[0]!, "--head", "sample", ...p.slice(1)], tmp)
+        proc(
+          [
+            process.execPath,
+            process.argv[1]!,
+            ...(basename(process.argv[1]!).startsWith("jstack.") ? ["gate", "proof"] : []),
+            ...p,
+          ],
+          tmp,
+        )
       ensure(
         !call("init", "--task", "sample", "--visibility", "public").status && !!call("verify").status,
         "empty packet accepted",
@@ -586,6 +687,7 @@ function main() {
       save({
         schema,
         generation: randomUUID(),
+        repo,
         task: redact(a.need("task")),
         created: now(),
         head_sha: head(),
@@ -618,7 +720,11 @@ function main() {
       console.log("review baseline recorded: +" + stats.plus + "/-" + stats.minus)
     } else if (cmd === "note") {
       const growth = a.get("review-growth-justification")
-      ensure(growth || a.has("test-justification"), "justification required", 2)
+      if (a.has("status")) {
+        ensure(["partial", "blocked"].includes(a.need("status")), "invalid status")
+        data.status = a.need("status")
+      }
+      ensure(a.has("status") || growth || a.has("test-justification"), "justification required", 2)
       ensure(!growth || /\b[A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?\b/.test(growth), "must cite finding ids", 2)
       if (growth) data.review_growth_justification = redact(growth)
       if (a.has("test-justification")) data.test_justification = redact(a.need("test-justification"))

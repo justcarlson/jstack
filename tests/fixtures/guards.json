@@ -111,7 +111,13 @@
     "echo x | xargs -I% gh auth status -t",
     "echo x | xargs -I% gh auth status -at",
     "echo x | xargs -I% gh auth status --show-token=true",
-    "echo x | xargs -I% gh auth -t status"
+    "echo x | xargs -I% gh auth -t status",
+    "git commit --no-verify",
+    "git commit -n",
+    "git push --no-verify origin feat",
+    "gh pr merge $(echo --admin)",
+    "git push `echo --no-verify`",
+    "echo $(git commit -n)"
   ],
   "allow": [
     "gh auth status",
@@ -269,9 +275,7 @@
       },
       "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
       null
-    ]
-  ],
-  "allowSettle": [
+    ],
     [
       {
         "action": "settle",
@@ -287,7 +291,9 @@
       },
       "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
       null
-    ],
+    ]
+  ],
+  "allowSettle": [
     [
       {
         "action": "settle",

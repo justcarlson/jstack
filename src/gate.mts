@@ -19,6 +19,7 @@ import {
   type Doc,
   type Options,
 } from "./cli.mts"
+import { checkTests } from "./test-report.mts"
 import { locked } from "./lock.mts"
 import { time } from "./money.mts"
 import { required, forbidden, listFields, metadata, statuses } from "./wave-policy.mts"
@@ -30,7 +31,10 @@ type Manifest = {
   base_sha: string
   path_allowlist: string[]
   protected_paths?: string[]
-  gates: Record<string, { argv: string[]; timeout_seconds?: number }>
+  gates: Record<
+    string,
+    { argv: string[]; timeout_seconds?: number; require_tests?: boolean; report_format?: string }
+  >
   gate_ids: string[]
   max_prose_tokens?: number
   max_patch_bytes?: number
@@ -45,6 +49,7 @@ type Candidate = {
   changed_paths: string[]
   tree_sha: string
   gates: Results
+  live?: () => void
 }
 type Outcome = { ok: boolean; code?: number } & Doc
 function pathCheck(m: Manifest, path: string) {
@@ -161,7 +166,8 @@ function checkLease(a: Options, file: string, state: string, m: Manifest) {
   ensure(l.run_id === m.run_id && l.task_id === m.task_id, "lease run_id or task_id mismatch")
   const active = (x: Lease) => x.status === "active" && !x.fenced && time(x.expires_at) > now
   ensure(active(l), "lease is not active or expired")
-  if (state)
+  ensure(state && typeof l.nonce === "string" && l.nonce, "live lease ledger required")
+  return () => {
     locked(state + ".lock", () => {
       const s = load<State>(state),
         stored = s.leases[l.lease_id]
@@ -169,20 +175,38 @@ function checkLease(a: Options, file: string, state: string, m: Manifest) {
         s.schema === "jstack.wave-state/1" &&
           stored &&
           active(stored) &&
+          time(stored.expires_at) > time(a.get("now", new Date().toISOString())) &&
           stored.nonce === l.nonce &&
           stored.task_id === l.task_id &&
           stored.run_id === l.run_id,
         "lease not active in state ledger",
       )
     })
+  }
 }
-function inspect(a: Options, m: Manifest, dir: string, state: string, prior: Map<string, string>) {
+function inspect(
+  a: Options,
+  m: Manifest,
+  dir: string,
+  state: string,
+  prior: Map<string, string>,
+  batch?: Candidate[],
+) {
   const select = a.pos[0] === "select",
-    seen = a.get("seen-trees"),
+    seen = batch ? "" : a.get("seen-trees"),
     repo = a.get("repo", ".")
   const file = a.has("lease-dir") ? join(a.get("lease-dir"), basename(dir) + ".json") : a.get("lease-file")
-  if (file) checkLease(a, file, state, m)
-  const c = candidate(m, dir)
+  ensure(!state || file || batch, "state requires a lease ticket")
+  const live = file && !batch ? checkLease(a, file, state, m) : undefined
+  live?.()
+  const c = batch
+    ? {
+        candidate: "combined",
+        result: {},
+        patch: batch.map((x) => (x.patch.endsWith("\n") ? x.patch : x.patch + "\n")).join(""),
+        changed_paths: batch.flatMap((x) => x.changed_paths),
+      }
+    : candidate(m, dir)
   return temporary((tmp) => {
     const wt = join(tmp, "tree"),
       scratch = join(tmp, "scratch")
@@ -205,7 +229,7 @@ function inspect(a: Options, m: Manifest, dir: string, state: string, prior: Map
         const seenTrees = () => (stat(seen) ? load<string[]>(seen) : [])
         function verify() {
           const gates: Results = Object.create(null)
-          const item: Candidate = { ...c, gates, tree_sha }
+          const item: Candidate = { ...c, gates, tree_sha, ...(live ? { live } : {}) }
           if (prior.has(tree_sha) || (!select && seen && seenTrees().includes(tree_sha)))
             return { item, duplicate: true, ok: false }
           let interrupted = false,
@@ -215,7 +239,7 @@ function inspect(a: Options, m: Manifest, dir: string, state: string, prior: Map
               seconds = spec.timeout_seconds ?? 60
             ensure(Number.isFinite(seconds) && seconds > 0, "invalid timeout")
             const env = {
-              PATH: "/usr/local/bin:/usr/bin:/bin",
+              PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
               HOME: scratch,
               TMPDIR: scratch,
               GIT_CONFIG_NOSYSTEM: "1",
@@ -226,6 +250,13 @@ function inspect(a: Options, m: Manifest, dir: string, state: string, prior: Map
               env,
               timeout: (seconds + 3) * 1000,
             })
+            if (!r.status) checkTests(spec.argv, r.stdout, spec.report_format, spec.require_tests)
+            ensure(
+              git("rev-parse", "HEAD") === m.base_sha &&
+                git("write-tree") === tree_sha &&
+                !proc(["git", "diff", "--quiet"], wt).status,
+              "gate changed tested inputs",
+            )
             const timed_out = [124, 137].includes(r.status)
             const output = Buffer.from((r.stdout + r.stderr).trimEnd().split("\n").slice(0, 80).join("\n"))
               .subarray(0, 4096)
@@ -239,6 +270,7 @@ function inspect(a: Options, m: Manifest, dir: string, state: string, prior: Map
             if (r.signal || timed_out || [130, 143].includes(r.status)) interrupted = true
             if (r.status) ok = false
           }
+          live?.()
           if (!interrupted) {
             prior.set(tree_sha, c.candidate)
             if (seen)
@@ -301,6 +333,7 @@ export function gate(a: Options, state: string): Outcome {
   )
   ensure(
     Array.isArray(m.gate_ids) &&
+      m.gate_ids.length > 0 &&
       m.gate_ids.every((id) => {
         const argv = m.gates[id]?.argv
         return Array.isArray(argv) && argv.length && argv.every((x) => typeof x === "string" && x)
@@ -348,10 +381,30 @@ export function gate(a: Options, state: string): Outcome {
           ),
         ),
     )
+  // Each survivor has already passed in isolation. A failed combined run
+  // with green singletons is an interaction, never a direct integration.
+  let integrated: string | undefined
+  if (disjoint && passing.length > 1) {
+    if (passing.length > 4) return { ...base, ok: false, action: "split_batch", limit: 4 }
+    const combined = Result.try(() => inspect(a, m, "", state, new Map(), passing))
+    if (Result.isFailure(combined) || !combined.success.ok) {
+      return {
+        ...base,
+        ok: false,
+        action: "interaction_escalation",
+        isolated: passing.map((p) => p.candidate),
+        errors: Result.isFailure(combined) ? [describe(combined.failure)] : [],
+        gates: Result.isSuccess(combined) ? combined.success.item.gates : {},
+      }
+    }
+    integrated = combined.success.item.tree_sha
+  }
+  for (const p of passing) p.live?.()
   if (passing.length === 1 || disjoint)
     return {
       ...base,
       disjoint,
+      integrated_tree_sha: integrated,
       action: "direct_integrate",
       selected: passing.map(({ candidate, tree_sha, changed_paths }) => ({
         candidate,
@@ -373,6 +426,10 @@ export function gate(a: Options, state: string): Outcome {
     }
     return packet(item, label)
   })
+  if (a.has("key-out")) {
+    atomic(a.need("key-out"), json(anonymization_map))
+    for (const key of Object.keys(anonymization_map)) delete anonymization_map[key]
+  }
   if (entries.length <= 4)
     return { ...base, disjoint, anonymization_map, action: "merge_model", packets: entries }
   const brackets = []

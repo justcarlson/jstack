@@ -42,11 +42,16 @@ Save ==
 
 Crash ==
     /\ crashes = 0 /\ pending # 0
-    /\ pending' = 1
+    /\ pending' = 3
     /\ crashes' = 1
     /\ UNCHANGED <<checks, bot, saved, sent>>
 
-Next == Green \/ Reviewed \/ Poll \/ Emit \/ Save \/ Crash
+Recover ==
+    /\ pending = 3
+    /\ pending' = 1
+    /\ UNCHANGED <<checks, bot, saved, sent, crashes>>
+
+Next == Recover \/ Green \/ Reviewed \/ Poll \/ Emit \/ Save \/ Crash
 Spec == Init /\ [][Next]_vars
 LiveSpec == Spec /\ WF_vars(Next)
 Settled == <> (saved = 1 /\ pending = 0)

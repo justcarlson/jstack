@@ -1,7 +1,7 @@
 import { expect } from "@effect/vitest"
 import { mkdirSync, symlinkSync } from "node:fs"
 import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
-import { atomic, json, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
+import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
 type Case = [Doc, string, NodeJS.ProcessEnv | null]
@@ -131,11 +131,11 @@ test("scoped writes through dangling links use the eventual target and deny cycl
   expect(check("local")).toMatchObject({ decision: "allow" })
   expect(check("src/loop")).toMatchObject({ decision: "deny" })
 })
-test("stop only challenges unverified work once and malformed inputs fail open", (d) => {
+test("stop only challenges unverified work once and malformed inputs fail closed", (d) => {
   const stop = "hooks/stop-proof-guard.mjs",
     pre = "hooks/pre-tool-guard.mjs"
   for (const raw of ["", "not json", "[]", "null", '{"toolCall":5}'])
-    for (const hook of [pre, stop]) expect(ok(cli(d, hook, [], raw))).not.toMatch(/deny|block/)
+    for (const hook of [pre, stop]) expect(ok(cli(d, hook, [], raw))).toMatch(/deny|block|continue/)
   expect(
     ok(cli(d, pre, [], json({ tool_name: "Bash", tool_input: { command: "gh auth token" } }))),
   ).toContain("deny")
@@ -146,7 +146,13 @@ test("stop only challenges unverified work once and malformed inputs fail open",
   const verdict = (p: Doc, extra: NodeJS.ProcessEnv = {}) =>
     str(record(parse(ok(cli(d, stop, [], json(p), extra)) || "{}")).decision)
   expect(verdict(cc)).toBe("")
-  for (const data of ["{", json({ verified_head_sha: "0".repeat(40) })]) {
+  const head = git(d, "rev-parse", "HEAD")
+  for (const data of [
+    "{",
+    json({ verified_head_sha: "0".repeat(40) }),
+    json({ verified_head_sha: head }),
+    json({ verified_head_sha: head.slice(0, 7), verified_tree_hash: treeHash(d) }),
+  ]) {
     atomic(file, data)
     expect(verdict(ag)).toBe("continue")
     expect(verdict(cc)).toBe("block")
@@ -158,6 +164,15 @@ test("stop only challenges unverified work once and malformed inputs fail open",
   expect(verdict(ag)).toBe("allow")
   atomic(d + "/app.mts", "changed")
   expect(verdict(cc)).toBe("block")
+  git(d, "branch", "main")
+  git(d, "commit", "-am", "ahead")
+  git(d, "clean", "-fd", ".proof")
+  expect(verdict(cc)).toBe("block")
+  for (const status of ["partial", "blocked"]) {
+    atomic(file, json({ status }))
+    expect(verdict(cc)).toBe("")
+  }
+  git(d, "branch", "-D", "main")
   for (const branch of ["main", "master"]) {
     git(d, "checkout", "-b", branch)
     expect(verdict(ag)).toBe("allow")
@@ -166,6 +181,10 @@ test("stop only challenges unverified work once and malformed inputs fail open",
 test("competing hook processes spend the final worker reservation once", (d) => {
   const worker = "thread:delegated-task:race",
     path = d + "/.cache/jstack/worker-guard/" + sha(worker)
+  const locked = env(d, { T3CODE_THREAD_ID: worker })
+  mkdirSync(path, { recursive: true })
+  both(true, locked, "Read", { path: "a" })
+  remove(path)
   atomic(path, "T".repeat(299))
   const payload = json({ tool_name: "Bash", tool_input: { command: "echo hi" } })
   atomic(d + "/event", payload)

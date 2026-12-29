@@ -1,3 +1,8 @@
+import { readiness, reconcile, type Observation } from "../src/ship.mts"
+import { executed } from "../src/test-report.mts"
+import { evaluate } from "../src/sprt.mts"
+import { debt } from "../src/debt.mts"
+
 import { expect, it } from "@effect/vitest"
 import { execFile } from "node:child_process"
 import { once } from "node:events"
@@ -15,22 +20,15 @@ const wave = "skills/swarm/scripts/wave"
 const when = "2026-12-27T19:24:54Z"
 const admission = [
   "admit",
-  "--state",
-  "ledger",
+  "--state=ledger",
   "--now",
   when,
-  "--coordinator-id",
-  "a",
-  "--task-id",
-  "t",
-  "--run-id",
-  "r",
-  "--wave-id",
-  "w",
-  "--provider",
-  "p",
-  "--model",
-  "m",
+  "--coordinator-id=a",
+  "--task-id=t",
+  "--run-id=r",
+  "--wave-id=w",
+  "--provider=p",
+  "--model=m",
 ]
 it("metered scout defaults allow reasoning and fund four concurrent leases", () => {
   const { metered } = defaults
@@ -84,18 +82,14 @@ test("twin wave rounds cold reserves up once and rejects the very first excess m
   expect(admit("c", "0.000000001").status).toBe(3)
   const close = [
     "close",
-    "--state",
-    "ledger",
+    "--state=ledger",
     "--now",
     when,
     "--lease-id",
     first.lease.lease_id,
-    "--status",
-    "timeout",
-    "--measured-usd",
-    "0.001",
-    "--error-class",
-    "429",
+    "--status=timeout",
+    "--measured-usd=0.001",
+    "--error-class=429",
   ]
   expect(parse(ok(call(...close)))).toMatchObject({ retained_cold_ceiling: true, circuit_open: true })
   expect(parse(ok(call(...close)))).toMatchObject({ already_closed: true })
@@ -264,15 +258,10 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
     }),
   )
   const gate = () =>
-    cli(d, wave + ".mjs", [
-      "gate",
-      "--manifest",
-      "manifest",
-      "--candidate",
-      "candidate",
-      "--seen-trees",
-      "seen",
-    ])
+    cli(d, wave + ".mjs", ["gate", "--manifest=manifest", "--candidate=candidate", "--seen-trees=seen"])
+  atomic(d + "/manifest", json({ ...manifest, gate_ids: [] }))
+  expect(gate().status).not.toBe(0)
+  atomic(d + "/manifest", json(manifest))
   ok(gate())
   expect(gate().stdout).toContain("duplicate_tree")
   expect(read(file)).toBe(before)
@@ -296,15 +285,20 @@ test("twin epic rejects intersecting ownership and stale proof even after approv
       "checkpoint",
       ...flags,
       "--head-sha",
-      "abcdef1",
+      "a".repeat(40),
       "--proof-head-sha",
-      "abcdef1",
+      "a".repeat(40),
       "--review-verdict",
       "APPROVE",
+      "--wave-gate",
+      "pass",
     ),
   )
   ok(check())
-  ok(invoke("checkpoint", ...flags, "--head-sha", "abcdef2", "--review-verdict", "APPROVE"))
+  ok(invoke("checkpoint", ...flags, "--wave-gate", "skip"))
+  expect(check().status).toBe(1)
+  expect(invoke("checkpoint", ...flags, "--head-sha", "abcdef1").status).not.toBe(0)
+  ok(invoke("checkpoint", ...flags, "--head-sha", "b".repeat(40), "--review-verdict", "APPROVE"))
   expect(check().status).toBe(1)
   expect(invoke("checkpoint", ...flags, "--status", "merged").status).toBe(1)
 })
@@ -454,5 +448,290 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   expect(lock("--spec-dir", ".")).toMatchObject({
     status: 1,
     stderr: expect.stringContaining("Root.cfg dropped INVARIANT Alive"),
+  })
+})
+
+test("twin ship reconciles lost acknowledgments and honors revocation before send", (d) => {
+  const store = d + "/intent",
+    head = "a".repeat(40),
+    pr = "example/project#1"
+  const view: Observation = {
+    pr,
+    head,
+    tree: head,
+    checks: true,
+    review: "APPROVE",
+    unresolved: 0,
+    full_stop: false,
+    state: "open",
+  }
+  const grant = { pr, head, tree: head, merge: true, full_stop: false }
+  const authorize = (v: Observation) => readiness(v, grant, true)
+  const port = {
+    observe: () => view,
+    authorize,
+    send: () => {
+      atomic(d + "/effect", json(load(store)))
+      git(d, "invalid-command")
+    },
+  }
+  expect(() => reconcile(store, pr, port, true)).toThrow()
+  expect(load(d + "/effect")).toMatchObject({ head, state: "pending" })
+  const merged = () => ({ ...view, state: "merged" as const, merged_head: head })
+  expect(reconcile(store, pr, { ...port, observe: merged }, true)).toMatchObject({ state: "merged" })
+  for (const change of [{ head: "b".repeat(40) }, { full_stop: true }]) {
+    const file = store + Object.keys(change)[0]
+    const observe = () => (stat(file) ? { ...view, ...change } : view)
+    expect(reconcile(file, pr, { ...port, observe }, true)).toMatchObject({ state: "pending" })
+  }
+  expect(readiness(view, grant, true, true).ready).toBe(false)
+  const next = { ...view, head: "b".repeat(40), tree: "c".repeat(40) }
+  const sent: string[] = []
+  reconcile(
+    store + "head",
+    pr,
+    {
+      observe: (key) => ({ ...next, absent_key: key! }),
+      authorize: (v) => readiness(v, { ...grant, head: next.head, tree: next.tree }, true),
+      send: (intent) => sent.push(intent.head),
+    },
+    true,
+  )
+  expect(sent).toEqual([next.head])
+  atomic(d + "/grant", json(grant))
+  atomic(d + "/view", json(view))
+  const status = cli(d, "bin/jstack.mjs", ["ship", "status", "--pr", pr, "--grant=grant", "--snapshot=view"])
+  expect(status.status).toBe(1)
+  expect(parse(status.stdout)).toEqual({ ready: false, reasons: ["proof"] })
+})
+test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate", (d) => {
+  repo(d)
+  const ticket = d + "/ticket"
+  const goals = d + "/.jstack/goals.json"
+  atomic(goals, json({ core_solo: ["**/auth.ts"] }))
+  const writer = [...admission, "--profile=epic-code", "--pool=claude", "--allow-claude"]
+  atomic(d + "/policy", json({ claude: { max_active: 2 } }))
+  const claim = (glob: string, state = "writers") =>
+    cli(d, wave + ".mjs", [...writer, "--policy=policy", "--state", state, "--glob", glob])
+  ok(claim("docs/readme.md"))
+  ok(claim("tests/ui.test.ts"))
+  for (const path of ["src/auth.ts", "src/**"]) expect(claim(path).stdout).toContain("requires exclusive")
+  atomic(goals, json({ core_solo: ["src/{auth,core}/**", "src/[ab]/**", "lib/[[:upper:]]/**"] }))
+  ok(claim("src/[d-z]/**", "groups"))
+  ok(claim("src/{docs,ui}/**", "groups"))
+  for (const path of ["src/auth/**", "src/a/**", "src/[b-c]/**", "src/{ui,core}/**", "lib/[[:alpha:]]/**"])
+    expect(claim(path, "groups").stdout).toContain("requires exclusive")
+  atomic(goals, json({ core_solo: ["./src/core/**"] }))
+  const admit = [...writer, "--path", ".\\src\\core\\a", "--ticket-out", ticket]
+  expect(cli(d, wave + ".mts", admit, "", interruptPublish(d, ticket)).status).toBe(86)
+  ok(cli(d, wave + ".mts", admit))
+  const lease = load(ticket)
+  expect(load(d + "/ledger")).toMatchObject({ claude_starts: [{ lease_id: lease.lease_id }] })
+  expect(cli(d, wave + ".mts", [...admit, "--ticket-out", "other", "--path", "other"]).stdout).toContain(
+    "core_solo",
+  )
+  const base_sha = git(d, "rev-parse", "HEAD")
+  const make = (file: string, name: string) => {
+    atomic(d + "/" + file, "export const live=false\n")
+    git(d, "add", file)
+    const patch = git(d, "diff", "--cached") + "\n"
+    git(d, "restore", "--staged", file)
+    atomic(d + "/" + name + "/patch.diff", patch)
+    atomic(
+      d + "/" + name + "/result.json",
+      json({
+        id: name,
+        task_id: "t",
+        base_sha,
+        status: "solved",
+        cause: "flag",
+        hypothesis: "fix",
+        changed_paths: [file],
+        evidence: [],
+        invariants: [],
+        tradeoffs: [],
+        fails_if: [],
+        unknowns: [],
+        checks: [],
+        artifact_digest: sha("patch\0" + patch),
+      }),
+    )
+  }
+  make("app.mts", "a")
+  make("other.mts", "b")
+  const manifest = (argv: string[]) =>
+    atomic(
+      d + "/manifest",
+      json({
+        schema: "jstack.wave-manifest/1",
+        base_sha,
+        task_id: "t",
+        run_id: "r",
+        path_allowlist: ["*.mts"],
+        gate_ids: ["check"],
+        gates: { check: { argv } },
+      }),
+    )
+  manifest(["sh", "-c", "! test -f other.mts || grep -q true app.mts"])
+  const flags = ["--manifest", "manifest"]
+  const select = cli(d, wave + ".mjs", ["select", ...flags, "--candidates", "a", "b", "--disjoint"])
+  expect(parse(select.stdout)).toMatchObject({
+    action: "interaction_escalation",
+    passing_count: 2,
+    ok: false,
+  })
+  manifest(["sh", "-c", 'sed -i \'s/"fenced": false/"fenced": true/\' "$1"', "gate", d + "/ledger"])
+  const late = cli(d, wave + ".mts", [
+    "gate",
+    ...flags,
+    "--candidate=a",
+    "--lease-file",
+    ticket,
+    "--state=ledger",
+    "--now",
+    when,
+  ])
+  expect(late.stdout).toContain("lease not active in state ledger")
+})
+test("twin proof binds dirty inputs and rejects zero tests and invalid mutants", (d) => {
+  repo(d)
+  const proof = (...a: string[]) => cli(d, "bin/jstack.mjs", ["gate", "proof", ...a])
+  ok(proof("init", "--task", "sample", "--level", "L1", "--visibility", "public"))
+  expect(proof("run", "--label", "check", "--", "node", "--test").status).toBe(1)
+  expect(proof("verify").status).toBe(1)
+  ok(proof("run", "--label", "check", "--", "echo", "passed"))
+  const file = d + "/app.mts",
+    before = read(file)
+  atomic(file, "changed")
+  expect(proof("verify").stderr).toContain("stale tracked tree")
+  atomic(file, before)
+  const mutate = (to: string, ...cmd: string[]) =>
+    proof("mutation", "--file", "app.mts", "--find", "true", "--replace", to, "--", ...cmd)
+  expect(mutate("(", "node", "app.mts").stderr).toContain("syntax")
+  expect(mutate("false", "sh", "-c", "grep -q true app.mts || exit 2").status).not.toBe(0)
+  const dep = d + "/node_modules/dep"
+  atomic(dep, "intact")
+  const killed = mutate(
+    "false",
+    "sh",
+    "-c",
+    'echo changed >node_modules/dep; grep -q true app.mts || kill -KILL "$PPID"',
+  )
+  expect(read(dep)).toBe("intact")
+  expect(killed.signal).toBe("SIGKILL")
+  expect(read(file)).toBe(before)
+})
+it("complete runner reports count real executions and reject truncation", () => {
+  const reports = [
+    "TAP version 13\nok 1 - live\n1..1",
+    '<testsuite tests="1"><testcase/></testsuite>',
+    json({
+      success: true,
+      numFailedTests: 0,
+      numPassedTests: 1,
+      numTotalTests: 1,
+      numTotalTestSuites: 1,
+      testResults: [{ assertionResults: [{ status: "passed" }] }],
+    }),
+    ["start", "run", "pass", "pass"]
+      .map((Action, i) =>
+        JSON.stringify({ Action, Package: "pkg", Test: i === 1 || i === 2 ? "case" : undefined }),
+      )
+      .join("\n"),
+    ["suite", "test", "test", "suite"]
+      .map((type, i) => JSON.stringify({ type, name: "a", event: i < 2 ? "started" : "ok" }))
+      .join("\n"),
+  ]
+  for (const report of reports) {
+    expect(executed(report)).toBe(1)
+    expect(() => executed(report.trim().slice(0, -2))).toThrow()
+  }
+  for (const report of [
+    "# tests 0",
+    '<testsuites><testsuite tests="2"><testcase/></testsuite></testsuites>',
+    "ok 1 # SKIP\n1..1",
+    "<testsuite><testcase><skipped/></testcase></testsuite>",
+  ])
+    expect(() => executed(report)).toThrow()
+})
+it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
+  const test = (cand: string) =>
+    evaluate(
+      args("mode baseline candidate min-delta net-loc max-pairs", "", [
+        "--mode=stochastic",
+        "--baseline=[1,1,1,1,1]",
+        "--candidate",
+        cand,
+        "--min-delta=1",
+        "--net-loc=-1",
+        "--max-pairs=5",
+      ]),
+    )
+  expect(test("[0,0,1,1,1]")).toMatchObject({ ok: false })
+  expect(test("[1,1,1,1,1]")).toMatchObject({ outcome: "keep_simplicity" })
+  expect(test("[1,2,1,2,1]")).toMatchObject({ decision: "inconclusive" })
+})
+test("tracked debt permits one escape until its review date", (d) => {
+  repo(d)
+  const file = d + "/debt.md",
+    line = "export const value = 1 as " + "any\n"
+  atomic(d + "/app.mts", line)
+  atomic(file, "| app.mts | as " + "any | team | legacy API | 2030-01-01 |\n")
+  git(d, "add", "debt.md")
+  expect(debt(d, "debt.md", "2029-01-01").escapes).toBe(1)
+  expect(() => debt(d, "debt.md", "2030-01-01")).toThrow()
+  atomic(d + "/app.mts", line.repeat(2))
+  expect(() => debt(d, "debt.md", "2029-01-01")).toThrow()
+  const staged = () => cli(d, "bin/jstack-guard.mjs", ["check-git-hook", "pre-commit"])
+  ok(staged())
+  git(d, "add", "app.mts")
+  atomic(d + "/app.mts", line)
+  expect(staged().stderr).toContain("untracked escape")
+})
+test("blind grading excludes incomplete pairs and a guard receipt carries the denial", (d) => {
+  const run = (...args: string[]) => cli(d, "bin/jstack.mjs", ["eval", ...args, "--key", "key"])
+  atomic(d + "/cases", json(["one", "two"]))
+  ok(run("ab-prepare", "--cases", "cases", "--out", "arms"))
+  expect(read(d + "/arms")).not.toMatch(/control|variant/)
+  const rows = load<{ id: string; pair: string; arm: string }[]>(d + "/key")
+  atomic(
+    d + "/scores",
+    json(
+      rows
+        .filter((r) => r.pair === "one")
+        .map((r) => ({ id: r.id, outcome: r.arm === "variant" ? "pass" : "fail" })),
+    ),
+  )
+  for (const action of ["ab-grade", "ablate"])
+    expect(parse(ok(run(action, "--results", "scores")))).toMatchObject({
+      denominator: 4,
+      pairs: 1,
+      excluded_pairs: 1,
+      missing: 2,
+      wins: 1,
+    })
+  const receipt = cli(d, "bin/jstack.mjs", ["--json", "guard", "pre-tool"], "{")
+  expect(parse(receipt.stdout)).toMatchObject({ ok: false, exit_code: 1 })
+})
+test("paired command trials honor warmup and secondary limits", (d) => {
+  const cmd = (value: number) => JSON.stringify(["echo", JSON.stringify({ value, p95_ms: value })])
+  const run = cli(d, "bin/jstack.mjs", [
+    "gate",
+    "bench",
+    "--json",
+    "--baseline-command",
+    cmd(1),
+    "--candidate-command",
+    cmd(2),
+    "--rounds=2",
+    "--warmup=1",
+    "--max-p95-ms=1",
+    "--min-worthwhile-gain=0.5",
+  ])
+  expect(parse(run.stdout)).toMatchObject({
+    decision: "reject",
+    regressions: ["p95_ms"],
+    warmup: 1,
+    candidate: [2, 2, 2, 2],
   })
 })

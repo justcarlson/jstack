@@ -29,7 +29,7 @@ cd jstack
 ./install.sh --uninstall             # remove only what jstack installed
 ```
 
-The installer stages one rendered bundle (skills with your rig filled in, manifests, guard hooks and rules) under `~/.local/share/jstack/rendered/plugin`. Claude Code and Antigravity load that bundle as a native plugin. Codex and OpenCode have no plugin format here, so they get skill links.
+The installer stages one rendered bundle (skills with your rig filled in, manifests, guard hooks and rules) under `~/.local/share/jstack/rendered/plugin`. Claude Code and Antigravity load that bundle as a native plugin. The installer keeps skill links for Codex and OpenCode. Enable their [guard adapters](docs/runtime.md#client-hooks) separately.
 
 | Client | How it loads jstack | Detected by |
 | --- | --- | --- |
@@ -57,10 +57,10 @@ codex plugin add jstack@jstack
 
 ## Guard hooks
 
-The plugin ships two Node hooks. They speak both the Antigravity (camelCase) and Claude Code (snake_case) hook contracts, and fail open on any error. jstack is a pure plugin: skills, rules, hooks and Node scripts. There is no app, server, TUI or Bun workspace.
+Run `node bin/jstack.mjs doctor --json` to inspect the [standalone commands](docs/runtime.md). The guard runs in a separate Node process. It denies malformed requests, ambiguous privileged calls and failed worker reservations.
 
-- `hooks/pre-tool-guard.mjs` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.mjs verify`, `check-pr-body.mjs`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
-- `hooks/stop-proof-guard.mjs` blocks a stop on a feature branch when the packet lacks a verified stamp for the current head or the tracked tree has changed since verification. Run `proof-pack.mjs verify` again. It lets the stop through on `main` or `master`, with no pack, outside git, or when a Stop hook is already active.
+- `hooks/pre-tool-guard.mjs` runs before every tool call, including calls wrapped in `mcp_t3-code_tool_call`, `call_mcp_tool`, `call` and `execute`, and shell tools. It blocks ruleset and branch-protection edits, `gh auth token` and `--show-token`, pushes to `main` or `master`, Git verification bypasses, child merges and thread settlement, and Antigravity's native `schedule` tool (use T3 `schedule_task` or `watch_pull_request`). Merge an authorized PR in a repo you own with `gh pr merge --squash` once `ci-ok`, `proof-pack.mjs verify`, `check-pr-body.mjs`, clean Codex Review when active, and cross-family `sol-loop` on high-risk diffs pass. Reading or writing a file that only mentions a blocked command is fine.
+- `hooks/stop-proof-guard.mjs` blocks a stop on a feature branch when the packet lacks a verified stamp for the current head or the tracked tree has changed since verification. Run `proof-pack.mjs verify` again. A feature branch ahead of its base also needs a packet. Use `proof-pack.mjs note --status partial` or `--status blocked` for an unfinished handoff. Default branches, non-Git directories and repeated Stop hooks are exempt.
 
 For T3 delegates and subagents, the plugin denies the next tool after 300 allowed calls. Claude Code also stops tools after the third `PostCompact` event. Each child thread has its own counter under `$XDG_CACHE_HOME/jstack/worker-guard` (default `~/.cache/jstack/worker-guard`). The cache stores only event markers under a hashed thread ID. For clients without hooks, use the [swarm check](skills/swarm/references/orchestrator.md#wave-admission-leases-and-deterministic-gate-wavepy) with reported totals.
 

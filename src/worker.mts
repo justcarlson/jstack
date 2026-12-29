@@ -8,7 +8,7 @@ export const limit = (calls: number, compactions: number) =>
     : undefined
 export function reserve(worker: string, compact: boolean, env: NodeJS.ProcessEnv) {
   const cache = isAbsolute(env.XDG_CACHE_HOME ?? "") ? env.XDG_CACHE_HOME! : join(env.HOME ?? "", ".cache")
-  if (!isAbsolute(cache)) return
+  ensure(isAbsolute(cache), "missing worker cache")
   const dir = join(cache, "jstack/worker-guard"),
     path = join(dir, sha(worker))
   mkdir(dir)

@@ -156,6 +156,7 @@ run(() => {
       metrics,
       warnings,
       shell_game_detected: !!warnings.length,
+      problems: a.has("fail-on-shell-game") ? warnings : [],
     })
   else
     console.log(
@@ -173,7 +174,7 @@ run(() => {
     )
   return report(
     warnings.length && a.has("fail-on-shell-game")
-      ? { _tag: "Refuse", problems: [] }
+      ? { _tag: "Refuse", problems: warnings }
       : { _tag: "Pass", message: "" },
   )
 })

@@ -1,3 +1,4 @@
+import { intersectGlobs, normalizeGlob } from "../../../src/globs.mts"
 import { existsSync } from "node:fs"
 import { Match } from "effect"
 import {
@@ -45,44 +46,9 @@ type State = {
   created_at: string
   waves: Record<string, { tasks: Tasks }>
 }
-function normalize(raw: string) {
-  const path = raw.trim().replaceAll("\\", "/")
-  const parts = path.split("/").filter((p) => p && p !== ".")
-  ensure(
-    parts.length && !parts.includes("..") && !/^(\/|[a-z]:)/i.test(path),
-    "glob must be a non-empty relative path without '..'",
-  )
-  return parts.join("/")
-}
-// Search the product of two glob automata. A star can advance either input.
-function intersects(a: string[], b: string[], star: string, compatible: (x: string, y: string) => boolean) {
-  const seen = new Set<string>(),
-    pending = [[0, 0] as const] as (readonly [number, number])[]
-  while (pending.length) {
-    const [i, j] = pending.pop()!,
-      key = i + "," + j
-    if (seen.has(key)) continue
-    seen.add(key)
-    if (i === a.length && j === b.length) return true
-    const x = a[i],
-      y = b[j]
-    if (x === star) {
-      pending.push([i + 1, j])
-      if (y) pending.push([i, j + 1])
-    }
-    if (y === star) {
-      pending.push([i, j + 1])
-      if (x) pending.push([i + 1, j])
-    }
-    if (x && y && x !== star && y !== star && compatible(x, y)) pending.push([i + 1, j + 1])
-  }
-  return false
-}
 function overlap(a: string, b: string) {
-  const parts = (s: string) => (/[*?]/.test(s.split("/").at(-1)!) ? s.split("/") : [...s.split("/"), "**"])
-  return intersects(parts(a), parts(b), "**", (x, y) =>
-    intersects([...x], [...y], "*", (s, t) => s === t || s === "?" || t === "?"),
-  )
+  const pattern = (s: string) => (/[*?]/.test(s.split("/").at(-1)!) ? s : s + "/**")
+  return intersectGlobs(pattern(a), pattern(b))
 }
 function conflicts(globs: string[], others: Tasks) {
   return Object.entries(others).flatMap(([id, t]) =>
@@ -98,12 +64,12 @@ const fields =
 function ready(task: Task) {
   const problems: string[] = []
   if (task.status === "blocked") problems.push("status is blocked")
-  if (!task.head_sha) problems.push("no head_sha")
+  if (!/^[0-9a-f]{40}$/.test(task.head_sha)) problems.push("no head_sha")
   else if (task.proof_head_sha !== task.head_sha)
     problems.push("proof head " + (task.proof_head_sha || "unset") + " is not head " + task.head_sha)
   if (!["APPROVE", "SKIP_LOW_RISK"].includes(task.review_verdict))
     problems.push("review verdict is " + task.review_verdict)
-  if (task.wave_gate === "fail") problems.push("wave_gate is fail")
+  if (task.wave_gate !== "pass") problems.push("wave_gate must pass")
   return problems
 }
 function selfTest() {
@@ -112,7 +78,16 @@ function selfTest() {
     "scope check",
   )
   temporary((dir) => {
-    const invoke = (...argv: string[]) => proc([process.execPath, import.meta.filename, ...argv], dir)
+    const invoke = (...argv: string[]) =>
+      proc(
+        [
+          process.execPath,
+          import.meta.filename,
+          ...(/\/jstack\.m?ts$|\/jstack\.mjs$/.test(import.meta.filename) ? ["wave", "checkpoint"] : []),
+          ...argv,
+        ],
+        dir,
+      )
     ensure(!invoke("init", "--goal", "demo").status && !invoke("add-wave", "--wave", "w").status, "init")
     const flags = ["--wave", "w", "--task", "t"]
     ensure(!invoke("add-task", ...flags, "--title", "demo", "--glob", "src/**").status, "task")
@@ -125,16 +100,18 @@ function selfTest() {
         "checkpoint",
         ...flags,
         "--head-sha",
-        "abcdef1",
+        "a".repeat(40),
         "--proof-head-sha",
-        "abcdef1",
+        "a".repeat(40),
         "--review-verdict",
         "APPROVE",
+        "--wave-gate",
+        "pass",
       ).status && !invoke("check-ready", ...flags).status,
       "ready",
     )
     ensure(
-      !invoke("checkpoint", ...flags, "--head-sha", "abcdef2", "--review-verdict", "APPROVE").status &&
+      !invoke("checkpoint", ...flags, "--head-sha", "b".repeat(40), "--review-verdict", "APPROVE").status &&
         invoke("check-ready", ...flags).status === 1,
       "stale proof accepted",
     )
@@ -208,7 +185,7 @@ run(() => {
       ensure(tasks, "unknown wave " + wave)
       if (op === "add-task") {
         ensure(!Object.hasOwn(tasks, key), "task already exists")
-        const globs = [...new Set(a.all("glob").map(normalize))].sort()
+        const globs = [...new Set(a.all("glob").map(normalizeGlob))].sort()
         ensure(globs.length, "required: --glob", 2)
         const clash = conflicts(globs, tasks)
         ensure(!clash.length, clash.join("\n"))
@@ -248,7 +225,7 @@ run(() => {
         for (const field of fields.split(" "))
           if (a.has(field)) {
             const value = a.get(field)
-            ensure(!field.endsWith("sha") || !value || /^[0-9a-f]{7,64}$/.test(value), "invalid hex SHA")
+            ensure(!field.endsWith("sha") || /^[0-9a-f]{40}$/.test(value), "invalid hex SHA")
             Object.assign(task, { [field.replaceAll("-", "_")]: value })
           }
         if (task.status === "merged") ensure(!ready(task).length, "not ready: " + ready(task).join(", "))

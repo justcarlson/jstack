@@ -1,66 +1,64 @@
 ---- MODULE Wave ----
 EXTENDS Naturals
 CONSTANT Atomic
-VARIABLES leases, reserve, spent, pace, tripped, tree, tries, crashes
-vars == <<leases, reserve, spent, pace, tripped, tree, tries, crashes>>
-
+VARIABLES checked, leases, tickets, solo, spent, pace, tripped, nonce, pending, accepted, crashes, fenced
+vars == <<checked, leases, tickets, solo, spent, pace, tripped, nonce, pending, accepted, crashes, fenced>>
 Init ==
-    /\ leases = 0
-    /\ reserve = 0
-    /\ spent = 0
-    /\ pace = 0
-    /\ tripped = 0
-    /\ tree = 0
-    /\ tries = 0
-    /\ crashes = 0
+    /\ checked = 0 /\ leases = 0 /\ tickets = 0 /\ solo = 0 /\ spent = 0 /\ pace = 0
+    /\ tripped = 0 /\ nonce = 0 /\ pending = 0 /\ accepted = 0 /\ crashes = 0 /\ fenced = 0
 
-Admit ==
-    /\ tries < 3 /\ pace = 0 /\ tripped = 0 /\ (leases < 2 /\ IF Atomic THEN spent + reserve < 2 ELSE TRUE)
-    /\ leases' = leases + 1
-    /\ reserve' = reserve + 1
-    /\ pace' = 1
-    /\ tries' = tries + 1
-    /\ UNCHANGED <<spent, tripped, tree, crashes>>
+Admit(s) ==
+    /\ nonce < 3 /\ pace = 0 /\ tripped = 0 /\ solo = 0 /\ (s = 0 \/ leases = 0)
+    /\ leases < 2 /\ IF Atomic THEN spent + leases + fenced < 2 ELSE TRUE
+    /\ leases' = leases + 1 /\ tickets' = tickets + 1 /\ solo' = s
+    /\ pace' = 1 /\ nonce' = nonce + 1
+    /\ UNCHANGED <<checked, spent, tripped, pending, accepted, crashes, fenced>>
 
 Tick ==
-    /\ pace = 1
-    /\ pace' = 0
-    /\ UNCHANGED <<leases, reserve, spent, tripped, tree, tries, crashes>>
+    /\ pace = 1 /\ pace' = 0
+    /\ UNCHANGED <<checked, leases, tickets, solo, spent, tripped, nonce, pending, accepted, crashes, fenced>>
 
 Close ==
-    /\ leases > 0
-    /\ leases' = leases - 1
+    /\ leases > 0 /\ leases' = leases - 1 /\ tickets' = tickets - 1 /\ solo' = 0
     /\ spent' = spent + 1
-    /\ reserve' = reserve - 1
-    /\ UNCHANGED <<pace, tripped, tree, tries, crashes>>
+    /\ UNCHANGED <<checked, pace, tripped, nonce, pending, accepted, crashes, fenced>>
 
 Trip ==
-    /\ leases > 0 /\ tripped = 0
-    /\ tripped' = 1
-    /\ UNCHANGED <<leases, reserve, spent, pace, tree, tries, crashes>>
+    /\ leases > 0 /\ tripped = 0 /\ tripped' = 1
+    /\ UNCHANGED <<checked, leases, tickets, solo, spent, pace, nonce, pending, accepted, crashes, fenced>>
+
+Start ==
+    /\ leases = 1 /\ pending = 0 /\ pending' = nonce
+    /\ UNCHANGED <<checked, leases, tickets, solo, spent, pace, tripped, nonce, accepted, crashes, fenced>>
 
 Gate ==
-    /\ leases = 1 /\ tree = 0
-    /\ tree' = 1
-    /\ UNCHANGED <<leases, reserve, spent, pace, tripped, tries, crashes>>
+    /\ pending > 0 /\ accepted = 0
+    /\ checked' = IF leases = 1 THEN nonce ELSE 0
+    /\ accepted' = IF pending = nonce /\ leases = 1 THEN 1 ELSE 2
+    /\ UNCHANGED <<leases, tickets, solo, spent, pace, tripped, nonce, pending, crashes, fenced>>
 
 Expire ==
-    /\ crashes = 1 /\ leases > 0
-    /\ leases' = leases - 1
-    /\ spent' = spent + 1
-    /\ reserve' = reserve - 1
-    /\ UNCHANGED <<pace, tripped, tree, tries, crashes>>
+    /\ leases = 1 /\ fenced = 0
+    /\ leases' = 0 /\ tickets' = 0 /\ solo' = 0 /\ fenced' = 1
+    /\ UNCHANGED <<checked, spent, pace, tripped, nonce, pending, accepted, crashes>>
+
+Reconcile ==
+    /\ fenced = 1 /\ fenced' = 0 /\ spent' = spent + 1
+    /\ UNCHANGED <<checked, leases, tickets, solo, pace, tripped, nonce, pending, accepted, crashes>>
 
 Crash ==
-    /\ leases > 0 /\ crashes = 0
-    /\ crashes' = 1
-    /\ UNCHANGED <<leases, reserve, spent, pace, tripped, tree, tries>>
+    /\ leases > 0 /\ crashes = 0 /\ crashes' = 1
+    /\ UNCHANGED <<checked, leases, tickets, solo, spent, pace, tripped, nonce, pending, accepted, fenced>>
 
-Next == Admit \/ Tick \/ Close \/ Trip \/ Gate \/ Expire \/ Crash
+Next == Admit(0) \/ Admit(1) \/ Tick \/ Close \/ Trip \/ Start \/ Gate \/ Expire \/ Reconcile \/ Crash
 Spec == Init /\ [][Next]_vars
 LiveSpec == Spec /\ WF_vars(Next)
-Settled == <> (leases = 0 /\ (tries = 2 \/ tripped = 1))
+Settled == <> (leases = 0 /\ fenced = 0 /\ (nonce = 2 \/ tripped = 1))
 
-\* No request may reuse a committed unit, even during the next pace window.
-BoundedAdmission == leases <= 2 /\ spent + reserve <= 2 /\ leases = reserve
+\* Each admission commits its retrievable ticket with its charge.
+BoundedAdmission == leases <= 2 /\ spent + leases + fenced <= 2 /\ leases = tickets
+IdempotentRetrieve == tickets + spent + fenced = nonce
+CoreSoloMutualExclusion == solo = 1 => leases = 1
+\* Once reconciled the decision cannot change, even on later expiry.
+LiveNonceAcceptance == accepted = 1 => checked = pending
 ====

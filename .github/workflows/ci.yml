@@ -71,6 +71,9 @@ jobs:
           node skills/epic/scripts/epic-state.mjs self-test
           node skills/swarm/scripts/wave.mjs self-test
           node skills/jstack-setup/scripts/jstack-rig.mjs self-test
+          node bin/jstack.mjs self-test
+          node bin/jstack-guard.mjs self-test
+          node bin/jstack.mjs gate debt
           node evals/run_hook_evals.mjs --self-test
           node evals/run_epic_evals.mjs --self-test
           node evals/run_hill_climb_evals.mjs --self-test
