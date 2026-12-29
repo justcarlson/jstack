@@ -274,11 +274,11 @@ try {
   commit()
   const script = join(tmp, "sol-loop", ".codex/skills/prove/scripts/review-context/review-brief.mjs")
   const solRun = runners.get("sol-loop")!
-  const parseSubprocess = (text: string, ...extra: string[]) =>
+  const parseSubprocess = (entry: string[], text: string, ...extra: string[]) =>
     spawnSync(
       process.execPath,
       [
-        script,
+        ...entry,
         "--parse-review",
         "--review-file",
         "-",
@@ -317,11 +317,22 @@ try {
         ledger,
     })
   // Real subprocess CLI smoke for --parse-review stdin/stdout.
-  const clean = parseSubprocess("All good.\nVERDICT: APPROVE\n")
+  const approval = "All good.\nVERDICT: APPROVE\n"
+  const clean = parseSubprocess([script], approval)
+  for (const ext of ["mts", "mjs"]) {
+    const entry = [join(origCwd, "bin/jstack." + ext), "ship", "review"]
+    const valid = parseSubprocess(entry, approval)
+    assert.equal(valid.status, 0, valid.stderr)
+    assert.equal(valid.stdout, clean.stdout)
+    const invalid = spawnSync(process.execPath, [...entry, "--parse-review"], { cwd: repo, encoding: "utf8" })
+    assert.equal(invalid.status, 1)
+    assert.match(invalid.stderr, /^Provide --review-file .*\n$/)
+  }
   assert.equal(clean.status, 0, clean.stderr)
   assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/)
   assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout)
   const found = parseSubprocess(
+    [script],
     "S1 [should] src/app.py:12, claim a | b, fix, repro: pytest -k x -> fail\nVERDICT: CHANGES\n",
     "--decision",
     "S1=Accepted:fixed a | b in abc1234",

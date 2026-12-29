@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { join } from "node:path"
-import { args, atomic, ensure, exec, json, load, output, parse, sha, stat } from "./cli.mts"
+import { args, atomic, attempt, ensure, exec, json, load, output, parse, sha, stat } from "./cli.mts"
 import { locked } from "./lock.mts"
 import { treeHash } from "./tree.mts"
 
@@ -91,7 +91,7 @@ export function reconcile(store: string, pr: string, port: Port, submit = false)
     })
     const fresh = read(intent.key)
     if (
-      (prior && fresh.absent_key !== prior.key) ||
+      (prior && fresh.absent_key !== intent.key) ||
       fresh.head !== head ||
       fresh.tree !== tree ||
       !port.authorize(fresh).ready
@@ -132,9 +132,9 @@ export function ship(action: string) {
           "expected private owner grant",
         )
         const grant = load<Grant>(file)
-        const proof = load(join(repo, ".proof/pack.json"))
+        const proof = attempt(() => load(join(repo, ".proof/pack.json")))
         const valid =
-          proof.schema === "jstack.proof/1" &&
+          proof?.schema === "jstack.proof/1" &&
           proof.head_sha === view.head &&
           proof.verified_head_sha === view.head &&
           exec(["git", "rev-parse", "HEAD"], repo) === view.head &&

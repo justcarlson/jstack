@@ -15,13 +15,14 @@ export function scratchMutation<T extends Run>(
   return temporary((dir) => {
     const root = join(dir, "tree")
     ensure(!dir.startsWith(repo + "/"), "mutation scratch must be outside repo")
+    // Package managers can rewrite the dependency tree even during a test run.
+    const copy = { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE }
     fs.cpSync(repo, root, {
-      recursive: true,
-      verbatimSymlinks: true,
+      ...copy,
       filter: (path) => ![".git", "node_modules", ".proof"].includes(relative(repo, path).split("/")[0]!),
     })
     const deps = join(repo, "node_modules")
-    if (stat(deps)) fs.symlinkSync(deps, join(root, "node_modules"), "dir")
+    if (stat(deps)) fs.cpSync(fs.realpathSync(deps), join(root, "node_modules"), copy)
     const target = resolve(root, rel)
     ensure(target.startsWith(root + "/") && fs.realpathSync(target) === target, "unsafe mutation target")
     const mode = fs.statSync(target).mode,

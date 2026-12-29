@@ -82,7 +82,10 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
   }
   if (group === "ship") {
     if (action === "pr-body") return import("../skills/pr/scripts/check-pr-body.mts")
-    if (action === "review") return import("../skills/prove/scripts/review-context/review-brief.mts")
+    if (action === "review") {
+      const { runCli, writeResult } = await import("../skills/prove/scripts/review-context/review-brief.mts")
+      return writeResult(runCli(process.argv.slice(2)))
+    }
     if (action === "wait") {
       const directive = captain.wait(argv[0] ?? "", process.env)
       if (directive.tool === "watch_pull_request") {

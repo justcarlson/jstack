@@ -13,6 +13,13 @@ const skip = new Set(".git node_modules vendor .proof dist build __pycache__ .ve
 const source = /\.(py|sh|bash|js|mjs|cjs|ts|mts|cts|tsx|jsx|go|rs|rb|java|kt|swift|c|cc|cpp|h|lua)$/
 export const tests = /(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$/
 const anchor = String.raw`(?:\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(\)|["'](?:\.?\/)?(?:skills|src|lib|scripts|\.github)\/)`
+// Bind the empty body to the test argument, never a later callback in the file.
+const title = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|[\w$.]+)/
+const options = /(?:\{[^{}]*\}|[\w$.]+)/
+const callback = /(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\s*[\w$]*\s*\([^()]*\))\s*\{\s*\}/
+const emptyCallback = String.raw`\b(?:it|test|specify)\s*\(\s*(?:${title.source}\s*,\s*)?(?:${options.source}\s*,\s*)?${callback.source}(?=\s*[,)])`
+const emptyNative =
+  /\bfunc Test\w*\([^)]*\)\s*\{\s*\}|(?:\bfn test\w*|#\[test\]\s*fn \w+)\([^)]*\)\s*\{\s*\}|\bdef test\w*\([^)]*\)\s*:\s*(?:pass|\.\.\.)(?:\s|$)/
 export const banned = {
   source_read: new RegExp(
     String.raw`\b[A-Z][A-Z0-9_]{1,}\.read_text\(|${anchor}[^\n]*?\.read_text\(|\breadFileSync\([^)\n]*${anchor}`,
@@ -20,8 +27,7 @@ export const banned = {
   minimum_floor: /--minimum(?:[ =]+|\s*["']\s*,\s*["'])\d+/,
   disabled_test:
     /\.(?:skip|only)\b|\b(?:xit|xdescribe|xtest|unittest\.skip\w*|t\.Skip\w*)\b|@pytest\.mark\.skip\w*\b|#\[ignore\b/,
-  empty_test:
-    /\b(?:it|test|specify)\s*\([^\n]*?(?:=>|function\s*\([^)]*\))\s*\{\s*\}|\bfunc Test\w*\([^)]*\)\s*\{\s*\}|(?:\bfn test\w*|#\[test\]\s*fn \w+)\([^)]*\)\s*\{\s*\}|\bdef test\w*\([^)]*\)\s*:\s*(?:pass|\.\.\.)(?:\s|$)/,
+  empty_test: new RegExp(emptyCallback + "|" + emptyNative.source),
   mock_count_only: /\bassert_called_once\(\)|\.toHaveBeenCalledTimes\(/,
 }
 function walk(base: string, prefix = ""): string[] {

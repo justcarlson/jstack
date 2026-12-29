@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
+const unified = basename(import.meta.filename).startsWith("jstack.")
 const digest = (s: string) => createHash("sha256").update(s).digest("hex")
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).trimEnd()
@@ -163,12 +164,7 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
   if (!allowPendingProof) {
     if (pack.head_sha !== head) fail("Stale proof packet.")
     const verifier = fileURLToPath(
-      new URL(
-        basename(import.meta.filename).startsWith("jstack.")
-          ? "../skills/prove/scripts/proof-pack.mjs"
-          : "../proof-pack.mjs",
-        import.meta.url,
-      ),
+      new URL(unified ? "../skills/prove/scripts/proof-pack.mjs" : "../proof-pack.mjs", import.meta.url),
     )
     execFileSync(process.execPath, [verifier, "verify", "--dir", dir], { stdio: "pipe" })
   }
@@ -212,9 +208,7 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
 function rules(mode: string, allowPendingProof = false) {
   const bar = fileURLToPath(
     new URL(
-      basename(import.meta.filename).startsWith("jstack.")
-        ? "../skills/prove/references/test-bar.md"
-        : "../../references/test-bar.md",
+      unified ? "../skills/prove/references/test-bar.md" : "../../references/test-bar.md",
       import.meta.url,
     ),
   )
@@ -638,9 +632,9 @@ export function runCli(
   }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const res = runCli(process.argv.slice(2))
+export function writeResult(res: ReturnType<typeof runCli>) {
   if (res.stdout) process.stdout.write(res.stdout)
   if (res.stderr) process.stderr.write(res.stderr)
   process.exitCode = res.status
 }
+if (!unified && import.meta.main) writeResult(runCli(process.argv.slice(2)))

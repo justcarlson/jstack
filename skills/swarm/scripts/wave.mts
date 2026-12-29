@@ -1,7 +1,8 @@
+import { intersectGlobs, normalizeGlob } from "../../../src/globs.mts"
 import { Effect, Result, Match } from "effect"
 import { homedir } from "node:os"
 import { randomBytes } from "node:crypto"
-import { join, resolve, matchesGlob } from "node:path"
+import { join, resolve } from "node:path"
 import {
   args,
   atomic,
@@ -176,20 +177,12 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
     const goals = join(a.get("repo", "."), ".jstack/goals.json")
     const solo = stat(goals) ? (load(goals).core_solo ?? []) : []
     ensure(Array.isArray(solo) && solo.every((p) => typeof p === "string" && p), "invalid core_solo")
-    const paths = [...a.all("path"), ...a.all("glob")]
+    const paths = [...a.all("path"), ...a.all("glob")].map(normalizeGlob)
     const core_solo =
       kind === "writer" &&
-      solo.some(
-        (pattern) =>
-          !paths.length ||
-          paths.some(
-            (path) =>
-              matchesGlob(path, pattern) ||
-              matchesGlob(pattern, path) ||
-              path.split(/[*?[]/)[0]!.startsWith(pattern.split(/[*?[]/)[0]!) ||
-              pattern.split(/[*?[]/)[0]!.startsWith(path.split(/[*?[]/)[0]!),
-          ),
-      )
+      solo
+        .map(normalizeGlob)
+        .some((pattern) => !paths.length || paths.some((path) => intersectGlobs(path, pattern)))
     const target = { providerInstanceId: a.need("provider"), model: a.need("model"), options }
     const price =
         pool === "metered" || a.has("cold-reserve-usd") ? reserve(a, p.metered, max_requests) : null,

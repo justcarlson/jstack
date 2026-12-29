@@ -1,3 +1,4 @@
+import { intersectGlobs, normalizeGlob } from "../../../src/globs.mts"
 import { existsSync } from "node:fs"
 import { Match } from "effect"
 import {
@@ -45,44 +46,9 @@ type State = {
   created_at: string
   waves: Record<string, { tasks: Tasks }>
 }
-function normalize(raw: string) {
-  const path = raw.trim().replaceAll("\\", "/")
-  const parts = path.split("/").filter((p) => p && p !== ".")
-  ensure(
-    parts.length && !parts.includes("..") && !/^(\/|[a-z]:)/i.test(path),
-    "glob must be a non-empty relative path without '..'",
-  )
-  return parts.join("/")
-}
-// Search the product of two glob automata. A star can advance either input.
-function intersects(a: string[], b: string[], star: string, compatible: (x: string, y: string) => boolean) {
-  const seen = new Set<string>(),
-    pending = [[0, 0] as const] as (readonly [number, number])[]
-  while (pending.length) {
-    const [i, j] = pending.pop()!,
-      key = i + "," + j
-    if (seen.has(key)) continue
-    seen.add(key)
-    if (i === a.length && j === b.length) return true
-    const x = a[i],
-      y = b[j]
-    if (x === star) {
-      pending.push([i + 1, j])
-      if (y) pending.push([i, j + 1])
-    }
-    if (y === star) {
-      pending.push([i, j + 1])
-      if (x) pending.push([i + 1, j])
-    }
-    if (x && y && x !== star && y !== star && compatible(x, y)) pending.push([i + 1, j + 1])
-  }
-  return false
-}
 function overlap(a: string, b: string) {
-  const parts = (s: string) => (/[*?]/.test(s.split("/").at(-1)!) ? s.split("/") : [...s.split("/"), "**"])
-  return intersects(parts(a), parts(b), "**", (x, y) =>
-    intersects([...x], [...y], "*", (s, t) => s === t || s === "?" || t === "?"),
-  )
+  const pattern = (s: string) => (/[*?]/.test(s.split("/").at(-1)!) ? s : s + "/**")
+  return intersectGlobs(pattern(a), pattern(b))
 }
 function conflicts(globs: string[], others: Tasks) {
   return Object.entries(others).flatMap(([id, t]) =>
@@ -219,7 +185,7 @@ run(() => {
       ensure(tasks, "unknown wave " + wave)
       if (op === "add-task") {
         ensure(!Object.hasOwn(tasks, key), "task already exists")
-        const globs = [...new Set(a.all("glob").map(normalize))].sort()
+        const globs = [...new Set(a.all("glob").map(normalizeGlob))].sort()
         ensure(globs.length, "required: --glob", 2)
         const clash = conflicts(globs, tasks)
         ensure(!clash.length, clash.join("\n"))

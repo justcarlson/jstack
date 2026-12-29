@@ -32,7 +32,8 @@ import { parse as program } from "acorn"
 import { Predicate } from "effect"
 const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
 const childMerge = "Delegated children cannot merge pull requests."
-const privileged = /(?:t3thread(?:organize|launch|group)|watchpullrequest|delegatetask|pullrequestmerge)$/
+const privileged =
+  /(?:t3thread(?:organize|launch|group)|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
 export const isChild = (id: string) => /^thread:(delegated-task|subagent):/.test(decoded(id))
 import {
   attempt,
@@ -273,7 +274,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     const key = tail(id),
       v = flat(params),
       action = str(v.action).trim().toLowerCase()
-    if (child && key.endsWith("pullrequestmerge")) return childMerge
+    if (child && (key.endsWith("pullrequestmerge") || key.endsWith("mergepullrequest"))) return childMerge
     if (
       privileged.test(key) &&
       !Predicate.isObject(typeof params === "string" ? attempt(() => parse(params)) : params)
@@ -357,7 +358,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       }
     }
     if (
-      /t3_?thread|watch_?pull_?request|delegate_?task|pull_?request_?merge|\btools\s*(?:\?\.|\[|\.)/i.test(
+      /t3_?thread|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request|\btools\s*(?:\?\.|\[|\.)/i.test(
         text,
       )
     ) {
@@ -469,7 +470,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
   }
   function command(words: string[], depth: number, stdin: string[]): Reason {
-    if (depth > 12) return unknownTarget
+    if (depth > 12 || words[0]?.includes("\u0001")) return unknownTarget
     let cmd = basename(words[0] ?? ""),
       args = words.slice(1)
     if (!cmd) return
