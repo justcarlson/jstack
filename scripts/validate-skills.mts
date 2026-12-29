@@ -153,7 +153,7 @@ function validate(root: string, write: boolean) {
       totals[k === "description_bytes" ? "total_description_bytes" : "total_body_bytes"] += size[k]
       if (size[k] > caps[k]) errors.push(name + "." + k + " exceeds cap")
     }
-  if (totals.total_description_bytes > 1500 || totals.rules_bytes > 1566)
+  if (totals.total_description_bytes > 1500 || totals.rules_bytes > 1416)
     errors.push("discovery or rules hard limit exceeded")
   const budgetPath = p("size-budget.json")
   if (!write) {
