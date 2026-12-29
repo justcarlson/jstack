@@ -470,7 +470,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
   }
   function command(words: string[], depth: number, stdin: string[]): Reason {
-    if (depth > 12 || words[0]?.includes("\u0001")) return unknownTarget
+    if (depth > 12) return unknownTarget
     let cmd = basename(words[0] ?? ""),
       args = words.slice(1)
     if (!cmd) return
@@ -481,6 +481,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       if (cmd === "function" || (cmd === "coproc" && args[1] === "{")) args.shift()
       return command(args, depth, stdin)
     }
+    if (words[0]?.includes("\u0001")) return unknownTarget
     if (has(cmd, "env command exec sudo nohup time nice builtin doas timeout stdbuf xargs")) {
       while (args.length && /^(-|[a-z_]\w*=)/i.test(args[0]!)) {
         if (

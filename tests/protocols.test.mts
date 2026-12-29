@@ -511,11 +511,16 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   atomic(goals, json({ core_solo: ["**/auth.ts"] }))
   const writer = [...admission, "--profile=epic-code", "--pool=claude", "--allow-claude"]
   atomic(d + "/policy", json({ claude: { max_active: 2 } }))
-  const claim = (glob: string) =>
-    cli(d, wave + ".mjs", [...writer, "--policy=policy", "--state=writers", "--glob", glob])
+  const claim = (glob: string, state = "writers") =>
+    cli(d, wave + ".mjs", [...writer, "--policy=policy", "--state", state, "--glob", glob])
   ok(claim("docs/readme.md"))
   ok(claim("tests/ui.test.ts"))
   for (const path of ["src/auth.ts", "src/**"]) expect(claim(path).stdout).toContain("requires exclusive")
+  atomic(goals, json({ core_solo: ["src/{auth,core}/**", "src/[ab]/**", "lib/[[:upper:]]/**"] }))
+  ok(claim("src/[d-z]/**", "groups"))
+  ok(claim("src/{docs,ui}/**", "groups"))
+  for (const path of ["src/auth/**", "src/a/**", "src/[b-c]/**", "src/{ui,core}/**", "lib/[[:alpha:]]/**"])
+    expect(claim(path, "groups").stdout).toContain("requires exclusive")
   atomic(goals, json({ core_solo: ["./src/core/**"] }))
   const admit = [...writer, "--path", ".\\src\\core\\a", "--ticket-out", ticket]
   expect(cli(d, wave + ".mts", admit, "", interruptPublish(d, ticket)).status).toBe(86)
@@ -579,12 +584,10 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const late = cli(d, wave + ".mts", [
     "gate",
     ...flags,
-    "--candidate",
-    "a",
+    "--candidate=a",
     "--lease-file",
     ticket,
-    "--state",
-    "ledger",
+    "--state=ledger",
     "--now",
     when,
   ])
