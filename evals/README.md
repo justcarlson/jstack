@@ -108,3 +108,15 @@ A scenario may add `mock_results` (a rule can pin `nth`) and `cases` for variant
 ## Hook evals
 
 `node evals/run_hook_evals.mjs --self-test` runs the real `hooks/pre-tool-guard.mjs` and `hooks/stop-proof-guard.mjs` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call (ruleset edits, `gh auth token`, pushes to `main`, native `schedule`) is denied, that PR merges are allowed, that look-alike calls are allowed, and that both contracts agree. Requires Node 24.22+.
+
+## Dispatch and hook regression checks
+
+Run `node evals/run_dispatch_evals.mts` after the frozen install. The required `ci-ok` job runs it offline. It grades synthetic planner evidence separately from policy decisions. No model, account or MCP operation is involved.
+
+The replay sends pin, group and a denied self-settle through Antigravity and Claude Code launchers, the native Codex guard and OpenCode's registered callbacks. It repeats the calls across Claude and Codex PostCompact and OpenCode compaction. Antigravity has only a transcript checkpoint. The replay also covers Claude's direct tools and the Codex and OpenCode JavaScript forms.
+
+To grade local evidence, run `node evals/dispatch.mts session.jsonl [another-session.jsonl ...]`. Supply one sanitized session per file. Keep only ordered `PLANNER_RESPONSE`, `GENERIC` and `CHECKPOINT` rows with original numeric `step_index` and `DONE` or `ERROR` status. Use synthetic identifiers consistently. Preserve model, nested tool calls, error codes or diagnostic text, and receipt JSON in `content`. See [the synthetic inputs](run_dispatch_evals.mts). The command prints only a verdict and counts.
+
+- **0 PASS** requires a Gemini 4 Neon High self-pin and group with ID, name and Lucide icon on each side of a completed checkpoint in one session. Both adjacent results must have distinct integer sequences. Receipt order can vary.
+- **1 FAIL** records planner errors including numeric and text HTTP 400, rejected tool results or extra quotes on required schema keys. Later successes cannot clear a failure.
+- **2 INCONCLUSIVE** covers missing trials, malformed input and incomplete receipts. A checkpoint alone cannot prove live compaction.

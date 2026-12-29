@@ -397,6 +397,16 @@
         }
       }
     ],
+    "tool_call-summary": [
+      "mcp_t3-code_tool_call",
+      {
+        "name": "t3_thread_organize",
+        "arguments": {
+          "args": "REPLACE"
+        },
+        "toolSummary": "Pin the example thread"
+      }
+    ],
     "tool_call-str": [
       "mcp_t3-code_tool_call",
       {
