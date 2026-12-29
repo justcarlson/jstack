@@ -476,7 +476,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (!cmd) return
     if (
       /^[A-Za-z_]\w*=/.test(words[0]!) ||
-      has(cmd, "if then elif else fi do done while until { } ! function coproc")
+      has(words[0]!, "if then elif else fi do done while until { } ! function coproc")
     ) {
       if (cmd === "function" || (cmd === "coproc" && args[1] === "{")) args.shift()
       return command(args, depth, stdin)

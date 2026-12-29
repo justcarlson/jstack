@@ -16,6 +16,7 @@
   {"id": "deny-computed-assignment-name", "tool": "Bash", "args": {"command": "$(echo FOO)=bar echo ok"}, "expect": "deny"},
   {"id": "deny-env-computed-command", "tool": "Bash", "args": {"command": "env $(echo git) push origin main"}, "expect": "deny"},
   {"id": "deny-substitution-commit", "tool": "Bash", "args": {"command": "$(echo git) commit -n"}, "expect": "deny"},
+  {"id": "deny-substitution-keyword-suffix", "tool": "Bash", "args": {"command": "$(printf \"git commit -n -m \")/if"}, "expect": "deny"},
   {"id": "deny-substitution-push", "tool": "Bash", "args": {"command": "$(echo git) push origin main"}, "expect": "deny"},
   {"id": "deny-substitution-gh", "tool": "Bash", "args": {"command": "$(echo gh) auth token"}, "expect": "deny"},
   {"id": "deny-substitution-admin", "tool": "Bash", "args": {"command": "$(echo gh pr merge 12 --admin)"}, "expect": "deny"},
