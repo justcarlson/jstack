@@ -13,8 +13,7 @@ const CHILD_SETTLE_REASON = "Delegated children cannot settle or archive threads
 const ADMIN_MERGE_REASON =
   "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
 const UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
-const CHILD_WATCH_REASON =
-  "Delegated children may not call watch_pull_request; use skills/babysit-pr/scripts/pr-wait instead."
+const CHILD_WATCH_REASON = "Delegated children may not call watch_pull_request; use jstack ship wait instead."
 const WORKTREE_BASE_REF_REASON = "Worktree t3_thread_launch requires a non-empty workspaceStrategy.baseRef."
 const CODEX_MODEL_REASON =
   "Codex may target only OpenAI models (gpt-*, o1*, o3*, o4*, codex-*). Non-OpenAI models on codex bypass metered routing guards."

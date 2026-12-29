@@ -1,17 +1,17 @@
-# Installer JSON API v1
+# Installer JSON API v1 and v2
 
 Use Node 24.22 or later. Call the checkout's `scripts/install.mjs` from any directory. The installer and all installed commands run without a package manager. Existing integrations that imported the Python installer should switch to this process boundary.
 
 ```sh
 node scripts/install.mjs --json-api meta --home "$HOME" --rig "$rig" --render-dir "$render"
-node scripts/install.mjs plan --json --home "$HOME" --client codex --only prove
-node scripts/install.mjs render --json --rig "$rig" --only prove --no-deps
+node scripts/install.mjs plan --json --home "$HOME" --client codex --only project-goals
+node scripts/install.mjs render --json --rig "$rig" --only project-goals --no-deps
 node scripts/install.mjs apply --json --client antigravity
 node scripts/install.mjs check --json --client antigravity
 node scripts/install.mjs reconcile --json --client antigravity
 ```
 
-Pass either `--json-api OP` or `OP --json`. Stdout carries one UTF-8 JSON object. First match `schema` to `"jstack.install/1"`, then read `code`. Allow new fields in this version. Never parse human-readable lines to infer ownership. Treat replies as local data because they can include home paths, the validated rig and rendered instructions.
+Pass either `--json-api OP` or `OP --json`. Stdout carries one UTF-8 JSON object. Default replies keep `jstack.install/1`. Pass `--schema jstack.install/2` for the same operations with absolute `runtime.cli` and `runtime.guard` paths. Match `schema` and `operation`, then read `code`. Allow new fields in this version. Never parse human-readable lines to infer ownership. Treat replies as local data because they can include home paths, the validated rig and rendered instructions.
 
 | Operation | Effect |
 | --- | --- |

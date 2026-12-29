@@ -7,8 +7,8 @@ Apply when: you write, review or keep a permanent test.
 - A refactor that keeps behavior must keep the test green.
 - Keep one-time proof in the packet, not in the test suite.
 
-Check: `prove`'s `references/test-bar.md` and
-`proof-pack.mjs verify --check-test-bar <base>`.
+Check: `project-goals/references/test-bar.md` and
+`jstack gate proof verify --check-test-bar <base>`.
 
 Counter-signal: a timing, ordering or locking contract. There the steps are
 the behavior.

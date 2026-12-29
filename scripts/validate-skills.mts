@@ -17,7 +17,7 @@ import {
   stat,
   str,
 } from "../src/cli.mts"
-import { canonical, invariants } from "../src/contracts.mts"
+import { canonical, invariants, headings, rigSlots } from "../src/contracts.mts"
 import { DEPS } from "../src/deps.mts"
 const caps = { description_bytes: 250, body_bytes: 6144 }
 type Sizes = Record<string, typeof caps>
@@ -58,6 +58,8 @@ function validate(root: string, write: boolean) {
     ci = text(".github/workflows/ci.yml"),
     rules = text("rules/AGENTS.md")
   const names = list(p("skills")).filter((n) => stat(p("skills/" + n))?.isDirectory())
+  if (names.join() !== Object.keys(DEPS).sort().join()) errors.push("expected the seven public skills")
+  const routes: Record<string, number> = {}
   let total_reference_bytes = 0
   function walk(rel: string): string[] {
     return list(p(rel)).flatMap((name) => {
@@ -86,9 +88,17 @@ function validate(root: string, write: boolean) {
     if (!desc.trim()) errors.push(file + ": description must be non-empty")
     if (!README.includes("`" + name + "`")) errors.push("README.md: missing " + name)
     slots(file, body, errors)
+    const expectedSlot = rigSlots[name]
+    const keys = [...body.matchAll(/<!-- jstack:slot:([\w-]+) -->/g)].map((m) => m[1])
+    if (keys.join() !== (expectedSlot ?? "")) errors.push(file + ": unexpected or missing rig slot")
+    if (name !== "omarchy-dev" && (!body.includes("npx skills add") || !body.includes("./install.sh")))
+      errors.push(file + ": missing runtime setup note")
     const files = walk(dir),
       docs = files.filter((f) => f.endsWith(".md")),
       md = docs.map(text).join("\n")
+    routes[name] = docs.reduce((sum, f) => sum + Buffer.byteLength(text(f)), 0)
+    if (name === "principles" && docs.filter((f) => f.includes("/references/")).length !== 14)
+      errors.push("expected fourteen principle cards")
     const roots = [name, ...(DEPS[name] ?? [])].map((n) => p("skills/" + n))
     for (const f of docs) {
       const raw = text(f),
@@ -122,15 +132,9 @@ function validate(root: string, write: boolean) {
       const count = links(body).filter((l) => l.split("#")[0] === relative(dir, f)).length
       if (count !== 1) errors.push(f + ": the principles index links it " + count + " times")
     }
-    for (const f of files.filter((f) => f.startsWith(dir + "/scripts/"))) {
-      const script = basename(f)
-      if (f.endsWith(".mts")) {
-        const stem = f.slice(0, -4)
-        if (stat(p(stem)) || stat(p(stem + ".mjs"))) continue
-      }
-      if (["README.md", "package.json"].includes(script)) continue
-      if (!md.includes(script) && !README.includes(script)) errors.push(f + ": unwired script")
-    }
+    for (const f of files.filter((f) => f.startsWith(dir + "/scripts/")))
+      if (f !== "skills/omarchy-dev/scripts/omarchy-vm" || !md.includes(basename(f)))
+        errors.push(f + ": unwired script")
   }
   for (const name of names) skill(name)
   for (const [name, deps] of Object.entries(DEPS))
@@ -144,46 +148,28 @@ function validate(root: string, write: boolean) {
     rules_bytes: Buffer.byteLength(rules),
   }
   const metrics = ["description_bytes", "body_bytes"] as const
-  const grandfathered: Record<string, Partial<typeof caps>> = {}
   for (const [name, size] of Object.entries(sizes))
     for (const k of metrics) {
       totals[k === "description_bytes" ? "total_description_bytes" : "total_body_bytes"] += size[k]
-      if (size[k] > caps[k]) (grandfathered[name] ??= {})[k] = size[k]
+      if (size[k] > caps[k]) errors.push(name + "." + k + " exceeds cap")
     }
+  if (totals.total_description_bytes > 1500 || totals.rules_bytes > 1566)
+    errors.push("discovery or rules hard limit exceeded")
   const budgetPath = p("size-budget.json")
-  if (write) {
-    ensure(names.length === Object.keys(sizes).length && names.length, "cannot measure invalid skills")
-    atomic(
-      budgetPath,
-      json({
-        _comment:
-          "Caps count UTF-8 bytes. Lower exact ceilings with scripts/validate-skills.mjs --write-budget.",
-        caps: { ...caps, ...totals },
-        grandfathered,
-      }),
-      0o644,
-    )
-    return { errors: [], message: "wrote size-budget.json" }
-  }
-  const budget = load<{ caps: Record<string, number>; grandfathered: Sizes }>(budgetPath)
-  for (const k of metrics)
-    if (budget.caps[k] !== caps[k]) errors.push("size-budget.json: caps." + k + " must be " + caps[k])
-  for (const [k, n] of Object.entries(totals)) {
-    const cap = budget.caps[k]
-    if (cap !== n)
-      errors.push(k + (cap !== undefined && n < cap ? " shrank to " + n : n + " > ratchet " + cap))
-  }
-  for (const [name, limits] of Object.entries(budget.grandfathered)) {
-    if (!sizes[name]) errors.push("grandfathered skill " + name + " does not exist")
-    for (const [k, n] of Object.entries(limits))
-      if (!metrics.some((key) => key === k && n > caps[key])) errors.push(name + "." + k + " invalid ceiling")
-  }
-  for (const [name, size] of Object.entries(sizes))
-    for (const k of metrics) {
-      const v = budget.grandfathered[name]?.[k]
-      if (size[k] > (v ?? caps[k])) errors.push(name + "." + k + " exceeds cap")
-      if (v !== undefined && size[k] < v) errors.push(name + "." + k + " shrank to " + size[k])
+  if (!write) {
+    const budget = load<{
+      caps: Record<string, number>
+      skill_markdown_bytes: Record<string, number>
+    }>(budgetPath)
+    if (json(budget.skill_markdown_bytes) !== json(routes)) errors.push("per-skill Markdown ratchet changed")
+    for (const k of metrics)
+      if (budget.caps[k] !== caps[k]) errors.push("size-budget.json: caps." + k + " must be " + caps[k])
+    for (const [k, n] of Object.entries(totals)) {
+      const cap = budget.caps[k]
+      if (cap !== n)
+        errors.push(k + (cap !== undefined && n < cap ? " shrank to " + n : n + " > ratchet " + cap))
     }
+  }
   const version = str(load(p("plugin.json")).version),
     versions: Record<string, string> = {}
   if (!version.trim()) errors.push("plugin.json: version must be non-empty")
@@ -200,7 +186,7 @@ function validate(root: string, write: boolean) {
     plugins.forEach((entry, j) => {
       const label = market + " plugins[" + j + "]",
         src = str(i ? record(entry.source).path : entry.source)
-      if (!i) versions[label] = str(entry.version)
+      versions[label] = str(entry.version)
       if (entry.name !== plugin.name) errors.push(label + ": name must match " + ref)
       if (!src || !stat(join(root, src, ref))?.isFile())
         errors.push(label + ": " + (i ? "source.path" : "source") + " must contain " + ref)
@@ -229,12 +215,14 @@ function validate(root: string, write: boolean) {
           if (record(h).hooks || !record(h).command)
             errors.push("hooks.json: Stop must be flat handler objects with a command")
   }
-  if (!ci.includes("skills/pr/scripts/check-pr-body.mjs")) errors.push("CI must run PR-body lint")
+  if (!ci.includes("node bin/jstack.mjs ship pr-body --require-new-tests"))
+    errors.push("CI must run PR-body lint")
   if (
-    !ci.includes("skills/model-protocol/scripts/spec-lock.mjs self-test") ||
-    !DEPS.epic?.includes("model-protocol")
+    !ci.includes("node bin/jstack.mjs gate spec self-test") ||
+    !ci.includes("--strict-liveness") ||
+    !ci.includes("node bin/jstack.mjs gate debt")
   )
-    errors.push("model-protocol wiring missing")
+    errors.push("CI missing protocol or debt gate")
   if (stat(p("CLAUDE.md"))) errors.push("CLAUDE.md must not exist")
   const bullets = rules
       .split("\n")
@@ -279,27 +267,38 @@ function validate(root: string, write: boolean) {
     const count = rows.filter((r) => b.startsWith(r)).length
     if (count !== 1) errors.push("'" + b.slice(0, 50) + "' has " + count + " rows")
   }
-  for (const [key, path] of invariants)
-    if (!seen.get(key)?.includes(path)) errors.push("missing skill invariant " + key + " enforced by " + path)
-  const both = ["epic/references/orchestrator.md", "swarm/references/orchestrator.md"]
-  for (const [owner, heading, callers] of [
-    ["t3-launch-worktrees", "Dispatch", ["epic/SKILL.md", "swarm/SKILL.md", ...both]],
-    ["t3-launch-worktrees", "Worker briefs", both],
-    ["file-pr", "Authority", [...both, "full-send/SKILL.md", "takeover/SKILL.md"]],
-    ["file-pr", "Review readiness", [...both, "full-send/SKILL.md", "babysit-pr/SKILL.md"]],
-  ] as const) {
-    if (
-      !plain(text("skills/" + owner + "/SKILL.md"))
-        .split("\n")
-        .includes("## " + heading)
-    )
-      errors.push("missing contract heading " + heading)
-    for (const caller of callers) {
-      const target =
-        relative(dirname(caller), owner + "/SKILL.md") + "#" + heading.toLowerCase().replaceAll(" ", "-")
-      if (!links(text("skills/" + caller)).includes(target))
-        errors.push(caller + ": missing contract link " + target)
+  for (const [key, ...required] of invariants)
+    for (const path of required)
+      if (!seen.get(key)?.includes(path))
+        errors.push("missing skill invariant " + key + " enforced by " + path)
+  for (const label of seen.keys())
+    if (!invariants.some(([key]) => key === label)) errors.push("unknown skill invariant " + label)
+  for (const [owner, required] of Object.entries(headings)) {
+    const lines = plain(text("skills/" + owner + "/SKILL.md")).split("\n")
+    for (const heading of required)
+      if (lines.filter((line) => line === "## " + heading).length !== 1)
+        errors.push("missing or repeated contract heading " + heading)
+  }
+  for (const caller of ["orchestrate/SKILL.md", "orchestrate/references/orchestrator.md"]) {
+    const targets = links(text("skills/" + caller))
+    for (const anchor of ["authority", "review-readiness"]) {
+      const target = relative(dirname(caller), "ship/SKILL.md") + "#" + anchor
+      if (!targets.includes(target)) errors.push(caller + ": missing contract link " + target)
     }
+  }
+  if (write && !errors.length) {
+    ensure(names.length === Object.keys(sizes).length && names.length, "cannot measure invalid skills")
+    atomic(
+      budgetPath,
+      json({
+        _comment:
+          "Caps count UTF-8 bytes. Lower exact ceilings with scripts/validate-skills.mjs --write-budget.",
+        caps: { ...caps, ...totals },
+        skill_markdown_bytes: routes,
+      }),
+      0o644,
+    )
+    return { errors: [], message: "wrote size-budget.json" }
   }
   return { errors, message: names.length + " skills valid, version " + version }
 }

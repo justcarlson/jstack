@@ -53,24 +53,28 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref || 'main' }}
         run: |
-          checker=skills/model-protocol/scripts/spec-lock.mjs
-          if git cat-file -e "origin/$BASE_REF:$checker" 2>/dev/null; then
-            git show "origin/$BASE_REF:$checker" > "$RUNNER_TEMP/spec-lock.mjs"
-            checker="$RUNNER_TEMP/spec-lock.mjs"
+          base="origin/$BASE_REF"
+          legacy=skills/model-protocol/scripts/spec-lock.mjs
+          if git cat-file -e "$base:$legacy" 2>/dev/null; then
+            git show "$base:$legacy" > "$RUNNER_TEMP/spec-lock.mjs"
+            checker=(node "$RUNNER_TEMP/spec-lock.mjs")
+          else
+            git show "$base:bin/jstack.mjs" > "$RUNNER_TEMP/jstack.mjs"
+            checker=(node "$RUNNER_TEMP/jstack.mjs" gate spec)
           fi
-          node "$checker" lock --base "origin/$BASE_REF"
+          "${checker[@]}" lock --base "$base"
           pnpm run spec
-          node "$checker" check-report spec-report.json --base "origin/$BASE_REF" --strict-liveness
+          "${checker[@]}" check-report spec-report.json --base "$base" --strict-liveness
       - name: Self-tests and offline evals
         run: |
-          node skills/prove/scripts/proof-pack.mjs self-test
-          node skills/hill-climb/scripts/climb.mjs self-test
-          node skills/distill/scripts/distill-metrics.mjs self-test
-          node skills/distill/scripts/guardrails.mjs self-test
-          node skills/model-protocol/scripts/spec-lock.mjs self-test
-          node skills/epic/scripts/epic-state.mjs self-test
-          node skills/swarm/scripts/wave.mjs self-test
-          node skills/jstack-setup/scripts/jstack-rig.mjs self-test
+          node bin/jstack.mjs gate proof self-test
+          node bin/jstack.mjs wave climb self-test
+          node bin/jstack.mjs gate distill self-test
+          node bin/jstack.mjs gate guardrails self-test
+          node bin/jstack.mjs gate spec self-test
+          node bin/jstack.mjs wave checkpoint self-test
+          node bin/jstack.mjs wave self-test
+          node bin/jstack.mjs rig self-test
           node bin/jstack.mjs self-test
           node bin/jstack-guard.mjs self-test
           node bin/jstack.mjs gate debt
@@ -93,15 +97,15 @@ jobs:
           import assert from "node:assert/strict"
           const listed = new Set([...readFileSync(process.argv[2], "utf8").matchAll(/^\S*\s{2,}([a-z0-9][a-z0-9-]*)\s*$/gm)].map(m => m[1]))
           const skills = globSync("skills/*/SKILL.md").map(path => path.split("/")[1])
-          assert(skills.length)
+          assert.equal(skills.length, 7)
           assert.deepEqual(skills.filter(name => !listed.has(name)), [])
           console.log("skills CLI lists all", skills.length, "skills")
           NODE
-      - name: PR body follows the pr skill
+      - name: PR body follows the ship skill
         if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: node skills/pr/scripts/check-pr-body.mjs --require-new-tests
+        run: node bin/jstack.mjs ship pr-body --require-new-tests
       - name: Private markers (tree and all history)
         env:
           PRIVATE_DENY_REGEX: ${{ secrets.PRIVATE_DENY_REGEX }}
@@ -135,7 +139,7 @@ jobs:
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
             8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
           shellcheck install.sh skills/omarchy-dev/scripts/omarchy-vm
-          actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/model-protocol/templates/spec-gate.yml skills/pr/templates/pr-body.yml
+          actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/principles/templates/spec-gate.yml skills/ship/templates/pr-body.yml
           gitleaks git --no-banner --redact .
       - name: Epic evals live (manual dispatch only)
         if: github.event_name == 'workflow_dispatch' && inputs.live_evals

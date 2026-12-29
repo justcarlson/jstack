@@ -3,13 +3,13 @@
   "owner": {
     "name": "justcarlson"
   },
-  "description": "A pure plugin of agent skills and guard hooks for shipping real pull requests. Patched tstack plus companions.",
+  "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
   "plugins": [
     {
       "name": "jstack",
       "source": "./",
-      "description": "A pure cross-harness plugin of 27 skills, guard hooks and proof gates for shipping pull requests: patched t3dotgg/tstack core, the pr body standard, and companions.",
-      "version": "2.6.0",
+      "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
+      "version": "3.0.0",
       "author": {
         "name": "justcarlson"
       },

@@ -7,7 +7,7 @@ const now = 1760000000,
   secret = "private-prompt-never-emit",
   cfg = "/.config/hindsight/sources.json"
 const run = (d: string, ...args: string[]) =>
-  cli(d, "skills/hindsight/scripts/hindsight-discover", [
+  cli(d, "bin/jstack.mjs eval discover", [
     "--home",
     d,
     "--now",

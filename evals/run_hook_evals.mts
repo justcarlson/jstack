@@ -12,7 +12,7 @@ import {
   proc,
   type Doc,
 } from "../src/cli.mts"
-import { response } from "../src/guard.mts"
+import { reserve } from "../src/worker.mts"
 type Case = { id: string; tool: string; args: Doc; expect: string; env?: NodeJS.ProcessEnv }
 run(() =>
   temporary((folder) => {
@@ -96,9 +96,11 @@ run(() =>
     }
     const env = { XDG_CACHE_HOME: folder, T3CODE_THREAD_ID: "thread:subagent:example" }
     const payload = { tool_name: "Read", tool_input: { path: "notes.md" } }
-    for (let i = 0; i < 300; i++) ensure(!response(payload, env), "denied early")
+    for (let i = 0; i < 299; i++) ensure(!reserve(env.T3CODE_THREAD_ID, false, env), "denied early")
     ensure(
-      response(payload, env) && !response(payload, { ...env, T3CODE_THREAD_ID: "thread:subagent:other" }),
+      invoke("pre-tool", payload, env) === "silent" &&
+        invoke("pre-tool", payload, env) === "deny" &&
+        invoke("pre-tool", payload, { ...env, T3CODE_THREAD_ID: "thread:subagent:other" }) === "silent",
       "worker isolation",
     )
     for (const [calls, compactions, status] of [
@@ -107,10 +109,18 @@ run(() =>
       [5, 3, 1],
       [-1, 0, 2],
     ]) {
-      const worker = join(import.meta.dirname, "../skills/swarm/scripts/worker_guard.mjs")
+      const worker = join(import.meta.dirname, "../bin/jstack.mjs")
       ensure(
-        proc([process.execPath, worker, "--tool-calls", String(calls), "--compactions", String(compactions)])
-          .status === status,
+        proc([
+          process.execPath,
+          worker,
+          "wave",
+          "worker",
+          "--tool-calls",
+          String(calls),
+          "--compactions",
+          String(compactions),
+        ]).status === status,
         "worker CLI",
       )
     }

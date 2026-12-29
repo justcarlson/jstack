@@ -6,7 +6,7 @@ const { valid, malformed, ledger } = fixture<{
   ledger: [string, string | null][]
 }>("body")
 const lint = (d: string, body: string, ...args: string[]) =>
-  cli(d, "skills/pr/scripts/check-pr-body.mjs", args, "", { PR_BODY: body })
+  cli(d, "bin/jstack.mjs ship pr-body", args, "", { PR_BODY: body })
 test("a structured PR can opt into the new-tests gate", (d) => {
   ok(lint(d, valid))
   expect(lint(d, valid, "--require-new-tests", "--test-loc", "12").status).toBe(1)

@@ -1,9 +1,9 @@
 import { expect } from "@effect/vitest"
 import { chmodSync, symlinkSync } from "node:fs"
-import { cli, git, ok, repo, test, root, env } from "./helpers.mts"
+import { cli, fixture, git, ok, repo, test, root, env } from "./helpers.mts"
 import { atomic, json, load, parse, read, remove, stat, proc } from "../src/cli.mts"
 import { validate } from "../src/rig.mts"
-const script = "skills/prove/scripts/proof-pack.mjs",
+const script = "bin/jstack.mjs gate proof",
   packet = "/.proof/pack.json"
 const proof = (d: string, ...args: string[]) => cli(d, script, args)
 const init = ["init", "--task", "prove change", "--level", "L1", "--visibility", "public"]
@@ -161,7 +161,7 @@ test("mutation restores original bytes and only passing checks verify", (d) => {
   expect(p("verify").stderr).toContain("log hash")
 })
 test("invalid flags produce a single usage error from the rig and hook grader", (d) => {
-  for (const tool of ["skills/jstack-setup/scripts/jstack-rig.mjs", "evals/run_hook_evals.mjs"]) {
+  for (const tool of ["bin/jstack.mjs rig", "evals/run_hook_evals.mjs"]) {
     const result = cli(d, tool, ["--unknown"])
     expect(result.status).toBe(2)
     expect(result.stderr.trim()).toBe("unknown option --unknown")
@@ -169,7 +169,7 @@ test("invalid flags produce a single usage error from the rig and hook grader", 
 })
 test("rig discovery stays read-only, writes are private and diagnostics never echo values", (d) => {
   const path = d + "/rig.json",
-    rig = (...a: string[]) => cli(d, "skills/jstack-setup/scripts/jstack-rig.mjs", [...a, "--path", path])
+    rig = (...a: string[]) => cli(d, "bin/jstack.mjs rig", [...a, "--path", path])
   for (const invalid of [
     { lanes: [] },
     { harnesses: "test" },
@@ -221,7 +221,7 @@ test("metered swarm aliases require a secure endpoint and strict checks require 
 
   const dir = d + "/.config/jstack/",
     auth = dir + "metered-auth.json"
-  const check = () => cli(d, "skills/jstack-setup/scripts/jstack-rig.mjs", ["check", "--strict"])
+  const check = () => cli(d, "bin/jstack.mjs rig", ["check", "--strict"])
   for (const roles of [inherited, rig.roles]) {
     atomic(dir + "rig.json", json({ ...wired("https://example.org"), roles }))
     expect(check()).toMatchObject({ status: 1, stdout: expect.stringContaining("missing metered auth file") })
@@ -242,7 +242,7 @@ test("concurrent proof runs share admission but fence verification and duplicate
   repo(d)
   ok(proof(d, ...init))
   const script = `
- proof() { "$NODE" "$PACK" "$@"; }
+ proof() { "$NODE" "$PACK" gate proof "$@"; }
  proof run --label slow -- sh -c 'touch active; while [ ! -e proceed ]; do sleep .02; done; echo done' &
  child=$!
  trap 'touch proceed; wait "$child"' EXIT
@@ -256,9 +256,23 @@ test("concurrent proof runs share admission but fence verification and duplicate
  `
   ok(
     proc(["sh", "-ec", script], d, {
-      env: env(d, { NODE: process.execPath, PACK: root + "/skills/prove/scripts/proof-pack.mjs" }),
+      env: env(d, { NODE: process.execPath, PACK: root + "/bin/jstack.mjs" }),
     }),
   )
   expect(load(d + packet).steps).toHaveLength(2)
   ok(proof(d, "verify"))
+})
+
+test("nine workstation roles render once within every installed overlay budget", (d) => {
+  atomic(d + "/rig.json", json(fixture("workstation")))
+  const args = ["--home", d, "--json-api=render", "--schema=jstack.install/2", "--rig=" + d + "/rig.json"]
+  const result = cli(d, "scripts/install.mjs", args)
+  const { schema, slots } = parse<{ schema: string; slots: { name: string; out: string }[] }>(ok(result))
+  expect(schema).toBe("jstack.install/2")
+  expect(slots.map((s) => s.name)).toEqual(["orchestrate", "project-goals", "ship"])
+  for (const { name, out } of slots) {
+    const growth = stat(out + "/SKILL.md")!.size - stat(root + "/skills/" + name + "/SKILL.md")!.size
+    expect(growth, name).toBeGreaterThan(0)
+    expect(growth, name).toBeLessThanOrEqual(1024)
+  }
 })

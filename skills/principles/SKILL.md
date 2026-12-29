@@ -18,3 +18,8 @@ description: "Engineering principle cards: subtract first, model the domain, bou
 | Test behavior, not implementation | You write or keep a permanent test | [references/test-behavior-not-implementation.md](references/test-behavior-not-implementation.md) |
 | Ground in source, not memory | You are about to rely on recalled API or library details | [references/ground-in-source-not-memory.md](references/ground-in-source-not-memory.md) |
 | Encode lessons in structure | A mistake or bug class comes back | [references/encode-lessons-in-structure.md](references/encode-lessons-in-structure.md) |
+| Build the lever | Comparing build and reuse | [Cost and evidence](references/build-the-lever.md) |
+| Model protocols | Before coding durable or concurrent state | [Actions and counterexamples](references/protocol-modeling.md) |
+| The fence and debt | Preventing errors or recording exceptions | [Enforcement](references/the-fence-and-debt.md) |
+
+`npx skills add` installs judgment only. For gates run `node bin/jstack.mjs doctor` from the full plugin. Missing runtime? Use `./install.sh` or the Claude/Codex plugin.

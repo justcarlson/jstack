@@ -1,0 +1,57 @@
+# Reusable formal-verification CI gate. Copy to .github/workflows/spec-gate.yml
+# and copy bin/jstack.mjs to .github/scripts/jstack.mjs.
+# Wire this job into branch protection or as a `needs:` dependency of `ci-ok`.
+#
+# Prefer the base branch's CLI, then its legacy checker. Only first-time
+# adoption uses the proposed CLI. Both checks use the same base commit.
+name: spec-gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.0"
+          package-manager-cache: false
+      - name: Lock specs, run models and verify the report
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse --verify "origin/${BASE_REF}^{commit}")
+          cli=.github/scripts/jstack.mjs
+          legacy=.github/scripts/spec-lock.mjs
+          checker=(node "$RUNNER_TEMP/jstack.mjs" gate spec)
+          if git cat-file -e "$base:$cli" 2>/dev/null; then
+            git show "$base:$cli" > "$RUNNER_TEMP/jstack.mjs"
+          elif git cat-file -e "$base:$legacy" 2>/dev/null; then
+            git show "$base:$legacy" > "$RUNNER_TEMP/spec-lock.mjs"
+            checker=(node "$RUNNER_TEMP/spec-lock.mjs")
+          else
+            cp "$cli" "$RUNNER_TEMP/jstack.mjs"
+          fi
+
+          "${checker[@]}" lock --base "$base"
+          # Replace this command with your tla-ts or Quint runner. Its JSON
+          # report must satisfy the base spec-lock.json manifest.
+          npm run test:spec -- --report "$SPEC_REPORT"
+          "${checker[@]}" check-report "$SPEC_REPORT" --base "$base" --strict-liveness

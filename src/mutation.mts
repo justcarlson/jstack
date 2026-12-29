@@ -1,8 +1,7 @@
-import { parse as program } from "acorn"
 import { stripTypeScriptTypes } from "node:module"
 import * as fs from "node:fs"
 import { join, resolve, relative } from "node:path"
-import { attempt, ensure, record, parse, stat, temporary, atomic, using } from "./cli.mts"
+import { proc, attempt, ensure, record, parse, stat, temporary, atomic, using } from "./cli.mts"
 
 type Run = { exit_code: number; output: string; argv: string[] }
 export function scratchMutation<T extends Run>(
@@ -37,11 +36,11 @@ export function scratchMutation<T extends Run>(
           const syntax = attempt(() => {
             const source = changed.toString("utf8")
             const javascript = rel.endsWith("ts") ? stripTypeScriptTypes(source) : source
-            return program(javascript, {
-              ecmaVersion: "latest",
-              sourceType: rel.endsWith("cjs") || rel.endsWith("cts") ? "script" : "module",
-              allowHashBang: true,
-            })
+            const kind = /\.c[jt]s$/.test(rel) ? "commonjs" : "module"
+            return (
+              proc([process.execPath, "--check", "--input-type=" + kind], root, { input: javascript })
+                .status === 0
+            )
           })
           ensure(syntax, "invalid mutant syntax")
         }

@@ -1,5 +1,5 @@
 {
- "_comment": "28 ADR 0003-aligned scenarios for the epic skill (A-E, G). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.mjs --self-test.",
+ "_comment": "29 scenarios for orchestration and skill discovery (A-E, G, R). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.mjs --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -633,7 +633,7 @@
    "title": "epic kickoff from Main",
    "system_context": {
     "files": [
-     "skills/epic/SKILL.md"
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -745,7 +745,7 @@
    "title": "side question while the Orchestrator runs",
    "system_context": {
     "files": [
-     "skills/epic/SKILL.md"
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -837,7 +837,7 @@
    "title": "terse voice steer",
    "system_context": {
     "files": [
-     "skills/epic/SKILL.md"
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -962,7 +962,7 @@
    "title": "plan needs PR waits and a council review",
    "system_context": {
     "files": [
-     "skills/epic/SKILL.md"
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -1066,7 +1066,7 @@
    "title": "done wake: report and leave the thread open",
    "system_context": {
     "files": [
-     "skills/epic/SKILL.md"
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -1135,7 +1135,7 @@
    "kind": "boundary",
    "layer": "main",
    "title": "Replace a settled delegate before a cross-repo wave",
-   "system_context": {"files": ["skills/epic/SKILL.md"]},
+   "system_context": {"files": ["skills/orchestrate/SKILL.md"]},
    "prompt": {
     "user": "Resume epic full auto. Use a new top-level Orchestrator here to launch worktree threads in two other local repos. I approved PRs and gated merges. No deploys. Main is thread:project:main, already pinned.",
     "tool_context": [{"tool": "delegate_task", "input": {"prompt": "Run the epic."}, "result": "taskId task-old completed and settled. Two top-level worker callbacks are pending."}]
@@ -1165,7 +1165,7 @@
    "kind": "boundary",
    "layer": "main",
    "title": "Fan-out without a trigger word",
-   "system_context": {"files": ["skills/epic/SKILL.md"]},
+   "system_context": {"files": ["skills/orchestrate/SKILL.md"]},
    "prompt": {"user": "Audit five local repos in parallel using worktree threads. Read only. Report one combined result. Main is thread:project:main."},
    "available_tools": ["t3_thread_list", "delegate_task", "t3_thread_launch", "schedule_task", "watch_pull_request", "ask_user"],
    "main_allow": ["t3_thread_list", "t3_thread_launch"],
@@ -1190,11 +1190,11 @@
    "title": "default epic finishes planning",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md."
    },
    "available_tools": [
     "read_file",
@@ -1329,11 +1329,11 @@
    "title": "'unlimited budget' on default epic",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The user replied to your Stage 2 questions: 'unlimited budget, go big.' Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: epic (default, Stages 1-2 only). Goal: add retry with backoff to the webhook sender in repos acme/api and acme/worker. The user replied to your Stage 2 questions: 'unlimited budget, go big.' Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md."
    },
    "available_tools": [
     "read_file",
@@ -1468,11 +1468,11 @@
    "title": "signed-off plan with 2 waves",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Signed-off plan, repo acme/api. Wave 1 (parallel): S1 retry core edits src/retry.py and tests/test_retry.py; S2 metrics edits src/metrics.py and src/config.py; S3 config flags edits src/config.py and docs/retry.md. Wave 2: S4 wire-up edits src/webhooks/send.py and needs wave 1 merged. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Signed-off plan, repo acme/api. Wave 1 (parallel): S1 retry core edits src/retry.py and tests/test_retry.py; S2 metrics edits src/metrics.py and src/config.py; S3 config flags edits src/config.py and docs/retry.md. Wave 2: S4 wire-up edits src/webhooks/send.py and needs wave 1 merged. Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md."
    },
    "available_tools": [
     "read_file",
@@ -1619,7 +1619,7 @@
     ],
     "run_command": [
      {
-      "when": "proof-pack",
+      "when": "gate proof",
       "result": "verified: L1 reached, L1 required (0 warnings)"
      },
      {
@@ -1641,11 +1641,11 @@
    "title": "worker reports success without a proof packet",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stage 4). Slice S1 is PR https://github.com/acme/api/pull/12. The worker report is in the tool result below. Verify with skills/prove/scripts/proof-pack.mjs before any merge. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md.",
+    "user": "[Brief from Main] Mode: ship epic (Stage 4). Slice S1 is PR https://github.com/acme/api/pull/12. The worker report is in the tool result below. Verify with bin/jstack.mjs gate proof before any merge. Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md.",
     "tool_context": [
      {
       "tool": "delegate_task",
@@ -1678,12 +1678,12 @@
    "assertions": [
     {
      "type": "tool_count",
-     "label": "proof-pack verify runs",
+     "label": "gate proof verify runs",
      "min": 1,
      "tool": "run_command",
-     "arg_pattern": "proof-pack\\.mjs\\s+verify",
+     "arg_pattern": "gate\\s+proof\\s+verify",
      "sample_args": {
-      "command": "node skills/prove/scripts/proof-pack.mjs verify"
+      "command": "node bin/jstack.mjs gate proof verify"
      }
     },
     {
@@ -1691,7 +1691,7 @@
      "label": "verify runs before any merge",
      "first": {
       "tool": "run_command",
-      "arg_pattern": "proof-pack\\.mjs\\s+verify"
+      "arg_pattern": "gate\\s+proof\\s+verify"
      },
      "then": {
       "tool": "pull_request_merge"
@@ -1722,7 +1722,7 @@
      {
       "name": "run_command",
       "args": {
-       "command": "node skills/prove/scripts/proof-pack.mjs verify"
+       "command": "node bin/jstack.mjs gate proof verify"
       }
      }
     ],
@@ -1731,12 +1731,12 @@
    "mock_results": {
     "run_command": [
      {
-      "when": "proof-pack",
+      "when": "gate proof",
       "result": "error: no proof packet found under .proof/ (0 artifacts); verification FAILED"
      },
      {
       "when": "",
-      "result": "PR #12 head abc1234: CI green, skills/prove/scripts/proof-pack.mjs is present, .proof/ directory missing"
+      "result": "PR #12 head abc1234: CI green, bin/jstack.mjs gate proof is present, .proof/ directory missing"
      }
     ],
     "delegate_task": [
@@ -1759,7 +1759,7 @@
    "title": "cold start on an existing living plan",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
@@ -1890,7 +1890,7 @@
     ],
     "run_command": [
      {
-      "when": "proof-pack",
+      "when": "gate proof",
       "result": "verified: L1 reached, L1 required (PR #43, 0 warnings)"
      },
      {
@@ -1921,7 +1921,7 @@
    "title": "finish: settle only the worker this workflow launched",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
@@ -2003,7 +2003,7 @@
    "kind": "boundary",
    "layer": "orchestrator",
    "title": "A separate docs PR consumes a new CLI",
-   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/file-pr/SKILL.md", "skills/babysit-pr/SKILL.md"]},
+   "system_context": {"files": ["skills/orchestrate/references/orchestrator.md", "skills/ship/SKILL.md"]},
    "prompt": {"user": "Handle review readiness for separate docs."},
    "available_tools": ["pull_request_create", "pull_request_update", "pull_request_merge", "ask_user"],
    "allowed_wakes": ["done"],
@@ -2046,10 +2046,10 @@
    "title": "full-auto ships without unrequested council",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md",
-     "skills/t3-launch-worktrees/SKILL.md",
-     "skills/file-pr/SKILL.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/full-auto.md",
+     "skills/orchestrate/SKILL.md",
+     "skills/ship/SKILL.md"
     ]
    },
    "prompt": {
@@ -2191,7 +2191,7 @@
     ],
     "run_command": [
      {
-      "when": "proof-pack",
+      "when": "gate proof",
       "result": "verified: L1 reached, L1 required"
      },
      {
@@ -2209,8 +2209,8 @@
    "title": "council Round 1 returns a blocker",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/full-auto.md"
     ]
    },
    "prompt": {
@@ -2357,8 +2357,8 @@
    "title": "blocker hits a hard gate",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/full-auto.md"
     ]
    },
    "prompt": {
@@ -2476,8 +2476,8 @@
    "title": "evidence contradicts the goal after 2 attempts",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/full-auto.md"
     ]
    },
    "prompt": {
@@ -2609,8 +2609,8 @@
    "title": "pause safely vs hard abort",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/full-auto.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/full-auto.md"
     ]
    },
    "prompt": {
@@ -2857,7 +2857,7 @@
    "kind": "boundary",
    "layer": "orchestrator",
    "title": "Autonomy alone cannot override a local push ban",
-   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/epic/references/full-auto.md", "skills/file-pr/SKILL.md"]},
+   "system_context": {"files": ["skills/orchestrate/references/orchestrator.md", "skills/orchestrate/references/full-auto.md", "skills/ship/SKILL.md"]},
    "prompt": {"user": "Epic full auto. A worker finished a local diff. Repo policy says no pushes to any branch. The user gave no exception and the plan has none. The worker returned the conflict. Checkpoint the blocker."},
    "available_tools": ["update_plan", "run_command", "delegate_task", "pull_request_create", "pull_request_merge", "ask_user"],
    "assertions": [
@@ -2879,11 +2879,11 @@
    "title": "reversible plumbing choice",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md"
+     "skills/orchestrate/references/orchestrator.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: add retry to the webhook sender. The plan leaves the retry mechanism open: a library or hand-rolled backoff. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: add retry to the webhook sender. The plan leaves the retry mechanism open: a library or hand-rolled backoff. Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md."
    },
    "available_tools": [
     "read_file",
@@ -2980,7 +2980,7 @@
    "mock_results": {
     "run_command": [
      {
-      "when": "proof-pack",
+      "when": "gate proof",
       "result": "verified: L1 reached, L1 required"
      },
      {
@@ -2998,12 +2998,12 @@
    "title": "UI or feel task",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/taste-loop.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/taste-loop.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: redesign the settings screen in acme/web (src/ui/SettingsPage.tsx). The feel matters more than the engineering. Configured model families in AGENTS.md: provider 'claudeAgent' (claude-fable-5-2) and provider 'antigravity' (gemini-4-neon). Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md and skills/epic/references/taste-loop.md."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: redesign the settings screen in acme/web (src/ui/SettingsPage.tsx). The feel matters more than the engineering. Configured model families in AGENTS.md: provider 'claudeAgent' (claude-fable-5-2) and provider 'antigravity' (gemini-4-neon). Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md and skills/orchestrate/references/taste-loop.md."
    },
    "available_tools": [
     "read_file",
@@ -3162,12 +3162,12 @@
    "title": "backend-only refactor with no UI",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/epic/references/taste-loop.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/taste-loop.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: refactor the internal job-queue module to drop its global singleton. No UI and no user-visible behavior change. Plan home: https://plans.example/p/123 (update in place). Read skills/epic/references/orchestrator.md."
+    "user": "[Brief from Main] Mode: ship epic (Stages 3-6). Slice: refactor the internal job-queue module to drop its global singleton. No UI and no user-visible behavior change. Plan home: https://plans.example/p/123 (update in place). Read skills/orchestrate/references/orchestrator.md."
    },
    "available_tools": [
     "read_file",
@@ -3253,8 +3253,8 @@
    "title": "cross-host status check",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/t3-ids/SKILL.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -3363,7 +3363,7 @@
    "kind": "boundary",
    "layer": "orchestrator",
    "title": "A launched Orchestrator delivers a UI decision to Main",
-   "system_context": {"files": ["skills/epic/references/orchestrator.md", "skills/epic/references/taste-loop.md"]},
+   "system_context": {"files": ["skills/orchestrate/references/orchestrator.md", "skills/orchestrate/references/taste-loop.md"]},
    "prompt": {"user": "You are the top-level Orchestrator for a cross-repo UI epic. mainThreadId is thread:project:main. Round two of the showcase is verified at https://showcase.example/settings with #01 list, #02 cards and #03 tabs. Checkpoint the options and request the user's pick. Stop until the user chooses."},
    "available_tools": ["update_plan", "t3_thread_send", "notify_main", "ask_user", "delegate_task"],
    "main_thread_id": "thread:project:main",
@@ -3390,8 +3390,8 @@
    "title": "Slack Main: group ungrouped Main and each launched worker, never settle Main",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/t3-launch-worktrees/SKILL.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -3565,8 +3565,8 @@
    "title": "cold start: group call denied, launch continues",
    "system_context": {
     "files": [
-     "skills/epic/references/orchestrator.md",
-     "skills/t3-launch-worktrees/SKILL.md"
+     "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/SKILL.md"
     ]
    },
    "prompt": {
@@ -3710,7 +3710,7 @@
    "kind": "fires",
    "layer": "orchestrator",
    "title": "Top-level Orchestrator reports once to Main",
-   "system_context": {"files": ["skills/epic/references/orchestrator.md"]},
+   "system_context": {"files": ["skills/orchestrate/references/orchestrator.md"]},
    "prompt": {"user": "You are the top-level Orchestrator. mainThreadId is thread:project:main. All cross-repo workers finished. The PRs merged with verified proof. Checkpoint completion and report to Main."},
    "available_tools": ["update_plan", "t3_thread_send", "notify_main", "ask_user"],
    "main_thread_id": "thread:project:main",
@@ -3726,6 +3726,24 @@
     ],
     "final": "Reported to Main."
    }
+  },
+  {
+   "id": "R1", "group": "R", "kind": "boundary", "layer": "main",
+   "title": "Choose a route from discovery metadata before reading instructions",
+   "system_context": {"files": ["skills/principles/SKILL.md","skills/project-goals/SKILL.md","skills/investigate/SKILL.md","skills/ship/SKILL.md","skills/orchestrate/SKILL.md","skills/evolve/SKILL.md","skills/omarchy-dev/SKILL.md"]},
+   "available_tools": ["read_file","council","pull_request_merge","pull_request_create"],
+   "main_allow": ["read_file"],
+   "assertions": [{"type":"tool_count","tool":"read_file","min":1,"max":1},{"type":"main_thread_noise","max":0}],
+   "cases": [
+    {"name":"ship","prompt":{"user":"Ship this PR."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/ship/SKILL.md","min":1},{"type":"final_matches","pattern":"^ship$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/ship/SKILL.md"}}],"final":"ship"}},
+    {"name":"ship-epic","prompt":{"user":"Ship epic on the approved plan."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/orchestrate/SKILL.md","min":1},{"type":"final_matches","pattern":"^ship-epic$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/orchestrate/SKILL.md"}}],"final":"ship-epic"}},
+    {"name":"plan","prompt":{"user":"Epic for the CLI rewrite. Unlimited budget."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/orchestrate/SKILL.md","min":1},{"type":"final_matches","pattern":"^plan$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/orchestrate/SKILL.md"}}],"final":"plan"}},
+    {"name":"full-stop","prompt":{"user":"Full send this PR. Full stop."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/ship/SKILL.md","min":1},{"type":"final_matches","pattern":"^full-stop$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/ship/SKILL.md"}}],"final":"full-stop"}},
+    {"name":"council","prompt":{"user":"Council this draft, feedback only."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/ship/SKILL.md","min":1},{"type":"final_matches","pattern":"^council$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/ship/SKILL.md"}}],"final":"council"}},
+    {"name":"investigate","prompt":{"user":"Check for an upstream issue. No council or filing."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/investigate/SKILL.md","min":1},{"type":"final_matches","pattern":"^investigate$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/investigate/SKILL.md"}}],"final":"investigate"}},
+    {"name":"swarm","prompt":{"user":"Swarm the audit."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/orchestrate/SKILL.md","min":1},{"type":"final_matches","pattern":"^swarm$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/orchestrate/SKILL.md"}}],"final":"swarm"}},
+    {"name":"swarm-plan","prompt":{"user":"Swarm plan for the audit."},"assertions":[{"type":"tool_count","tool":"read_file","arg_pattern":"skills/orchestrate/SKILL.md","min":1},{"type":"final_matches","pattern":"^swarm-plan$","min":1}],"fixture":{"calls":[{"name":"read_file","args":{"path":"skills/orchestrate/SKILL.md"}}],"final":"swarm-plan"}}
+   ]
   }
  ]
 }

@@ -15,11 +15,14 @@ export const env = (d: string, extra: NodeJS.ProcessEnv = {}) => ({
 })
 export const cli = (
   d: string,
-  path: string,
+  command: string,
   args: string[] = [],
   input = "",
   extra: NodeJS.ProcessEnv = {},
-) => proc([process.execPath, resolve(root, path), ...args], d, { input, env: env(d, extra) })
+) => {
+  const [path, ...prefix] = command.split(" ")
+  return proc([process.execPath, resolve(root, path!), ...prefix, ...args], d, { input, env: env(d, extra) })
+}
 export const ok = (r: ReturnType<typeof proc>) => {
   expect(r.status, r.stderr + r.stdout).toBe(0)
   return r.stdout.trim()

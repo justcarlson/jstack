@@ -25,7 +25,9 @@ export const marker = ".jstack-install.json"
 export const root = resolve(import.meta.dirname, "..")
 export const skills = join(root, "skills")
 export const version = load(join(root, ".claude-plugin/plugin.json")).version
-export const available = list(skills).filter((n) => stat(join(skills, n, "SKILL.md"))?.isFile())
+export const available = Object.keys(DEPS)
+  .sort()
+  .filter((n) => stat(join(skills, n, "SKILL.md"))?.isFile())
 export function resolveSkills(names: string[], deps = true) {
   const out = new Set(names)
   for (const n of out) {
