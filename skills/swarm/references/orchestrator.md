@@ -17,7 +17,7 @@ Run [wave.mjs](../scripts/wave.mjs) first. Never switch providers on denial. Sta
 
 - `wave.mjs admit --profile NAME --pool POOL` checks budgets, pace, quota windows and `--idempotency-key` under lock. It rejects stale or unknown quotas and logs profile and lane. Hooks require `JSTACK_WAVE_LEASE` or private state matching `T3CODE_THREAD_ID`, even for council. Codex/OpenCode need a final-hop proxy.
   - `wave.mjs admit --pool metered` fetches from `rig.endpoints.metered_snapshot` with a private auth file and `wave.mjs snapshot` probes it.
-  - Lane A (`shared`): `epic-scout`, `hill-climb-scout`, `audit-scour` (`reader`, `gemini|metered`, 4 req, 900s); `refutation` (`judge`, `gemini|claude`, 6 req, 900s, `default_to_real=False`).
+  - Lane A (`shared`): `epic-scout`, `hill-climb-scout`, `audit-scour` (`reader`, `gemini|metered`, 8 req, 900s); `refutation` (`judge`, `gemini|claude`, 6 req, 900s, `default_to_real=False`).
   - Lane B (`worktree`, `<=4`, 0 metered): `epic-code`, `hill-climb-rung`, `hard-bug-bon` (`writer`, `gemini|claude`, 12 req, 1800s).
 - `wave.mjs profiles` prints presets; `wave.mjs status` shows leases, 24h spend, and circuit breakers.
 - `wave.mjs close --lease-id ID [--measured-usd X] [--status closed|failed|timeout|cancelled] [--error-class ...]`: releases seat, retains cold ceiling on unknown/timeout spend, updates rolling 24h ledger, trips breaker on `401/402/403/429/400`/overrun or 3 transients in 30s.

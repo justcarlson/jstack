@@ -6,8 +6,11 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { hostname, tmpdir } from "node:os"
 import { cli, env, git, ok, repo, root, test, interruptPublish } from "./helpers.mts"
-import { atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
+import { args, atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
 import { locked } from "../src/lock.mts"
+import { dec } from "../src/money.mts"
+import { reserve } from "../src/quota.mts"
+import { defaults, profiles } from "../src/wave-policy.mts"
 const wave = "skills/swarm/scripts/wave"
 const when = "2026-12-27T19:24:54Z"
 const admission = [
@@ -29,11 +32,30 @@ const admission = [
   "--model",
   "m",
 ]
+it("metered scout defaults allow reasoning and fund four concurrent leases", () => {
+  const { metered } = defaults
+  expect.soft(metered.max_input_tokens).toBeGreaterThanOrEqual(64000)
+  expect.soft(metered.max_output_tokens).toBeGreaterThanOrEqual(16384)
+  const runCap = dec(metered.run_cap_usd).ceil()
+  expect(runCap).toBeLessThanOrEqual(dec(metered.daily_cap_usd).ceil())
+  expect(metered.daily_cap_usd).toBe("2.50")
+  const checkWave = (name: string, requests: number) => {
+    expect.soft(requests, name).toBeGreaterThanOrEqual(8)
+    const cold = reserve(args("", "", []), metered, requests)
+    expect.soft(4n * cold, name).toBeLessThanOrEqual(runCap)
+  }
+  checkWave("default", metered.default_max_requests)
+  for (const [name, profile] of Object.entries(profiles))
+    if (profile.allowed_pools.includes("metered")) checkWave(name, profile.max_requests)
+})
 test("twin wave rounds cold reserves up once and rejects the very first excess micro-cent", (d) => {
+  atomic(d + "/policy", json({ metered: { run_cap_usd: "0.50" } }))
   const call = (...args: string[]) => cli(d, wave + ".mts", args)
   const admit = (key: string, amount: string) =>
     call(
       ...admission,
+      "--policy",
+      "policy",
       "--pool",
       "metered",
       "--metered-snapshot",
