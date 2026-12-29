@@ -59,6 +59,7 @@ const secrets = [
 
 import { Predicate } from "effect"
 import { array, attempt, compact, ensure, load, record, sha, str, type Doc } from "./cli.mts"
+import { isMeteredSwarmModel } from "./wave-policy.mts"
 export const schema = "jstack.rig/1"
 export const cap = 1024
 const simple = /^(?:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}|<[A-Za-z0-9._ -]{1,40}>)$/
@@ -82,6 +83,18 @@ export function roleList(rig: Doc, name: string) {
   const raw = record(rig.roles)[name]
   return (Array.isArray(raw) ? raw : [raw]).map((v) => binding(rig, v)).filter((v) => v.model && v.provider)
 }
+export function hasMeteredSwarmWorker(rig: Doc): boolean {
+  return roleList(rig, "swarm_worker").some(({ provider, model, providers }) =>
+    [provider, ...array(providers)].some((p) => isMeteredSwarmModel(str(p).toLowerCase(), str(model))),
+  )
+}
+export function validMeteredUrl(value: string) {
+  return (
+    url.test(value) &&
+    URL.canParse(value) &&
+    (value.startsWith("https://") || /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i.test(value))
+  )
+}
 export function validate(rig: Doc) {
   const errors: string[] = []
   const problem = (label: string) => errors.push(label + ": invalid value. Use plain names only, no secrets.")
@@ -103,6 +116,10 @@ export function validate(rig: Doc) {
     check("endpoint name", key, lane)
     check("endpoints", value, url)
   }
+  if (hasMeteredSwarmWorker(rig) && !validMeteredUrl(str(record(rig.endpoints).metered_snapshot)))
+    errors.push(
+      "roles.swarm_worker includes a metered swarm model; endpoints.metered_snapshot (https or loopback http) is required",
+    )
   for (const [key, value] of Object.entries(record(rig.lanes))) {
     check("lane name", key, lane)
     if (!Array.isArray(value) || value.length > 16) problem("lanes")

@@ -48,6 +48,7 @@ import {
   type Doc,
 } from "./cli.mts"
 import { reserve } from "./worker.mts"
+import { isMeteredSwarmModel } from "./wave-policy.mts"
 
 type Reason = string | undefined
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
@@ -294,8 +295,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       if ((/^codex($|[-_:])/.test(provider) || driver === "codex") && model && !openai.test(model))
         return CODEX_MODEL_REASON
       if (
-        /venice-gateway\/swarm-/i.test(model) ||
-        ((provider.startsWith("opencode") || driver === "opencode") && /^swarm-/i.test(model)) ||
+        isMeteredSwarmModel(provider, model, driver) ||
         "JSTACK_WAVE_LEASE" in env ||
         env.JSTACK_WAVE_ENFORCE === "1"
       ) {

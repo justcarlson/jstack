@@ -11,11 +11,12 @@ As `swarm_orchestrator` (fallback `lead`), use Main's [Swarm models](../SKILL.md
 3. **Lane B — isolated code writers (`isolation: "worktree"`):** `<=4` writers total with isolated ports, DBs, and fixtures. Default to 1 writer; scale to `<=4` only for disjoint shards or hard uncertainty with a discriminator. Allow 0 unhooked/metered writers.
 4. Reserve `worker_strong` / `review` for cross-family review, independent refutation, judging, or after two worker failures on the same slice. Use `fallback` only for lawful refusal handoffs under [prove](../../prove/SKILL.md).
 
-## Wave admission, leases, and deterministic gate (`wave.mjs`)
+## Wave admission, leases and gates
 
-Run [wave.mjs](../scripts/wave.mjs) before dispatching waves (never cross-refill a denied pool onto another provider). State defaults to `$JSTACK_WAVE_STATE` or `$XDG_STATE_HOME/jstack/wave/state.json` (`0600`); `--coordinator-id` defaults to `$T3CODE_THREAD_ID`:
+Run [wave.mjs](../scripts/wave.mjs) first. Never switch providers on denial. State uses `$JSTACK_WAVE_STATE` or `$XDG_STATE_HOME/jstack/wave/state.json` (`0600`). `--coordinator-id` defaults to `$T3CODE_THREAD_ID`.
 
-- `wave.mjs admit --profile <name> --pool <pool> ...`: enforces locked budgets/pace (fail-closed if stale/indeterminate), quota windows, and `--idempotency-key`; records `profile` and `lane`. Hooks check `JSTACK_WAVE_LEASE`, or fall back to the owner-only state file matching `T3CODE_THREAD_ID` (no council exception). Codex/OpenCode lack hooks and need final-hop proxy enforcement.
+- `wave.mjs admit --profile NAME --pool POOL` checks budgets, pace, quota windows and `--idempotency-key` under lock. It rejects stale or unknown quotas and logs profile and lane. Hooks require `JSTACK_WAVE_LEASE` or private state matching `T3CODE_THREAD_ID`, even for council. Codex/OpenCode need a final-hop proxy.
+  - `wave.mjs admit --pool metered` fetches from `rig.endpoints.metered_snapshot` with a private auth file and `wave.mjs snapshot` probes it.
   - Lane A (`shared`): `epic-scout`, `hill-climb-scout`, `audit-scour` (`reader`, `gemini|metered`, 4 req, 900s); `refutation` (`judge`, `gemini|claude`, 6 req, 900s, `default_to_real=False`).
   - Lane B (`worktree`, `<=4`, 0 metered): `epic-code`, `hill-climb-rung`, `hard-bug-bon` (`writer`, `gemini|claude`, 12 req, 1800s).
 - `wave.mjs profiles` prints presets; `wave.mjs status` shows leases, 24h spend, and circuit breakers.

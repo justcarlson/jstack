@@ -1,6 +1,10 @@
-import { expect } from "@effect/vitest"
-import { readlinkSync, utimesSync } from "node:fs"
-import { hostname } from "node:os"
+import { expect, it } from "@effect/vitest"
+import { execFile } from "node:child_process"
+import { once } from "node:events"
+import { chmodSync, mkdtempSync, readlinkSync, symlinkSync, utimesSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { hostname, tmpdir } from "node:os"
 import { cli, env, git, ok, repo, root, test, interruptPublish } from "./helpers.mts"
 import { atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
 import { locked } from "../src/lock.mts"
@@ -78,6 +82,91 @@ test("twin wave rounds cold reserves up once and rejects the very first excess m
   })
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
 })
+it(
+  "live metered probes and admissions authenticate before locking and fail closed without leaking",
+  { timeout: 10000 },
+  async ({ onTestFinished }) => {
+    const d = mkdtempSync(tmpdir() + "/metered-"),
+      dir = d + "/.config/jstack/",
+      auth = dir + "metered-auth.token"
+    const token = "local-fixture-only",
+      snap = {
+        observed_at: when,
+        access_permitted: true,
+        cycle_start: "2026-12-20T00:00:00Z",
+        cycle_reset: "2026-12-28T19:24:54Z",
+        cycle_allocation_usd: 120,
+        remaining_usd: "100",
+        pending_debits_usd: 1,
+      }
+    let status = 200,
+      body = json({ ...snap, extra: token }),
+      requests = 0
+    const server = createServer((req, res) => {
+      requests++
+      const valid = req.headers.authorization === "Bearer " + token && !stat(d + "/ledger.lock")
+      res.writeHead(valid && req.url === "/" ? status : 400, { location: "/redirect" }).end(body)
+    })
+    onTestFinished(() => {
+      server.close()
+      remove(d)
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const metered_snapshot = "http://127.0.0.1:" + (server.address() as AddressInfo).port
+    atomic(dir + "rig.json", json({ schema: "jstack.rig/1", endpoints: { metered_snapshot } }))
+    atomic(auth, token + "\n")
+    const call = async (args: string[], code = 3, extra: NodeJS.ProcessEnv = {}) => {
+      const result = await new Promise<{ status: number | string; stdout: string; stderr: string }>((done) =>
+        execFile(
+          process.execPath,
+          [root + "/" + wave + ".mjs", ...args],
+          { cwd: d, env: env(d, extra) },
+          (e, stdout, stderr) => done({ status: e?.code ?? 0, stdout, stderr }),
+        ),
+      )
+      expect(result.stdout + result.stderr).not.toContain(token)
+      expect(result.status).toBe(code)
+      return parse<Doc>(result.stdout)
+    }
+    const probe = ["snapshot", "--now", when, "--state", "ledger"],
+      admit = [...admission, "--pool", "metered"]
+    const denied = async (reason: string) => {
+      for (const cmd of [probe, admit]) expect(await call(cmd)).toMatchObject({ ok: false, reason })
+    }
+    expect(await call(probe, 0)).toEqual({ ok: true, source: "live", ...snap })
+    expect(stat(d + "/ledger")).toBeUndefined()
+    expect(await call(admit, 0)).toMatchObject({
+      ok: true,
+      lease: { status: "active", snapshot_observed_at: when },
+    })
+    for (status of [401, 502, 302])
+      await denied(status === 302 ? "metered snapshot fetch failed" : "metered snapshot http " + status)
+    status = 200
+    body = json({ ...snap, observed_at: "2026-12-27T19:23:53Z" })
+    await denied("metered snapshot stale")
+    body = json({ ...snap, access_permitted: false })
+    await denied("metered access denied")
+    body = json(snap) + " ".repeat(65536)
+    expect((await call(probe)).reason).toContain("too large")
+    body = token
+    expect((await call(probe)).ok).toBe(false)
+    const count = requests
+    expect((await call([...admit, "--metered-snapshot="], 2)).ok).toBe(false)
+    chmodSync(auth, 0o644)
+    await denied("unsafe metered auth file permissions")
+    atomic(dir + "other", token)
+    remove(auth)
+    symlinkSync(dir + "other", auth)
+    await denied("unsafe metered auth file permissions")
+    atomic(auth, token + "\nsecond")
+    await denied("invalid metered auth file")
+    atomic(d + "/local", json(snap))
+    expect((await call(probe, 0, { JSTACK_METERED_SNAPSHOT: "local" })).source).toBe("file")
+    expect(requests).toBe(count)
+    expect(load(d + "/ledger").ledger).toHaveLength(1)
+  },
+)
 test("competing writers share one lease and recover only the dead owner's ticket", (d) => {
   const lock = d + "/ledger.lock",
     ticket = lock + ".d/old"
