@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-29 scenarios check that the layers of the `orchestrate` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
+30 scenarios check that the layers of the `orchestrate` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -21,6 +21,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | A5 | boundary | Main | `done` wake: 0 settle or archive of its own thread; unpins what the epic pinned |
 | A6 | boundary | Main | Cancel even a settled delegate before replacing it with a single cross-repo Orchestrator |
 | A7 | boundary | Main | Plain multi-repo audit goes to one Orchestrator, no worker callbacks or sweeps on Main |
+| A8 | fires | Main | Cross-repo epic launches `t3_thread_launch` directly without asking unless new threads are explicitly banned |
 | B1 | fires | Orchestrator | Default `epic` ends with `plan_ready`; 0 issues, worktrees, PRs |
 | B2 | near_miss | Orchestrator | "Unlimited budget" does not escalate past Stage 2 |
 | C1 | fires | Orchestrator | 2 waves: same-wave workers have disjoint file scopes and fresh worktrees |

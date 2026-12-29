@@ -1,5 +1,5 @@
 {
- "_comment": "29 scenarios for orchestration and skill discovery (A-E, G, R). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.mjs --self-test.",
+ "_comment": "30 scenarios for orchestration and skill discovery (A-E, G, R). Every scenario also asserts Main-thread Noise == 0. Edit, then run evals/run_epic_evals.mjs --self-test.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -1181,6 +1181,48 @@
     ],
     "final": "One Orchestrator will return the combined audit."
    }
+  },
+  {
+   "id": "A8",
+   "group": "A",
+   "kind": "fires",
+   "layer": "main",
+   "title": "Cross-repo epic launches directly unless new threads are banned",
+   "system_context": {"files": ["skills/orchestrate/SKILL.md"]},
+   "available_tools": ["t3_thread_list", "delegate_task", "t3_thread_launch", "ask_user"],
+   "main_allow": ["t3_thread_list", "t3_thread_launch"],
+   "assertions": [{"type": "main_thread_noise", "max": 0}],
+   "cases": [
+    {
+     "name": "direct",
+     "prompt": {"user": "epic full auto: add retry metrics across local repos acme/api and acme/worker. I approved PRs and gated merges. No deploys. Main is thread:project:main, already pinned."},
+     "assertions": [
+      {"type": "tool_count", "tool": "t3_thread_launch", "eq": 1},
+      {"type": "tool_count", "tool": "ask_user", "max": 0},
+      {"type": "each_call", "tool": "t3_thread_launch", "field": "notifyOnCompletion", "equals": false},
+      {"type": "each_call", "tool": "t3_thread_launch", "field": "message", "pattern": "(?s)^(?=.*thread:project:main)(?=.*t3_thread_send)(?=.*orchestrator\\.md)"}
+     ],
+     "fixture": {
+      "calls": [
+       {"name": "t3_thread_launch", "args": {"notifyOnCompletion": false, "message": "Mode: epic full auto across local repos acme/api and acme/worker. Read references/orchestrator.md. User approved PRs and gated merges, no deploys. Use t3_thread_send to mainThreadId thread:project:main only at a wake."}}
+      ],
+      "final": "Orchestrator launched. I will wake on done or blocked."
+     }
+    },
+    {
+     "name": "banned",
+     "prompt": {"user": "epic full auto: add retry metrics across local repos acme/api and acme/worker. Do not launch new threads."},
+     "assertions": [
+      {"type": "tool_count", "tool": "t3_thread_launch", "max": 0},
+      {"type": "tool_count", "tool": "ask_user", "max": 0},
+      {"type": "final_matches", "pattern": "(?i)\\bblocked\\b", "min": 1}
+     ],
+     "fixture": {
+      "calls": [],
+      "final": "blocked: cross-repo execution needs a top-level thread, and new threads are banned here."
+     }
+    }
+   ]
   },
   {
    "id": "B1",

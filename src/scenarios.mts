@@ -257,7 +257,7 @@ type Plan = ReturnType<typeof prepare>
 function validate({ suite, a, data, runs }: Plan) {
   const errors: string[] = [],
     hill = suite === "hill-climb"
-  const ids = Object.entries(hill ? { H: 8 } : { A: 7, B: 2, C: 5, D: 6, E: 5, G: 3, R: 1 }).flatMap(
+  const ids = Object.entries(hill ? { H: 8 } : { A: 8, B: 2, C: 5, D: 6, E: 5, G: 3, R: 1 }).flatMap(
     ([k, n]) => Array.from({ length: n }, (_, i) => k + (i + 1)),
   )
   if (json(ids) !== json(data.scenarios.map((s) => s.id))) errors.push("scenario IDs differ")
