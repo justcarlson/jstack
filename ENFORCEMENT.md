@@ -1,7 +1,7 @@
 # Where jstack enforces each rule
 
-Claude Code and Codex 0.180 use trusted `hooks/hooks.json` (PreToolUse,
-PostCompact, Stop). Antigravity uses `hooks.json` (no PostCompact).
+Claude Code loads PreToolUse, PostCompact and Stop from `hooks/hooks.json`.
+Antigravity uses `hooks.json` (no PostCompact).
 OpenCode 2.6.7 uses the V2 `plugins/opencode/jstack-guard.ts` adapter for
 execute.before, permission.evaluate and compaction, with optional tool.use
 denials. It has no equivalent Stop handler. Enable the adapter or plugin
@@ -12,6 +12,45 @@ Keep prose for unverified clients and paths. Offline contracts cannot prove
 client loading or live decisions. Hooks reduce mistakes. Only the authorized
 owner can publish. Enforce lineage and grants at dispatch, metering at the
 final proxy, and required checks and protection at the forge.
+
+## Codex 0.180.0
+
+Codex enables native `hooks` by default and has removed `plugin_hooks`.
+Run `./install.sh --client codex` from a checkout you trust and keep it
+available. The installer registers three commands in `$CODEX_HOME/hooks.json`
+(default `~/.codex/hooks.json`). They call `bin/jstack-guard.mjs` directly.
+
+- PreToolUse runs `pre-tool` with the Rust regex `.*` and a 10-second timeout.
+- PostCompact runs `post-compact` without a matcher and times out after 10 seconds.
+- Stop runs `stop` without a matcher and times out after 15 seconds.
+
+Codex silently skips untrusted hooks. The installer uses the Codex app-server
+to list hooks, write each matching jstack definition's `currentHash` to
+`[hooks.state."<key>"].trusted_hash` in `config.toml` and verify trust.
+The hash covers the definition only. Changes to the script at the same path
+do not invalidate it. Keep the checkout under trusted control.
+
+Use `./install.sh --client codex --hooks-only --check` to check definitions
+and live trust. Use `--reconcile` to repair drift or `--uninstall` to remove
+the managed hooks and their matching trust entries. With `--hooks-only`,
+jstack skips skill installation, reconciliation and removal. The Codex
+app-server may initialize its own `skills/.system` directory on startup.
+Use the same flag with `--json-api check|apply|reconcile`. Selecting
+skills with `--only` skips hook management. Codex trust keys depend on array
+indices, so jstack updates its groups in place, appends new groups and leaves
+an empty group on removal when a user group follows it.
+
+Set `--codex-bin PATH` or `JSTACK_CODEX_BIN` to select the executable.
+Otherwise jstack searches PATH and then `~/.local/bin/codex`. Without Codex
+it manages definitions only and reports that trust is unverified. Run
+`--reconcile` with Codex available before relying on enforcement.
+
+PreToolUse treats `apply_patch` content as data. With `JSTACK_ALLOWED_GLOBS`
+set it checks every add, update, delete and move path, including symlink
+targets, and denies unreadable patch headers. PostCompact stays silent on
+success and returns `continue: false` with a `stopReason` on denial.
+
+## Enforcers
 
 | Rule | Enforcer | Note |
 | --- | --- | --- |

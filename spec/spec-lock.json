@@ -23,6 +23,10 @@
     {
       "config": "spec/Wave.cfg",
       "min_states": 497
+    },
+    {
+      "config": "spec/HookTrust.cfg",
+      "min_states": 42
     }
   ],
   "liveness": [
@@ -43,6 +47,9 @@
     },
     {
       "config": "spec/WaveLive.cfg"
+    },
+    {
+      "config": "spec/HookTrustLive.cfg"
     }
   ],
   "weaker": [
@@ -69,6 +76,10 @@
     {
       "config": "spec/WaveWeak.cfg",
       "expected_invariant": "BoundedAdmission"
+    },
+    {
+      "config": "spec/HookTrustWeak.cfg",
+      "expected_invariant": "SlotIsolation"
     }
   ],
   "flips": [
@@ -106,6 +117,12 @@
       "name": "WaveGuard",
       "invariant": "BoundedAdmission",
       "spec": "spec/Wave.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "HookTrustGuard",
+      "invariant": "SlotIsolation",
+      "spec": "spec/HookTrust.tla",
       "guard": "IF Atomic THEN"
     }
   ]

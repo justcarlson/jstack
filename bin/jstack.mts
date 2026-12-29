@@ -152,7 +152,7 @@ async function main() {
     })
     const denied =
       group === "guard" &&
-      /"(?:decision|permissionDecision)":"(?:deny|block|continue)"/.test(child.stdout ?? "")
+      /"(?:decision|permissionDecision)":"(?:deny|block|continue)"|"continue":false/.test(child.stdout ?? "")
     const result = checked<Receipt>(definition.receipt(action, denied ? 1 : (child.status ?? 1)))
     if (process.env.JSTACK_EVENTS_FILE) localSink(process.env.JSTACK_EVENTS_FILE).record?.(result)
     output(process.env.JSTACK_CAPTAIN === "1" ? captain.submit(result) : result)

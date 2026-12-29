@@ -1,7 +1,9 @@
 import * as fs from "node:fs"
+import { spawn } from "node:child_process"
+import { createInterface } from "node:readline"
 import { homedir } from "node:os"
-import { join, dirname, resolve, basename } from "node:path"
-import { Predicate, Result } from "effect"
+import { join, dirname, resolve, basename, delimiter } from "node:path"
+import { Effect, Predicate, Result } from "effect"
 import {
   args,
   attempt,
@@ -9,6 +11,10 @@ import {
   load,
   read,
   record,
+  docs,
+  compact,
+  parse,
+  type Doc,
   str,
   array,
   proc,
@@ -22,7 +28,7 @@ import {
   describe,
   CliFailure,
 } from "../src/cli.mts"
-import { locked } from "../src/lock.mts"
+import { acquire } from "../src/lock.mts"
 import { cap, digest, loadRig, schema } from "../src/rig.mts"
 import {
   available,
@@ -57,8 +63,8 @@ const legacy = "jstack.install/1",
   clients = [...plugins, "codex", "opencode"]
 const options = Result.try(() => {
   const parsed = args(
-    "home only mode rig client render-dir bundle-dir claude-bin hooks-dir json-api schema inspect",
-    "check reconcile uninstall install-hook no-deps json help",
+    "home only mode rig client render-dir bundle-dir claude-bin codex-bin hooks-dir json-api schema inspect",
+    "check reconcile uninstall install-hook hooks-only no-deps json help",
   )
   ensure(
     !parsed.tail.length &&
@@ -99,6 +105,7 @@ const check = a.has("check") || apiCheck,
   uninstall = a.has("uninstall"),
   repair = a.has("reconcile") || api === "reconcile"
 const mode = a.get("mode", "symlink")
+const hooksOnly = a.has("hooks-only")
 const targets: Record<string, string> = {
   codex: env.CODEX_HOME || join(home, ".codex"),
   opencode: join(config, "opencode"),
@@ -133,7 +140,205 @@ function registered() {
     .flatMap(([, v]) => (Array.isArray(v) ? v : [v]))
     .map(record)
 }
-function execute() {
+function codexBinary() {
+  const requested = a.get("codex-bin", process.env.JSTACK_CODEX_BIN || "codex")
+  const dirs = process.env.PATH?.split(delimiter) ?? []
+  if (requested === "codex") dirs.push(join(home, ".local/bin"))
+  return (requested.includes("/") ? [resolve(requested)] : dirs.map((d) => resolve(d, requested))).find(
+    (file) =>
+      attempt(() => {
+        fs.accessSync(file, fs.constants.X_OK)
+        return fs.statSync(file).isFile()
+      }),
+  )
+}
+
+type CodexSlot = { event: string; index: number; command: string }
+type Rpc = (method: string, params: Doc) => Promise<Doc>
+async function withCodex(binary: string, dir: string, run: (call: Rpc) => Promise<void>) {
+  const child = spawn(binary, ["app-server", "--listen", "stdio://"], {
+    cwd: dir,
+    env: { ...process.env, HOME: home, CODEX_HOME: dir },
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: 15000,
+    killSignal: "SIGKILL",
+  })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  child.on("error", () => child.stdout.destroy())
+  child.stdin.on("error", () => child.kill())
+  let sequence = 0
+  const call: Rpc = async (method, params) => {
+    const id = method === "initialized" ? undefined : ++sequence
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
+    if (!id) return {}
+    for (;;) {
+      const next = await lines.next()
+      ensure(!next.done, "Codex app-server closed during " + method)
+      const message = parse<Doc>(next.value)
+      if (message.id !== id) continue
+      ensure(!message.error && Predicate.isObject(message.result), "Codex " + method + " failed")
+      return message.result
+    }
+  }
+  async function session() {
+    await call("initialize", {
+      clientInfo: { name: "jstack", version },
+      capabilities: { experimentalApi: true },
+    })
+    await call("initialized", {})
+    await run(call)
+  }
+  await session().finally(() => child.stdin.end())
+}
+
+// Match a complete invocation, never a path embedded in someone else's command.
+function guardCommand(value: unknown) {
+  const command = str(record(value).command)
+  const args =
+    /^node\s+(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|([^\s"';&|]+))(?:\s+(pre-tool|post-compact|stop))?$/.exec(
+      command,
+    )
+  if (record(value).type !== "command" || !args) return
+  const path = args[1] ?? args[2] ?? args[3]!
+  if (
+    basename(path) === "jstack-guard.mjs" ||
+    /(?:^|\/)hooks\/(?:pre-tool|stop-proof)-guard\.mjs$/.test(path)
+  )
+    return command
+}
+
+async function listedHooks(call: Rpc, file: string, entries: CodexSlot[]) {
+  const { data } = await call("hooks/list", { cwd: dirname(file) })
+  const result = record(array(data)[0]).hooks
+  ensure(Array.isArray(result), "Invalid Codex hooks/list response")
+  const hooks = docs(result)
+  return entries.map(({ event, index, command }) => {
+    // Codex reports camelCase event names but embeds snake_case in state keys.
+    const name = event.replace(/[A-Z]/g, (s) => "_" + s.toLowerCase()).slice(1)
+    const key = file + ":" + name + ":" + index + ":0"
+    const hook = hooks.find(
+      (h) =>
+        h.sourcePath === file &&
+        h.key === key &&
+        h.command === command &&
+        str(h.eventName).toLowerCase() === event.toLowerCase(),
+    )
+    return { event, key, hook }
+  })
+}
+
+async function codexHooks(inspect: (name: string, state: string) => void, log: (line: string) => void) {
+  const dir = real(resolve(targets.codex!)),
+    file = join(dir, "hooks.json")
+  const exists = stat(file)
+  ensure(!exists || exists.isFile(), file + ": conflict")
+  const original = exists ? read(file) : undefined
+  const data = original === undefined ? {} : parse<Doc>(original)
+  ensure(
+    Predicate.isObject(data) && (!("hooks" in data) || Predicate.isObject(data.hooks)),
+    file + ": invalid hooks",
+  )
+  const events = record(data.hooks)
+  const slots: CodexSlot[] = [],
+    retired: CodexSlot[] = []
+  const script = join(root, "bin/jstack-guard.mjs").replace(/["\\$`]/g, "\\$&")
+  let changed = false
+  for (const [event, action, timeout] of [
+    ["PreToolUse", "pre-tool", 10],
+    ["PostCompact", "post-compact", 10],
+    ["Stop", "stop", 15],
+  ] as const) {
+    ensure(!(event in events) || Array.isArray(events[event]), file + ": invalid " + event)
+    const groups = array(events[event])
+    const command = 'node "' + script + '" ' + action
+    const wanted = {
+      ...(event === "PreToolUse" ? { matcher: ".*" } : {}),
+      hooks: [{ type: "command", command, timeout }],
+    }
+    const owned: CodexSlot[] = []
+    for (const [index, group] of groups.entries()) {
+      const handlers = array(record(group).hooks)
+      const existing = handlers.map(guardCommand).find(Boolean)
+      if (!existing) continue
+      ensure(handlers.length === 1, file + ": mixed hook group at " + event + "[" + index + "]")
+      owned.push({ event, index, command: existing })
+    }
+    if (uninstall && !owned.length) continue
+    const index = owned[0]?.index ?? groups.length
+    const state = !owned.length
+      ? "missing"
+      : owned.length === 1 && compact(groups[index]) === compact(wanted)
+        ? "ok"
+        : "drift"
+    if (check) inspect(file + " " + event, state)
+    if (!uninstall) {
+      slots.push({ event, index, command })
+      groups[index] = wanted
+    }
+    // Codex uses both indices in the trust key. Leave an empty group before any later user group.
+    for (const slot of owned.slice(uninstall ? 0 : 1).reverse()) {
+      retired.push(slot)
+      if (slot.index === groups.length - 1) groups.pop()
+      else groups[slot.index] = { hooks: [] }
+    }
+    if (groups.length) events[event] = groups
+    else delete events[event]
+    changed ||= uninstall || state !== "ok"
+  }
+  if (api === "plan" || (!slots.length && !retired.length)) return
+  const binary = codexBinary()
+  if (!binary) log("Codex executable unavailable. Hook trust was not verified.")
+  let expected = original
+  function unchanged() {
+    ensure((stat(file) ? read(file) : undefined) === expected, file + ": changed during installation")
+  }
+  async function trust(entries: CodexSlot[], removing: boolean) {
+    if (!binary || !entries.length || expected === undefined) return
+    await withCodex(binary, dir, async (call) => {
+      let rows = await listedHooks(call, file, entries)
+      unchanged()
+      if (!check) {
+        const edits = rows.flatMap(({ key, hook }) => {
+          if (!hook) return []
+          const editable = removing
+            ? hook.trustStatus !== "untrusted" || hook.enabled === false
+            : hook.enabled !== false &&
+              str(hook.currentHash) &&
+              (hook.trustStatus === "modified" || hook.trustStatus === "untrusted")
+          if (!editable) return []
+          const keyPath = "hooks.state." + JSON.stringify(key) + (removing ? "" : ".trusted_hash")
+          return [{ keyPath, value: removing ? null : hook.currentHash, mergeStrategy: "upsert" }]
+        })
+        if (edits.length) {
+          ensure(!stat(join(dir, "config.toml"))?.isSymbolicLink(), "Codex config.toml is a symlink")
+          await call("config/batchWrite", { edits })
+          rows = await listedHooks(call, file, entries)
+          unchanged()
+        }
+      }
+      for (const { event, hook } of rows) {
+        const state = hook?.enabled === false ? "disabled" : str(hook?.trustStatus) || "missing"
+        if (!removing) inspect("codex: " + event + " trust", state === "trusted" ? "ok" : state)
+        else ensure(state === "untrusted", "Could not retire " + event + " hook state: " + state)
+      }
+    })
+  }
+  // Retire trust while the old file still proves slot ownership, then list the published definitions.
+  if (!check && changed) {
+    await trust(retired, true)
+    unchanged()
+    if (Object.keys(events).length) data.hooks = events
+    else delete data.hooks
+    if (Object.keys(data).length) {
+      expected = json(data)
+      atomic(file, expected)
+    } else fs.unlinkSync(file)
+    log(file + (uninstall ? ": removed jstack hooks" : ": installed jstack hooks"))
+  }
+  await trust(slots, false)
+}
+
+async function execute() {
   ensure(
     !api || ["plan", "meta", "check", "render", "apply", "reconcile"].includes(api),
     "invalid --json-api",
@@ -148,7 +353,7 @@ function execute() {
     2,
   )
   ensure(!a.has("rig") || fs.existsSync(rigPath), "--rig does not exist", 2)
-  const rig = !uninstall && fs.existsSync(rigPath) ? loadRig(rigPath) : null
+  const rig = !hooksOnly && !uninstall && fs.existsSync(rigPath) ? loadRig(rigPath) : null
   const rigDigest = rig ? digest(rig) : ""
   const client = a.get("client", "all")
   const detected = Object.fromEntries(
@@ -159,7 +364,10 @@ function execute() {
         : fs.existsSync(targets[c]!),
     ]),
   )
-  const chosen = client === "all" ? clients.filter((c) => detected[c]) : [client]
+  const chosen = (client === "all" ? clients.filter((c) => detected[c]) : [client]).filter(
+    (c) => !hooksOnly || c === "codex",
+  )
+  ensure(!hooksOnly || client === "all" || client === "codex", "--hooks-only requires Codex", 2)
   ensure(
     chosen.every((c) => clients.includes(c)) && (chosen.length || api),
     "no supported client found. Pass --client",
@@ -173,7 +381,7 @@ function execute() {
         .filter(Boolean)
     : available
   ensure(picked.length && picked.every((x) => /^[a-z0-9][a-z0-9-]*$/.test(x)), "invalid --only", 2)
-  const names = uninstall ? picked : resolveSkills(picked, !a.has("no-deps"))
+  const names = hooksOnly ? [] : uninstall ? picked : resolveSkills(picked, !a.has("no-deps"))
   const added = names.filter((n) => !picked.includes(n))
   const lines: string[] = [],
     errors: string[] = [],
@@ -192,7 +400,9 @@ function execute() {
     if (state !== "ok") errors.push(name + ": " + state)
   }
   if (added.length) log("adding dependencies: " + added.join(", "))
-  const slots = available.map((n) => slot(n, renderRoot, rig ?? {}, rigDigest)).filter((s) => s.has_slot)
+  const slots = (hooksOnly ? [] : available)
+    .map((n) => slot(n, renderRoot, rig ?? {}, rigDigest))
+    .filter((s) => s.has_slot)
   const meta = {
     schema: protocol,
     operation: api,
@@ -432,9 +642,24 @@ function execute() {
   }
   function hooks() {
     const dir = a.get("hooks-dir") || resolve(root, exec(["git", "rev-parse", "--git-path", "hooks"], root))
-    const args = ["client", "mode", "home", "rig", "render-dir", "bundle-dir", "claude-bin"]
+    const args = [
+      "client",
+      "mode",
+      "home",
+      "rig",
+      "render-dir",
+      "bundle-dir",
+      "claude-bin",
+      "codex-bin",
+      "only",
+    ]
       .filter((k) => a.has(k))
-      .flatMap((k) => ["--" + k, ["client", "mode", "claude-bin"].includes(k) ? a.get(k) : resolve(a.get(k))])
+      .flatMap((k) => [
+        "--" + k,
+        ["client", "mode", "claude-bin", "codex-bin", "only"].includes(k) ? a.get(k) : resolve(a.get(k)),
+      ])
+    if (hooksOnly) args.push("--hooks-only")
+    if (a.has("no-deps")) args.push("--no-deps")
     const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
     for (const hook of ["post-merge", "post-checkout"]) {
       const file = join(dir, hook),
@@ -452,7 +677,8 @@ function execute() {
   }
   if (api !== "meta" && api !== "render") {
     native()
-    for (const c of chosen) if (!plugins.includes(c)) skillsFor(c)
+    if (chosen.includes("codex") && (hooksOnly || !a.has("only"))) await codexHooks(inspect, log)
+    for (const c of chosen) if (!hooksOnly && !plugins.includes(c)) skillsFor(c)
     if (a.has("install-hook")) hooks()
   }
   const code = errors.length ? 1 : 0
@@ -461,16 +687,22 @@ function execute() {
 }
 if (a.has("help"))
   console.log(
-    "install.sh [--client all|codex|opencode|antigravity|claude] [--only LIST] [--mode symlink|copy] [--check|--reconcile|--uninstall] [--json-api meta|plan|check|render|apply|reconcile] [--schema jstack.install/1|jstack.install/2]",
+    "install.sh [--client all|codex|opencode|antigravity|claude] [--only LIST|--hooks-only] [--codex-bin PATH] [--mode symlink|copy] [--check|--reconcile|--uninstall] [--json-api meta|plan|check|render|apply|reconcile] [--schema jstack.install/1|jstack.install/2]",
   )
 else {
-  const result = Result.try(() =>
-    check
-      ? execute()
-      : locked(join(home, ".local/share/jstack/install.lock"), () =>
-          locked(join(dirname(bundle), "." + basename(bundle) + ".lock"), execute),
-        ),
-  )
+  const install = Effect.gen(function* () {
+    if (!check) {
+      for (const file of [
+        join(home, ".local/share/jstack/install.lock"),
+        join(dirname(bundle), "." + basename(bundle) + ".lock"),
+      ])
+        yield* Effect.acquireRelease(Effect.try({ try: () => acquire(file), catch: (e) => e }), (release) =>
+          Effect.sync(release),
+        )
+    }
+    return yield* Effect.tryPromise({ try: execute, catch: (e) => e })
+  })
+  const result = await Effect.runPromise(Effect.result(Effect.scoped(install)))
   if (Result.isFailure(result)) {
     const problem = result.failure
     const code = problem instanceof CliFailure ? problem.code : 2

@@ -102,6 +102,26 @@ function currentTarget(path: string) {
   }
   return attempt(() => follow(path, 0))
 }
+// Only file headers are tool arguments. Diff contents can include arbitrary shell text.
+function patchFiles(command: unknown) {
+  const lines = str(command).trimEnd().split(/\r?\n/)
+  if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return
+  const files: string[] = []
+  let canMove = false
+  for (const line of lines) {
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to):(.+)$/.exec(line)
+    if (header) {
+      const path = header[2]!.trim()
+      if (!path || path.includes("\0") || (header[1] === "Move to" && !canMove)) return
+      files.push(path)
+      canMove = header[1] === "Update File"
+    } else {
+      if (!files.length || (line && !/^(?:[+\- ]|@@|\*\*\* End of File$)/.test(line))) return
+      canMove = false
+    }
+  }
+  return files.length ? files : undefined
+}
 function glob(p: string) {
   const rx = p
     .match(/\/\*\*$|\*\*\/|\*\*|./g)
@@ -265,7 +285,9 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
   const ag = record(p.toolCall),
     name = str(ag.name || p.tool_name),
     input = ag.args ?? p.tool_input
-  const cwd = str(p.cwd) || str(array(p.workspacePaths)[0]) || process.cwd()
+  const patch = name === "apply_patch"
+  const workspace = patch ? str(p.workspace_cwd) || str(record(input).workspace_cwd) : ""
+  const cwd = str(p.cwd) || workspace || str(array(p.workspacePaths)[0]) || process.cwd()
   const self = decoded(env.T3CODE_THREAD_ID),
     child = isChild(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
@@ -588,10 +610,11 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     const raw = env.JSTACK_ALLOWED_GLOBS?.trim()
     if (
       !raw ||
-      !has(
-        norm(name),
-        "write edit multiedit notebookedit writefile editfile writetofile replacefilecontent multireplacefilecontent deletefile",
-      )
+      (!patch &&
+        !has(
+          norm(name),
+          "write edit multiedit notebookedit writefile editfile writetofile replacefilecontent multireplacefilecontent deletefile",
+        ))
     )
       return
     const globs = raw
@@ -600,12 +623,20 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       .map((g) => glob(g.trim().replaceAll("\\", "/").replace(/^\.\//, "")))
     const base = currentTarget(resolve(cwd))
     if (!base) return SCOPE_REASON.replace("{path}", cwd)
-    const root = proc(["git", "rev-parse", "--show-toplevel"], base, { timeout: 5000 }).stdout.trim() || base
-    for (const [k, v] of Object.entries(record(input))) {
-      if (!has(norm(k), "filepath path targetfile notebookpath") || !str(v).trim()) continue
-      const path = str(v)
-        .trim()
-        .replace(/^~\//, homedir() + "/")
+    // Codex resolves patch paths after changing directories. Scope stays with the original workspace.
+    const anchor = workspace && workspace !== cwd ? currentTarget(resolve(workspace)) : base
+    if (!anchor) return SCOPE_REASON.replace("{path}", workspace)
+    const root =
+      proc(["git", "rev-parse", "--show-toplevel"], anchor, { timeout: 5000 }).stdout.trim() || anchor
+    const paths = patch
+      ? patchFiles(record(input).command)
+      : Object.entries(record(input))
+          .filter(([k]) => has(norm(k), "filepath path targetfile notebookpath"))
+          .map(([, v]) => str(v).trim())
+          .filter(Boolean)
+    if (!paths) return "Cannot verify apply_patch targets against JSTACK_ALLOWED_GLOBS."
+    for (const file of paths) {
+      const path = file.replace(/^~\//, homedir() + "/")
       const target = currentTarget(resolve(base, path))
       if (!target) return SCOPE_REASON.replace("{path}", path)
       const rel = relative(root, target)
@@ -628,6 +659,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     )
   )
     return unknownTarget
+  if (patch) return scope()
   const deny =
     tool(name, input) ||
     scope() ||
@@ -645,5 +677,9 @@ export function response(p: Doc, env: NodeJS.ProcessEnv, preview = false) {
     if (preview || denial || !isChild(id) || env.JSTACK_HUMAN_BREAK_GLASS === "1") return { denial }
     return { denial: reserve(id, event.hook_event_name === "PostCompact", env) }
   })
-  return envelope(kind, result ? result.denial : "Worker reservation or policy check failed.")
+  return envelope(
+    kind,
+    result ? result.denial : "Worker reservation or policy check failed.",
+    event.hook_event_name === "PostCompact",
+  )
 }

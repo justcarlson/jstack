@@ -26,11 +26,8 @@ function fill(x: unknown, a: Doc): unknown {
     : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(v, a)]))
 }
 test("both contracts recognize shell wrappers, input files and the actual branch", (d) => {
-  for (const [deny, commands] of [
-    [true, block],
-    [false, allow],
-  ] as const)
-    for (const command of commands) both(deny, env(d), "Bash", { command })
+  for (const command of block) both(true, env(d), "Bash", { command })
+  for (const command of allow) both(false, env(d), "Bash", { command })
   for (const [deny, value] of [
     [true, [{ path: "github.update_repository_ruleset", input: {} }]],
     [false, { body: "gh api -X POST rulesets" }],
@@ -46,11 +43,8 @@ test("both contracts recognize shell wrappers, input files and the actual branch
   both(true, env(d), "Bash", { command: "git push" })
 })
 test("thread ownership survives every organize wrapper while quoted text is inert", (d) => {
-  for (const [deny, scenarios] of [
-    [true, denySettle],
-    [false, allowSettle],
-  ] as const)
-    for (const [a, thread, vars] of scenarios) {
+  for (const deny of [true, false])
+    for (const [a, thread, vars] of deny ? denySettle : allowSettle) {
       const e = env(d, { T3CODE_THREAD_ID: thread, ...vars })
       for (const [tool, input] of Object.values(calls)) both(deny, e, tool, record(fill(input, a)))
     }
@@ -60,40 +54,18 @@ test("thread ownership survives every organize wrapper while quoted text is iner
 })
 test("only an active, private, coordinator-bound lease with matching target can authorize delegation", (d) => {
   const id = "coordinator",
-    target = {
-      providerInstanceId: "opencode",
-      model: "venice-gateway/swarm-fast",
-      options: { variant: "low" },
-    }
+    model = "venice-gateway/swarm-fast"
+  const target = { providerInstanceId: "opencode", model, options: { variant: "low" } }
   const path = d + "/jstack/wave/state.json",
     vars = { JSTACK_WAVE_STATE: path, T3CODE_THREAD_ID: id }
   const check = (deny = true, extra: NodeJS.ProcessEnv = {}) =>
     both(deny, env(d, { ...vars, ...extra }), "mcp__t3-code__delegate_task", { task: "x", target })
-  const write = (mods: Doc, mode = 0o600) =>
-    atomic(
-      path,
-      json({
-        schema: "jstack.wave-state/1",
-        leases: {
-          l1: {
-            schema: "jstack.wave-lease/1",
-            lease_id: "l1",
-            run_id: "r1",
-            wave_id: "w1",
-            seat_id: "s1",
-            task_id: "t1",
-            nonce: "n1",
-            coordinator_id: id,
-            target,
-            status: "active",
-            fenced: false,
-            expires_at: "2099-01-01T00:00:00Z",
-            ...mods,
-          },
-        },
-      }),
-      mode,
-    )
+  const ids = { lease_id: "l1", run_id: "r1", wave_id: "w1", seat_id: "s1", task_id: "t1", nonce: "n1" }
+  const lease = { ...ids, schema: "jstack.wave-lease/1", coordinator_id: id, target }
+  const write = (mods: Doc, mode = 0o600) => {
+    const l1 = { ...lease, status: "active", fenced: false, expires_at: "2099-01-01T00:00:00Z", ...mods }
+    atomic(path, json({ schema: "jstack.wave-state/1", leases: { l1 } }), mode)
+  }
   check()
   for (const change of [
     { fenced: true },
@@ -116,12 +88,23 @@ test("only an active, private, coordinator-bound lease with matching target can 
   check(true, { JSTACK_WAVE_STATE: d + "/link" })
   check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
 })
-test("scoped writes through dangling links use the eventual target and deny cycles", (d) => {
+test("patch targets use the effective directory and share workspace scope and link checks with writes", (d) => {
+  repo(d)
+  for (const dir of ["src", "docs"]) mkdirSync(d + "/" + dir)
+  const e = { JSTACK_ALLOWED_GLOBS: "src/**" }
+  const patch = (cwd: string, path: string) => {
+    const command = "*** Begin Patch\n*** Add File: " + path + "\n+ok\n*** End Patch"
+    const p = { turn_id: "1", workspace_cwd: d, cwd, tool_name: "apply_patch" }
+    return response({ ...p, tool_input: { command } }, e)
+  }
+  for (const cwd of ["/", d + "/docs"]) expect(patch(cwd, "src/evil.ts")).toBeDefined()
+  expect(patch(d + "/src", "ok.ts")).toBeUndefined()
   const check = (path: string) => {
     const input = json({ toolCall: { name: "Write", args: { path } } })
-    return parse(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, { JSTACK_ALLOWED_GLOBS: "src/**" })))
+    const result = parse<Doc>(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, e)))
+    expect(Boolean(patch(d, path))).toBe(result.decision === "deny")
+    return result
   }
-  mkdirSync(d + "/src")
   symlinkSync("../out", d + "/src/escape")
   symlinkSync("src/escape", d + "/link")
   symlinkSync("src/new", d + "/local")
@@ -136,9 +119,8 @@ test("stop only challenges unverified work once and malformed inputs fail closed
     pre = "hooks/pre-tool-guard.mjs"
   for (const raw of ["", "not json", "[]", "null", '{"toolCall":5}'])
     for (const hook of [pre, stop]) expect(ok(cli(d, hook, [], raw))).toMatch(/deny|block|continue/)
-  expect(
-    ok(cli(d, pre, [], json({ tool_name: "Bash", tool_input: { command: "gh auth token" } }))),
-  ).toContain("deny")
+  const bash = { tool_name: "Bash", tool_input: { command: "gh auth token" } }
+  expect(ok(cli(d, pre, [], json(bash)))).toContain("deny")
   repo(d)
   const file = d + "/.proof/pack.json",
     ag = { workspacePaths: [d], conversationId: "c" },
@@ -188,20 +170,9 @@ test("competing hook processes spend the final worker reservation once", (d) => 
   atomic(path, "T".repeat(299))
   const payload = json({ tool_name: "Bash", tool_input: { command: "echo hi" } })
   atomic(d + "/event", payload)
-  ok(
-    proc(
-      [
-        "sh",
-        "-ec",
-        'for i in 1 2 3 4; do "$@" <event >"out$i" & done; wait',
-        "test",
-        process.execPath,
-        root + "/hooks/pre-tool-guard.mjs",
-      ],
-      d,
-      { env: env(d, { T3CODE_THREAD_ID: worker }) },
-    ),
-  )
+  const race = 'for i in 1 2 3 4; do "$@" <event >"out$i" & done; wait'
+  const argv = ["sh", "-ec", race, "test", process.execPath, root + "/hooks/pre-tool-guard.mjs"]
+  ok(proc(argv, d, { env: locked }))
   const replies = [1, 2, 3, 4].map((i) => read(d + "/out" + i))
   expect(replies.filter((s) => s.includes("Worker limit reached"))).toHaveLength(3)
   expect(read(path)).toBe("T".repeat(300))
