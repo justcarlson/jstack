@@ -2,9 +2,8 @@
 # and copy bin/jstack.mjs to .github/scripts/jstack.mjs.
 # Wire this job into branch protection or as a `needs:` dependency of `ci-ok`.
 #
-# Base-branch policy: checks out full history and runs the copy of jstack.mjs
-# from origin/<base_ref>, so a PR cannot weaken its own invariants, state floors,
-# or lock script.
+# Prefer the base branch's CLI, then its legacy checker. Only first-time
+# adoption uses the proposed CLI. Both checks use the same base commit.
 name: spec-gate
 
 on:
@@ -32,29 +31,27 @@ jobs:
         with:
           node-version: "24.22.0"
           package-manager-cache: false
-      - name: Load base-branch jstack.mjs
+      - name: Lock specs, run models and verify the report
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          set -euo pipefail
-          git show "origin/${BASE_REF}:.github/scripts/jstack.mjs" > "$RUNNER_TEMP/jstack.mjs"
-
-      - name: Guard specs and manifests against base branch
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: node "$RUNNER_TEMP/jstack.mjs" gate spec lock --base "origin/${BASE_REF}"
-
-      # Replace this step with your repo's pinned tla-ts / Quint runner command.
-      # It must write JSON matching the base spec-lock.json manifest.
-      - name: Run protocol model checks
-        env:
           SPEC_REPORT: ${{ runner.temp }}/spec-report.json
         run: |
           set -euo pipefail
+          base=$(git rev-parse --verify "origin/${BASE_REF}^{commit}")
+          cli=.github/scripts/jstack.mjs
+          legacy=.github/scripts/spec-lock.mjs
+          checker=(node "$RUNNER_TEMP/jstack.mjs" gate spec)
+          if git cat-file -e "$base:$cli" 2>/dev/null; then
+            git show "$base:$cli" > "$RUNNER_TEMP/jstack.mjs"
+          elif git cat-file -e "$base:$legacy" 2>/dev/null; then
+            git show "$base:$legacy" > "$RUNNER_TEMP/spec-lock.mjs"
+            checker=(node "$RUNNER_TEMP/spec-lock.mjs")
+          else
+            cp "$cli" "$RUNNER_TEMP/jstack.mjs"
+          fi
+
+          "${checker[@]}" lock --base "$base"
+          # Replace this command with your tla-ts or Quint runner. Its JSON
+          # report must satisfy the base spec-lock.json manifest.
           npm run test:spec -- --report "$SPEC_REPORT"
-
-      - name: Verify anti-verification-theater report against base manifest
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          SPEC_REPORT: ${{ runner.temp }}/spec-report.json
-        run: node "$RUNNER_TEMP/jstack.mjs" gate spec check-report "$SPEC_REPORT" --base "origin/${BASE_REF}"
+          "${checker[@]}" check-report "$SPEC_REPORT" --base "$base" --strict-liveness

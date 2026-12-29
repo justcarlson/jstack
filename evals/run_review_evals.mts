@@ -10,7 +10,7 @@ const decode = (input: string) =>
 // Run both review contracts from clean, dependency-free copies of the installed skills.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -91,15 +91,6 @@ function briefArgs(mode: string, ...extra: string[]) {
   ]
 }
 
-function briefSubprocess(mode: string, ...extra: string[]) {
-  const home = join(tmp, mode)
-  const script = join(home, ".local/share/jstack/rendered/plugin/bin/jstack.mjs")
-  return spawnSync(process.execPath, [script, "ship", "review", ...briefArgs(mode, ...extra)], {
-    cwd: repo,
-    encoding: "utf8",
-  })
-}
-
 function brief(mode: string, ...extra: string[]) {
   const run = runners.get(mode)
   if (!run) fail(`Missing runner for ${mode}`)
@@ -169,8 +160,12 @@ try {
         input,
       }),
     )
-    // Real subprocess CLI smoke on each isolated install.
-    const result = briefSubprocess(mode, "--paths", "one file")
+    const link = join(tmp, mode, "jstack")
+    symlinkSync(installed, link)
+    const result = spawnSync(link, ["ship", "review", ...briefArgs(mode, "--paths", "one file")], {
+      cwd: repo,
+      encoding: "utf8",
+    })
     assert.equal(result.status, 0, result.stderr)
     const { task, target, metadata } = decode(result.stdout)
     assert.equal(metadata.files, 1)
@@ -178,7 +173,8 @@ try {
     if (mode === "sol-loop") assert.equal(target.options.serviceTier, "default")
     if (mode === "council") assert.equal(target.options.fastMode, false)
     const rules = mode === "council" ? ["6/10", "7/10"] : ["VERDICT:", "S1"]
-    for (const word of [...rules, "test-bar.md", "Scratch:", "Out of scope: UI", "-- 'one file'"])
+    const bar = realpathSync(resolve(dirname(installed), "../skills/project-goals/references/test-bar.md"))
+    for (const word of [...rules, "Test bar: " + bar + ".", "Scratch:", "Out of scope: UI", "-- 'one file'"])
       assert(task.includes(word), word)
     process.chdir(repo)
     assert.equal(decode(brief(mode, "--paths", "one file").stdout).metadata.hit, true)
