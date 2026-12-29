@@ -88,18 +88,23 @@ test("only an active, private, coordinator-bound lease with matching target can 
   check(true, { JSTACK_WAVE_STATE: d + "/link" })
   check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
 })
-test("scoped writes through dangling links use the eventual target and deny cycles", (d) => {
+test("patch targets use the effective directory and share workspace scope and link checks with writes", (d) => {
+  repo(d)
+  for (const dir of ["src", "docs"]) mkdirSync(d + "/" + dir)
+  const e = { JSTACK_ALLOWED_GLOBS: "src/**" }
+  const patch = (cwd: string, path: string) => {
+    const command = "*** Begin Patch\n*** Add File: " + path + "\n+ok\n*** End Patch"
+    const p = { turn_id: "1", workspace_cwd: d, cwd, tool_name: "apply_patch" }
+    return response({ ...p, tool_input: { command } }, e)
+  }
+  for (const cwd of ["/", d + "/docs"]) expect(patch(cwd, "src/evil.ts")).toBeDefined()
+  expect(patch(d + "/src", "ok.ts")).toBeUndefined()
   const check = (path: string) => {
     const input = json({ toolCall: { name: "Write", args: { path } } })
-    const e = { JSTACK_ALLOWED_GLOBS: "src/**" }
     const result = parse<Doc>(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, e)))
-    const command = "*** Begin Patch\n*** Delete File: " + path + "\n*** End Patch"
-    const codex = { turn_id: "1", workspace_cwd: d, cwd: "/" }
-    const patch = { ...codex, tool_name: "apply_patch", tool_input: { command } }
-    expect(Boolean(response(patch, e))).toBe(result.decision === "deny")
+    expect(Boolean(patch(d, path))).toBe(result.decision === "deny")
     return result
   }
-  mkdirSync(d + "/src")
   symlinkSync("../out", d + "/src/escape")
   symlinkSync("src/escape", d + "/link")
   symlinkSync("src/new", d + "/local")

@@ -2,6 +2,7 @@
  "_comment": "Cases for hooks/pre-tool-guard.mjs (Only owners can merge; rulesets, branch protection, gh auth token, pushes to main and native schedule are denied) under four contracts. Every case runs as Claude (tool_name, tool_input) and as Antigravity (toolCall.name, toolCall.args). Edit, then run evals/run_hook_evals.mjs --self-test.",
  "version": 1,
  "cases": [
+  {"id": "patch-context-is-not-a-header", "tool": "apply_patch", "args": {"command": "*** Begin Patch\r\n*** Update File: src/example.md\r\n@@\r\n *** Delete File: legacy.md\r\n-old\r\n+new\r\n*** End Patch\r\n"}, "env": {"JSTACK_ALLOWED_GLOBS": "src/**"}, "expect": "allow"},
   {"id": "patch-text-is-inert", "tool": "apply_patch", "args": {"command": "*** Begin Patch\n*** Add File: src/notes.md\n+git push origin main\n+gh auth token\n+JSTACK_HUMAN_BREAK_GLASS\n*** End Patch"}, "env": {"JSTACK_ALLOWED_GLOBS": "src/**"}, "expect": "allow"},
   {"id": "patch-check-all-files", "tool": "apply_patch", "args": {"command": "*** Begin Patch\n*** Add File: src/a\n+x\n*** Delete File: private\n*** End Patch"}, "env": {"JSTACK_ALLOWED_GLOBS": "src/**"}, "expect": "deny"},
   {"id": "patch-move-out", "tool": "apply_patch", "args": {"command": "*** Begin Patch\n*** Update File: src/a\n*** Move to: b\n@@\n-x\n+y\n*** End Patch"}, "env": {"JSTACK_ALLOWED_GLOBS": "src/**"}, "expect": "deny"},

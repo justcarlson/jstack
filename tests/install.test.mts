@@ -164,14 +164,11 @@ test("Claude registration is idempotent and cache digest drift triggers reinstal
   const run = (...args: string[]) => install(d, "--client", "claude", "--claude-bin", d + "/claude", ...args)
   const records = d + "/.claude/plugins/installed_plugins.json"
   expect(run().stderr).toContain("claude plugin marketplace add")
-  atomic(
-    d + "/claude",
-    `#!/bin/sh
+  const claude = `#!/bin/sh
 echo "$*" >> calls
-if [ "$2" = uninstall ]; then rm -f "RECORDS"; fi
-`.replace("RECORDS", records),
-    0o755,
-  )
+if [ "$2" = uninstall ]; then rm -f "${records}"; fi
+`
+  atomic(d + "/claude", claude, 0o755)
   ok(run())
   expect(read(d + "/calls")).toContain("plugin install jstack@jstack")
   const register = (path: string) =>
@@ -249,9 +246,7 @@ test("Codex trusts only installed commands, repairs drift and preserves user slo
   const user = { hooks: [{ type: "command", command: "echo user" }] }
   atomic(file, json({ hooks: { Stop: [user] } }))
   atomic(state, "{}")
-  atomic(
-    bin,
-    `#!/usr/bin/env node
+  const server = `#!/usr/bin/env node
 import fs from "node:fs"
 import {createInterface} from "node:readline"
 const sourcePath=process.env.CODEX_HOME+"/hooks.json", state=process.env.CODEX_HOME+"/state"
@@ -271,29 +266,30 @@ for await (const line of createInterface({input:process.stdin})) {
     groups.map(({hooks:[{command}]},i)=>{
       const key=sourcePath+":"+eventName.replace(/[A-Z]/g,c=>"_"+c.toLowerCase()).slice(1)+":"+i+":0"
       const trustStatus=!trust[key]?"untrusted":trust[key]===command?"trusted":"modified"
-      return {key,sourcePath,eventName,command,currentHash:command,trustStatus}
+      return {key,sourcePath,eventName,command,currentHash:command,trustStatus,enabled:trust[key]!==false}
     }))
   console.log(JSON.stringify({id,result:{data:[{hooks}]}}))
-}`,
-    0o755,
-  )
-  const args = ["--client", "codex", "--hooks-only", "--codex-bin", bin]
-  const api = (op: string) => install(d, ...args, "--json-api", op)
-  ok(api("apply"))
-  ok(api("check"))
+}`
+  atomic(bin, server, 0o755)
+  const args = ["--home", d, "--client", "codex", "--hooks-only", "--codex-bin", bin]
+  const api = (op: string) => cli(d, script, [...args, "--json-api", op])
+  for (const op of ["apply", "check"]) ok(api(op))
   expect(stat(d + "/.codex/skills")).toBeUndefined()
   const { hooks } = load<{ hooks: Record<string, Doc[]> }>(file)
   expect(hooks.PreToolUse?.[0]?.matcher).toBe(".*")
   const slots = ["post_compact:0", "pre_tool_use:0", "stop:1"]
   expect(Object.keys(load(state)).sort()).toEqual(slots.map((slot) => file + ":" + slot + ":0"))
   const prior = { [file + ":stop:0:0"]: "echo user" }
-  atomic(state, json({ ...prior, [file + ":stop:1:0"]: "old" }))
+  const modified = { [file + ":stop:1:0"]: "old" }
+  atomic(state, json({ ...prior, ...modified }))
   const drift = api("check")
   expect(drift.status).toBe(1)
   for (const status of ["untrusted", "modified"]) expect(drift.stdout).toContain(status)
-  ok(api("reconcile"))
-  ok(api("check"))
-  ok(install(d, ...args, "--uninstall"))
+  for (const op of ["reconcile", "check"]) ok(api(op))
+  atomic(state, json({ ...load<Doc>(state), ...modified, [file + ":post_compact:0:0"]: false }))
+  expect(cli(d, script, [...args, "--uninstall"], "", interruptPublish(d, file)).status).toBe(86)
+  expect(load(state)).toEqual(prior)
+  ok(cli(d, script, [...args, "--uninstall"]))
   expect(load(state)).toEqual(prior)
   expect(load(file)).toEqual({ hooks: { Stop: [user] } })
 })

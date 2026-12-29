@@ -104,12 +104,12 @@ function currentTarget(path: string) {
 }
 // Only file headers are tool arguments. Diff contents can include arbitrary shell text.
 function patchFiles(command: unknown) {
-  const lines = str(command).trim().split(/\r?\n/)
+  const lines = str(command).trimEnd().split(/\r?\n/)
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return
   const files: string[] = []
   let canMove = false
   for (const line of lines) {
-    const header = /^\*\*\* (Add File|Update File|Delete File|Move to):\s*(.+)$/.exec(line.trim())
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to):(.+)$/.exec(line)
     if (header) {
       const path = header[2]!.trim()
       if (!path || path.includes("\0") || (header[1] === "Move to" && !canMove)) return
@@ -286,11 +286,8 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     name = str(ag.name || p.tool_name),
     input = ag.args ?? p.tool_input
   const patch = name === "apply_patch"
-  const cwd =
-    (patch && (str(p.workspace_cwd) || str(record(input).workspace_cwd))) ||
-    str(p.cwd) ||
-    str(array(p.workspacePaths)[0]) ||
-    process.cwd()
+  const workspace = patch ? str(p.workspace_cwd) || str(record(input).workspace_cwd) : ""
+  const cwd = str(p.cwd) || workspace || str(array(p.workspacePaths)[0]) || process.cwd()
   const self = decoded(env.T3CODE_THREAD_ID),
     child = isChild(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
@@ -626,7 +623,11 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       .map((g) => glob(g.trim().replaceAll("\\", "/").replace(/^\.\//, "")))
     const base = currentTarget(resolve(cwd))
     if (!base) return SCOPE_REASON.replace("{path}", cwd)
-    const root = proc(["git", "rev-parse", "--show-toplevel"], base, { timeout: 5000 }).stdout.trim() || base
+    // Codex resolves patch paths after changing directories. Scope stays with the original workspace.
+    const anchor = workspace && workspace !== cwd ? currentTarget(resolve(workspace)) : base
+    if (!anchor) return SCOPE_REASON.replace("{path}", workspace)
+    const root =
+      proc(["git", "rev-parse", "--show-toplevel"], anchor, { timeout: 5000 }).stdout.trim() || anchor
     const paths = patch
       ? patchFiles(record(input).command)
       : Object.entries(record(input))

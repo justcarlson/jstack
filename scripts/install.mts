@@ -299,10 +299,12 @@ async function codexHooks(inspect: (name: string, state: string) => void, log: (
       unchanged()
       if (!check) {
         const edits = rows.flatMap(({ key, hook }) => {
-          if (!hook || hook.enabled === false || !str(hook.currentHash)) return []
+          if (!hook) return []
           const editable = removing
-            ? hook.trustStatus === "trusted"
-            : hook.trustStatus === "modified" || hook.trustStatus === "untrusted"
+            ? hook.trustStatus !== "untrusted" || hook.enabled === false
+            : hook.enabled !== false &&
+              str(hook.currentHash) &&
+              (hook.trustStatus === "modified" || hook.trustStatus === "untrusted")
           if (!editable) return []
           const keyPath = "hooks.state." + JSON.stringify(key) + (removing ? "" : ".trusted_hash")
           return [{ keyPath, value: removing ? null : hook.currentHash, mergeStrategy: "upsert" }]
@@ -317,7 +319,7 @@ async function codexHooks(inspect: (name: string, state: string) => void, log: (
       for (const { event, hook } of rows) {
         const state = hook?.enabled === false ? "disabled" : str(hook?.trustStatus) || "missing"
         if (!removing) inspect("codex: " + event + " trust", state === "trusted" ? "ok" : state)
-        else ensure(state !== "trusted", "Could not remove " + event + " trust")
+        else ensure(state === "untrusted", "Could not retire " + event + " hook state: " + state)
       }
     })
   }
