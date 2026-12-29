@@ -13,14 +13,10 @@ test("validator rejects drift in frontmatter, link scope, manifests, budgets and
     const path = d + "/" + file,
       old = stat(path) ? read(path) : null
     atomic(path, change(old ?? ""))
-    using(
-      () => {
-        const r = run()
-        expect(r.status).toBe(1)
-        expect(r.stderr).toContain(message)
-      },
-      () => (old === null ? remove(path) : atomic(path, old)),
-    )
+    const restore = () => (old === null ? remove(path) : atomic(path, old))
+    const r = using(() => run(), restore)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(message)
   }
   const pr = "skills/ship/SKILL.md",
     card = "skills/principles/references/smallest-change.md"
@@ -29,34 +25,38 @@ test("validator rejects drift in frontmatter, link scope, manifests, budgets and
   broken(pr, () => "# title", "frontmatter")
   broken(pr, (t) => t.replace("name: ship", "name: ships"), "must equal folder")
   broken(pr, () => '---\nname: ship\ndescription: ""\n---\n', "non-empty")
+  const inv = "skills/investigate/SKILL.md"
   for (const [link, reason] of Object.entries({
     "../ship/SKILL.md": "leaves skills/investigate/",
     "/abs": "is absolute",
     "gone.md": "does not resolve",
   }))
-    broken("skills/investigate/SKILL.md", (t) => t + "\n[x](" + link + ")", reason)
-  broken(
-    "skills/investigate/SKILL.md",
-    (t) => t + "\nEvery finding starts as **decline**.",
-    "duplicates canonical",
-  )
+    broken(inv, (t) => t + "\n[x](" + link + ")", reason)
+  broken(inv, (t) => t + "\nEvery finding starts as **decline**.", "duplicates canonical")
   broken("skills/evolve/references/dead.md", () => "# dead", "dead reference")
   broken("skills/ship/scripts/dead.mjs", () => "// dead", "unwired script")
   broken(card, (t) => t + "- extra\n".repeat(21), "at most 20")
   broken(card, (t) => t.replace("Counter-signal:", "Except:"), "Counter-signal:")
-  broken(
-    "skills/principles/references/orphan.md",
-    () => "# O\nApply when: x\nCheck: y\nCounter-signal: z\n",
-    "links it 0 times",
-  )
+  const o = "skills/principles/references/orphan.md"
+  broken(o, () => "# O\nApply when: x\nCheck: y\nCounter-signal: z\n", "links it 0 times")
   broken("rules/AGENTS.md", (t) => t + "- Always hum.\n", "has 0 rows")
-  broken("ENFORCEMENT.md", (t) => t.replace("hooks/stop-proof-guard.mjs", "hooks/gone.mjs"), "does not exist")
-  broken("ENFORCEMENT.md", (t) => t + "| Stale rule | judgment | x |\n", "matches no")
   broken(
-    ".github/workflows/ci.yml",
-    (t) => t.replaceAll("bin/jstack.mjs ship pr-body", "other.mjs"),
-    "PR-body lint",
+    "ENFORCEMENT.md",
+    (t) => t.replaceAll("hooks/stop-proof-guard.mjs", "hooks/gone.mjs"),
+    "does not exist",
   )
+  broken("ENFORCEMENT.md", (t) => t + "| Stale rule | judgment | x |\n", "matches no")
+  for (const key of [
+    "Never push to `main` or `master`",
+    "Never edit GitHub rulesets or branch protection",
+    "Never run `gh auth token` or `--show-token`",
+    "Never commit or push with `--no-verify` / `git commit -n`",
+  ]) {
+    const row = new RegExp("^\\| " + key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ".*\\n", "m")
+    broken("ENFORCEMENT.md", (t) => t.replace(row, ""), "missing skill invariant " + key)
+  }
+  const ci = ".github/workflows/ci.yml"
+  broken(ci, (t) => t.replaceAll("bin/jstack.mjs ship pr-body", "other.mjs"), "PR-body lint")
   for (const [key, value, message] of [
     ["body_bytes", 99999, "must be 6144"],
     ["total_description_bytes", 100, "> ratchet"],
@@ -87,15 +87,9 @@ test("privacy covers untracked, binary and deleted content, paths and commit met
   repo(d)
   const scan = (pattern = "", ...flags: string[]) =>
     cli(d, "scripts/check-privacy.mjs", ["--root", d, ...flags], "", { PRIVATE_DENY_REGEX: pattern })
-  const files = [
-    ".env",
-    "config/.env.local",
-    "certs/server.pem",
-    "tls.key",
-    "id_ed25519.pub",
-    "rig.json",
-    "profile.toml",
-  ]
+  const files = ".env config/.env.local certs/server.pem tls.key id_ed25519.pub rig.json profile.toml".split(
+    " ",
+  )
   atomic(d + "/.env.example", "")
   atomic(d + "/keyboard.md", "")
   ok(scan())

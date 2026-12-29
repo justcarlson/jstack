@@ -1,17 +1,25 @@
 # Where jstack enforces each rule
 
+`PreToolUse` (`hooks/pre-tool-guard.mjs` / `plugins/opencode/jstack-guard.ts`)
+is verified pre- and post-compaction on Claude Code, OpenCode V2, Codex, and
+Antigravity for the four core guard invariants (main/master pushes,
+`--no-verify` / `git commit -n`, `gh auth token` / `--show-token`, and GitHub
+ruleset/branch-protection edits). `Stop` (`hooks/stop-proof-guard.mjs`) is
+verified on Claude Code, Codex, and Antigravity (OpenCode has no Stop handler).
+`PostCompact` is verified on Claude Code, Codex, and OpenCode
+(`session.compaction`); Antigravity has no `PostCompact` event.
+
 Claude Code loads PreToolUse, PostCompact and Stop from `hooks/hooks.json`.
 Antigravity uses `hooks.json` (no PostCompact).
 OpenCode 2.6.7 uses the V2 `plugins/opencode/jstack-guard.ts` adapter for
 execute.before, permission.evaluate and compaction, with optional tool.use
-denials. It has no equivalent Stop handler. Enable the adapter or plugin
-explicitly where installation only links skills. The two hook launchers
-load `bin/jstack-guard.mjs` in process.
+denials. Enable the adapter or plugin explicitly where installation only links
+skills. The two hook launchers load `bin/jstack-guard.mjs` in process.
 
-Keep prose for unverified clients and paths. Offline contracts cannot prove
-client loading or live decisions. Hooks reduce mistakes. Only the authorized
-owner can publish. Enforce lineage and grants at dispatch, metering at the
-final proxy, and required checks and protection at the forge.
+Keep prose for rules without full 4-client pre/post coverage. Offline
+contracts cannot prove client loading or live decisions. Hooks reduce mistakes.
+Only the authorized owner can publish. Enforce lineage and grants at dispatch,
+metering at the final proxy, and required checks and protection at the forge.
 
 ## Codex 0.180.0
 
@@ -57,9 +65,6 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Build the full target directly | judgment | Assess production and explicit gates. |
 | Follow `ship` authority | `scripts/validate-skills.mjs` | Checks authority and readiness links. Owner interprets grants. |
 | In owned repos merge | `bin/jstack.mjs` | ship status, pr-body, review, wait and proof contribute evidence. Owner confirms authority and current head. |
-| Never push to `main` or `master` | `hooks/pre-tool-guard.mjs` | Inspect push destinations, including wildcard and matching refs. |
-| Never edit GitHub rulesets | `hooks/pre-tool-guard.mjs` | Reject protection changes. |
-| Never run `gh auth token` | `hooks/pre-tool-guard.mjs` | Deny token disclosure. |
 | Use T3 `schedule_task` | `hooks/pre-tool-guard.mjs` | Block native schedule. Owner selects the wait. |
 | Never settle or archive your active thread | `hooks/pre-tool-guard.mjs` | Deny self and child settlement. Owner verifies launch and live state. |
 | Never loop `t3_thread_wait` | judgment | Requires the preceding tool result. |
@@ -75,6 +80,10 @@ success and returns `continue: false` with a `stopReason` on denial.
 
 | Skill invariant | Enforcer | Coverage | Note |
 | --- | --- | --- | --- |
+| Never push to `main` or `master` | `hooks/pre-tool-guard.mjs` | hook | Inspect push destinations, including wildcard and matching refs. Verified pre- and post-compaction on all 4 clients. |
+| Never edit GitHub rulesets or branch protection | `hooks/pre-tool-guard.mjs` | hook | Reject protection changes. Verified pre- and post-compaction on all 4 clients. |
+| Never run `gh auth token` or `--show-token` | `hooks/pre-tool-guard.mjs` | hook | Deny token disclosure. Verified pre- and post-compaction on all 4 clients. |
+| Never commit or push with `--no-verify` / `git commit -n` | `hooks/pre-tool-guard.mjs` | hook | Require Git verification hooks on commit and push. Verified pre- and post-compaction on all 4 clients. |
 | Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook + prose | Reject bypasses and child merges. |
 | Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook + prose | Deny remove, move and ungroup. |
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook + prose | Use ship wait. |

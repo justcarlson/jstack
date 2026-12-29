@@ -13,9 +13,15 @@ const { block, allow, denySettle, allowSettle, calls } = fixture<{
   calls: Record<string, [string, Doc]>
 }>("guards")
 function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
-  const cc = response({ tool_name: tool, tool_input: args, cwd: e.HOME }, e)
-  const ag = response({ toolCall: { name: tool === "Bash" ? "run_command" : tool, args }, cwd: e.HOME }, e)
-  expect([Boolean(cc), ag?.decision === "deny"], json([tool, args])).toEqual([deny, deny])
+  const name = tool === "Bash" ? "run_command" : tool
+  const ps = [
+    { tool_name: tool, tool_input: args, cwd: e.HOME },
+    { toolCall: { name, args }, cwd: e.HOME },
+    { turn_id: "t", hook_event_name: "PreToolUse", tool_name: tool, tool_input: args, cwd: e.HOME },
+    { client: "opencode", tool: tool === "Bash" ? "bash" : tool, args, cwd: e.HOME },
+  ]
+  const got = ps.map((p) => response(p, e)).map((r) => Boolean(r && r.decision !== "allow"))
+  expect(got, json([tool, args])).toEqual([deny, deny, deny, deny])
 }
 function fill(x: unknown, a: Doc): unknown {
   if (typeof x === "string") return x.replace('{"args": "REPLACE"}', JSON.stringify(a))

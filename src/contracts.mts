@@ -37,6 +37,10 @@ export const rigSlots: Record<string, string> = {
   "project-goals": "rig",
 }
 export const invariants = [
+  ["Never push to `main` or `master`", "hooks/pre-tool-guard.mjs"],
+  ["Never edit GitHub rulesets or branch protection", "hooks/pre-tool-guard.mjs"],
+  ["Never run `gh auth token` or `--show-token`", "hooks/pre-tool-guard.mjs"],
+  ["Never commit or push with `--no-verify` / `git commit -n`", "hooks/pre-tool-guard.mjs"],
   ["Never merge with `--admin`", "hooks/pre-tool-guard.mjs"],
   ["Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.mjs"],
   ["Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.mjs"],

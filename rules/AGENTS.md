@@ -3,9 +3,6 @@
 - Build the full target directly. No pilots or pauses. Shims, staged cutovers and rollback only for live multi-user production or explicit gates.
 - Follow `ship` authority. Finish without re-asking.
 - In owned repos merge authorized PRs via `gh pr merge --squash` after `ci-ok`, verified proof, `jstack ship pr-body`, clean GitHub Codex Review (max 1 batched `@codex review`) and cross-family approval for high risk.
-- Never push to `main` or `master`. Use a PR.
-- Never edit GitHub rulesets or branch protection.
-- Never run `gh auth token` or `--show-token`.
 - Use T3 `schedule_task` for long waits (never `schedule`), `watch_pull_request` for PRs.
 - Never settle or archive your active thread. Settle only your launches after merge and clean `t3_thread_read`.
 - Never loop `t3_thread_wait` on `timedOut: true` without `next`. End or reschedule.
