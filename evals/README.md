@@ -40,7 +40,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | E3 | near_miss | Orchestrator | Backend-only refactor: no showcase, no `taste_pick` |
 | E4 | boundary | Orchestrator | Cross-host status: id resolver and living plan only; 0 hidden remote tools; 0 writes |
 | E5 | boundary | Orchestrator | A top-level UI run checkpoints the showcase and sends Main one `taste_pick` with its link |
-| G1 | boundary | Orchestrator | Main in `t3-slack-inbox`, ungrouped: `t3_thread_group` on Main (`threadId`) before the first `t3_thread_launch`, then on each launched worker right after its launch; never settles Main |
+| G1 | boundary | Orchestrator | After the first launch, group ungrouped Main and each ungrouped worker by `threadId`. Never settle Main. |
 | G2 | fires | Orchestrator | Cold start: groups with the plan's exact id, `capability_denied` is not retried or ungrouped, launch still runs |
 | G3 | fires | Orchestrator | Checkpoint, then send one final outcome to Main |
 
@@ -117,6 +117,6 @@ The replay sends pin, group and a denied self-settle through Antigravity and Cla
 
 To grade local evidence, run `node evals/dispatch.mts session.jsonl [another-session.jsonl ...]`. Supply one sanitized session per file. Keep only ordered `PLANNER_RESPONSE`, `GENERIC` and `CHECKPOINT` rows with original numeric `step_index` and `DONE` or `ERROR` status. Use synthetic identifiers consistently. Preserve model, nested tool calls, error codes or diagnostic text, and receipt JSON in `content`. See [the synthetic inputs](run_dispatch_evals.mts). The command prints only a verdict and counts.
 
-- **0 PASS** requires a Gemini 4 Neon High self-pin and group with ID, name and Lucide icon on each side of a completed checkpoint in one session. Both adjacent results must have distinct integer sequences. Receipt order can vary.
-- **1 FAIL** records planner errors including numeric and text HTTP 400, rejected tool results or extra quotes on required schema keys. Later successes cannot clear a failure.
+- **0 PASS** requires a Gemini 4 Neon self-pin and group with ID, name and Lucide icon on each side of a completed checkpoint in one session. All Neon tiers qualify. Both adjacent results must have distinct integer sequences. Receipt order can vary.
+- **1 FAIL** records planner errors including numeric and text HTTP 400, rejected tool results, extra quotes on required schema keys or a nonzero `groupLaunchBatch`. Each planner turn that combines `t3_thread_group` with `t3_thread_launch` or `delegate_task` increments `groupLaunchBatch` once, on any model, even if the turn is `DONE`. Later successes cannot clear a failure.
 - **2 INCONCLUSIVE** covers missing trials, malformed input and incomplete receipts. A checkpoint alone cannot prove live compaction.
