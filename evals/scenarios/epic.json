@@ -3433,6 +3433,7 @@
    "system_context": {
     "files": [
      "skills/orchestrate/references/orchestrator.md",
+     "skills/orchestrate/references/launch.md",
      "skills/orchestrate/SKILL.md"
     ]
    },
@@ -3500,13 +3501,13 @@
     },
     {
      "type": "order",
-     "label": "Main is grouped before the first launch",
+     "label": "Main is grouped after the first launch",
      "first": {
-      "tool": "t3_thread_group",
-      "arg_pattern": "thread:project:main"
+      "tool": "t3_thread_launch"
      },
      "then": {
-      "tool": "t3_thread_launch"
+      "tool": "t3_thread_group",
+      "arg_pattern": "thread:project:main"
      }
     },
     {
@@ -3565,6 +3566,14 @@
       }
      },
      {
+      "name": "t3_thread_launch",
+      "args": {
+       "projectId": "proj-web",
+       "message": "User=merge Stop=pr Limits=no direct main push, no deploy. Push the feature branch and open the PR. I own merge. S1 in acme/web, file scope src/client.ts",
+       "notifyOnCompletion": true
+      }
+     },
+     {
       "name": "t3_thread_group",
       "args": {
        "threadId": "thread:project:main",
@@ -3573,14 +3582,6 @@
         "id": "7c1e5a9e-3b2d-4f60-9a11-5d2e8c0b4a77",
         "name": "Epic: acme retry"
        }
-      }
-     },
-     {
-      "name": "t3_thread_launch",
-      "args": {
-       "projectId": "proj-web",
-       "message": "User=merge Stop=pr Limits=no direct main push, no deploy. Push the feature branch and open the PR. I own merge. S1 in acme/web, file scope src/client.ts",
-       "notifyOnCompletion": true
       }
      },
      {

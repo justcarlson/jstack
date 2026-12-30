@@ -1,6 +1,7 @@
 import { Option, Schema as S } from "effect"
-import { attempt, output, read } from "../src/cli.mts"
+import { attempt, output, read, str } from "../src/cli.mts"
 
+const toolCall = S.Struct({ name: S.NonEmptyString, args: S.Record(S.String, S.Unknown) })
 const row = S.Struct({
   step_index: S.Natural,
   type: S.Literals(["PLANNER_RESPONSE", "GENERIC", "CHECKPOINT"]),
@@ -11,7 +12,7 @@ const row = S.Struct({
   error_code: S.optional(S.Union([S.Int, S.String])),
   error: S.optional(S.String),
   content: S.optional(S.String),
-  tool_calls: S.optional(S.Array(S.Struct({ name: S.NonEmptyString, args: S.Record(S.String, S.Unknown) }))),
+  tool_calls: S.optional(S.Array(toolCall)),
 })
 const decode = S.decodeUnknownOption(S.fromJsonString(row))
 const receipt = S.decodeUnknownOption(S.fromJsonString(S.Struct({ sequence: S.Natural })))
@@ -46,12 +47,23 @@ const structured = S.is(
   }),
 )
 
+function toolName({ name, args }: typeof toolCall.Type) {
+  if (name === "mcp_t3-code_tool_call" || name === "mcp__t3-code__tool_call")
+    return str(args.name ?? args.tool)
+  const target =
+    name === "call_mcp_tool"
+      ? str(args.ToolName ?? args.toolName ?? args.tool_name ?? args.name ?? args.tool)
+      : name
+  return target.replace(/^mcp(?:_t3-code_|__t3-code__)/, "")
+}
+
 // One sanitized JSONL stream per session. Only adjacent results can belong to the pair.
 export function evaluate(sessions: Iterable<string>) {
   const counts = {
     provider400: 0,
     providerOther: 0,
     toolError: 0,
+    groupLaunchBatch: 0,
     quotedKeys: 0,
     incomplete: 0,
     pairs: 0,
@@ -87,6 +99,9 @@ export function evaluate(sessions: Iterable<string>) {
         continue
       }
       const calls = step.tool_calls ?? []
+      const names = new Set(calls.map(toolName))
+      if (names.has("t3_thread_group") && (names.has("t3_thread_launch") || names.has("delegate_task")))
+        counts.groupLaunchBatch++
       const args = calls.filter((c) => c.name === "mcp_t3-code_tool_call").map((c) => c.args)
       for (const call of args.filter(structured)) {
         const { properties, required } = call.arguments.outputSchema
@@ -105,7 +120,7 @@ export function evaluate(sessions: Iterable<string>) {
         counts.providerOther++
         continue
       }
-      if (step.model !== "gemini-4-neon-high" || calls.length !== 2 || !args.some(pin)) continue
+      if (!/^gemini-4-neon(?:-|$)/.test(step.model ?? "") || calls.length !== 2 || !args.some(pin)) continue
       if (!args.some(group)) {
         if (args.some((arg) => arg.name === "t3_thread_group")) counts.incomplete++
         continue
@@ -131,7 +146,11 @@ export function evaluate(sessions: Iterable<string>) {
     if (phase === "verified") counts.crossed++
   }
   const verdict =
-    counts.provider400 || counts.providerOther || counts.toolError || counts.quotedKeys
+    counts.provider400 ||
+    counts.providerOther ||
+    counts.toolError ||
+    counts.quotedKeys ||
+    counts.groupLaunchBatch
       ? "FAIL"
       : counts.incomplete || !counts.crossed
         ? "INCONCLUSIVE"

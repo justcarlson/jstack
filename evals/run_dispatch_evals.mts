@@ -21,10 +21,69 @@ const session = (...steps: object[]) =>
   steps.map((step, step_index) => JSON.stringify({ step_index, status: "DONE", ...step })).join("\n")
 const green = session(...rows)
 const failure = { ...pair, status: "ERROR", error_code: 400 }
+const launch = call("t3_thread_launch", { message: "Example task" })
+const turn = (...tool_calls: object[]) => ({ type: "PLANNER_RESPONSE", tool_calls })
+const combined = { ...turn(pin, group, launch), model: "gemini-4-neon-medium" }
+
+function dispatchTurns() {
+  for (const model of ["gemini-4-neon-medium", "gemini-4-neon", "gemini-4-neon-xhigh"]) {
+    const trial = { ...pair, model }
+    const pass = evaluate([session(...rows.map((step) => (step === pair ? trial : step)))])
+    assert.equal(pass.verdict, "PASS")
+    assert.equal(pass.counts.pairs, 2)
+    const error = evaluate([session({ ...failure, model }), green])
+    assert.equal(error.verdict, "FAIL")
+    assert.equal(error.counts.provider400, 1)
+  }
+  const delegate = { name: "mcp_t3-code_delegate_task", args: { task: "Example task" } }
+  for (const step of [
+    turn(group, launch),
+    combined,
+    turn(group, call("delegate_task", delegate.args)),
+    turn(delegate, group),
+    turn(group, { name: "call_mcp_tool", args: { tool_name: "t3_thread_launch" } }),
+    turn(
+      { name: "mcp__t3-code__t3_thread_group", args: {} },
+      { name: "mcp__t3-code__t3_thread_launch", args: {} },
+    ),
+    turn(
+      { name: "mcp__t3-code__tool_call", args: group.args },
+      { name: "mcp__t3-code__delegate_task", args: {} },
+    ),
+    turn(
+      { name: "call_mcp_tool", args: { toolName: "t3_thread_group" } },
+      { name: "call_mcp_tool", args: { ToolName: "delegate_task" } },
+    ),
+    turn(launch, group, delegate),
+  ]) {
+    const result = evaluate([session(step, ...rows)])
+    assert.equal(result.verdict, "FAIL")
+    assert.equal(result.counts.groupLaunchBatch, 1)
+  }
+  const failed = evaluate([session({ ...combined, status: "ERROR", error_code: 400 }, combined)])
+  assert.equal(failed.counts.groupLaunchBatch, 2)
+  assert.equal(failed.counts.provider400, 1)
+  for (const steps of [
+    [turn(pin, launch), turn(group)],
+    [turn(launch), turn(group)],
+    [turn(delegate), turn(group)],
+    [turn(group, { name: "other", args: { name: "delegate_task" } })],
+    [
+      { ...combined, type: "GENERIC" },
+      { ...combined, type: "CHECKPOINT" },
+    ],
+  ]) {
+    const result = evaluate([session(...steps, ...rows)])
+    assert.equal(result.verdict, "PASS")
+    assert.equal(result.counts.groupLaunchBatch, 0)
+  }
+  console.log("ok: Neon tiers, same-turn grouping failures and split dispatch")
+}
 
 function evidence() {
   const pass = evaluate([green])
   assert.equal(pass.verdict, "PASS")
+  assert.equal(pass.counts.groupLaunchBatch, 0)
   assert.equal(pass.counts.pairs, 2)
   for (const defect of [
     { error_code: 400 },
@@ -68,6 +127,7 @@ function evidence() {
     [session(...rows.toSpliced(3, 1))],
     [session(...rows.with(3, { ...checkpoint, status: "ERROR" }))],
     [session(...rows.with(4, { ...pair, model: "other" }))],
+    [session(...rows.with(4, { ...pair, model: "gemini-4-neonish" }))],
     [session(...rows.with(4, { ...pair, tool_calls: [group] }))],
     [session(...rows.with(4, { ...pair, tool_calls: [pin, pin] }))],
     ...["icon", "id", "name"].map((field) => {
@@ -130,11 +190,13 @@ await plugin.setup({
 })
 
 evidence()
+dispatchTurns()
 temporary((cwd) => {
   const path = join(cwd, "session.jsonl")
   for (const [data, status] of [
     [green, 0],
     [session(failure), 1],
+    [session(combined, ...rows), 1],
     ["malformed", 2],
   ] as const) {
     atomic(path, data)
@@ -142,7 +204,7 @@ temporary((cwd) => {
     assert.equal(cli.status, status)
     assert.equal(cli.stderr, "")
     assert.equal(cli.stdout, json(evaluate([data])))
-    assert.doesNotMatch(cli.stdout, /Organize example|malformed|session\.jsonl/)
+    assert.doesNotMatch(cli.stdout, /Organize example|Example task|malformed|session\.jsonl/)
   }
 
   const original = { env: process.env, cwd: process.cwd() }
