@@ -52,6 +52,12 @@
       "variant": "low",
       "max_concurrent": 40
     },
+    "helium": {
+      "provider": "<provider>",
+      "model": "<model>",
+      "variant": "<variant>",
+      "max_concurrent": 8
+    },
     "flash": {
       "provider": "<provider>",
       "model": "<model>",
@@ -104,7 +110,7 @@
     "swarm_orchestrator": "@lead",
     "swarm_worker": [
       "@swarm",
-      "@flash"
+      "@helium"
     ]
   }
 }

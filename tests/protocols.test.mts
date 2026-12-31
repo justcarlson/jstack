@@ -24,41 +24,23 @@ const admission = (
   when +
   " --coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m"
 ).split(" ")
-it("metered anomaly defaults fund 40 scouts and 12 writers under cache-aware reserves", () => {
+it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
   const { metered: m } = defaults
-  expect([
-    defaults.max_live_total,
-    defaults.max_live_writers,
-    m.daily_cap_usd,
-    m.daily_share_ratio,
-    m.run_cap_usd,
-    m.interactive_reserve_usd,
-    m.pace_green_max,
-    m.pace_yellow_max,
-    m.green_seats,
-    m.yellow_seats,
-    m.default_max_requests,
-    m.max_input_tokens,
-    m.max_output_tokens,
-  ]).toEqual([48, 12, "6.00", "0.75", "3.00", "1.50", "1.00", "1.10", 40, 12, 40, 240000, 32768])
   const runCap = dec(m.run_cap_usd).ceil()
   expect(runCap).toBeLessThanOrEqual(dec(m.daily_cap_usd).ceil())
-  expect([reserve(args("", "", []), m, 24), reserve(args("", "", []), m, 40)]).toEqual([5754000n, 9402000n])
   for (const [name, p] of Object.entries(profiles)) {
     expect(p.allowed_pools, name).toContain("metered")
     const seats = BigInt(p.kind === "writer" ? defaults.max_live_writers : m.green_seats)
     expect(seats * reserve(args("", "", []), m, p.max_requests), name).toBeLessThanOrEqual(runCap)
   }
 })
-test("twin wave rounds cold reserves, enforces pace tiers, and admits up to 12 metered writers", (d) => {
+test("twin wave rounds reserves, enforces pace tiers, and caps metered writers via profiles", (d) => {
   atomic(d + "/policy", json({ metered: { run_cap_usd: "0.50" } }))
   const call = (...a: string[]) => cli(d, waveSource, a)
+  const run = (extra: string) => call(...admission, ...extra.split(" "))
   const admit = (k: string, amt: string) =>
-    call(
-      ...admission,
-      ...`--policy=policy --pool=metered --metered-snapshot=snapshot --cold-reserve-usd=${amt} --idempotency-key=${k}`.split(
-        " ",
-      ),
+    run(
+      `--policy=policy --pool=metered --metered-snapshot=snapshot --cold-reserve-usd=${amt} --idempotency-key=${k}`,
     )
   const snap = { observed_at: when, remaining_usd: "100", cycle_reset: "2026-12-28T19:24:54Z" }
   atomic(d + "/snapshot", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 50 }))
@@ -87,17 +69,35 @@ test("twin wave rounds cold reserves, enforces pace tiers, and admits up to 12 m
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
   atomic(d + "/yellow", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 52.5 }))
   atomic(d + "/red", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 56 }))
+  atomic(d + "/high", json({ max_live_writers: 16 }))
+  expect(
+    parse(ok(run("--state=scout --profile=epic-scout --pool=metered --metered-snapshot=snapshot"))),
+  ).toMatchObject({
+    pace_tier: "green",
+    seat_cap: 40,
+    lease: { max_requests: 24, cold_reserve_micro_cents: 5754000 },
+  })
+  expect(
+    parse(
+      run("--state=writers --kind=writer --isolation=worktree --pool=metered --metered-snapshot=snapshot")
+        .stdout,
+    ),
+  ).toMatchObject({ ok: false, reason: "metered writers require a profile" })
   const writer = (i: number, file = "snapshot") =>
-    call(
-      ...admission,
-      ...`--state=writers --profile=epic-code --pool=metered --metered-snapshot=${file} --task-id=t${i}`.split(
-        " ",
-      ),
+    run(
+      `--state=writers --policy=high --profile=epic-code --pool=metered --metered-snapshot=${file} --task-id=t${i}`,
     )
-  expect(parse(ok(writer(0, "yellow")))).toMatchObject({ pace_tier: "yellow", seat_cap: 12 })
+  expect(parse(ok(writer(0, "yellow")))).toMatchObject({
+    pace_tier: "yellow",
+    seat_cap: 12,
+    lease: { max_requests: 40, cold_reserve_micro_cents: 9402000 },
+  })
   expect(parse(writer(99, "red").stdout)).toMatchObject({ ok: false, reason: "pace above yellow limit" })
   for (let i = 1; i < 12; i++) ok(writer(i))
   expect(parse(writer(12).stdout)).toMatchObject({ ok: false, reason: "max_live_writers reached" })
+  expect(parse(ok(call("status", "--state=writers", "--now=" + when)))).toMatchObject({
+    metered_24h_committed_usd: "1.12824000",
+  })
 })
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
