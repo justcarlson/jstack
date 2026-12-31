@@ -27,6 +27,10 @@
     {
       "config": "spec/HookTrust.cfg",
       "min_states": 42
+    },
+    {
+      "config": "spec/FactoryCore.Safe.cfg",
+      "min_states": 3925
     }
   ],
   "liveness": [
@@ -50,6 +54,9 @@
     },
     {
       "config": "spec/HookTrustLive.cfg"
+    },
+    {
+      "config": "spec/FactoryCore.Live.cfg"
     }
   ],
   "weaker": [
@@ -80,6 +87,10 @@
     {
       "config": "spec/HookTrustWeak.cfg",
       "expected_invariant": "SlotIsolation"
+    },
+    {
+      "config": "spec/FactoryCore.Weak.cfg",
+      "expected_invariant": "SingleWriter"
     }
   ],
   "flips": [
@@ -123,6 +134,12 @@
       "name": "HookTrustGuard",
       "invariant": "SlotIsolation",
       "spec": "spec/HookTrust.tla",
+      "guard": "IF Atomic THEN"
+    },
+    {
+      "name": "FactoryCoreGuard",
+      "invariant": "SingleWriter",
+      "spec": "spec/FactoryCore.tla",
       "guard": "IF Atomic THEN"
     }
   ]

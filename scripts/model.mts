@@ -2,21 +2,23 @@ import { check } from "tla-ts"
 import { spawnSync } from "node:child_process"
 import { atomic, json, load, parse, read, ensure, attempt, type Doc } from "../src/cli.mts"
 
-type Case = {
-  config: string
+type Case = ({ config: string; spec?: never } | { spec: string; config?: never }) & {
   min_states?: number
   name?: string
   guard?: string
-  spec?: string
   invariant?: string
   expected_invariant?: string
 }
 const manifest = load<Record<string, Case[]>>("spec/spec-lock.json")
+const modulePath = (config: string) => config.replace(/(\.Safe|\.?Weak|\.?Live)?\.cfg$/, ".tla")
 async function model(c: Case) {
-  const path = c.spec ?? c.config.replace(/(Weak|Live)?\.cfg$/, ".tla")
+  const path = c.spec ?? modulePath(c.config)
   let source = read(path)
   const guard_occurrences = c.guard ? source.split(c.guard).length - 1 : undefined
-  const config = read(c.spec ? path.replace(/\.tla$/, ".cfg") : c.config)
+  const configPath =
+    c.config ?? manifest.safety?.find((s) => s.config && modulePath(s.config) === path)?.config
+  ensure(configPath, "missing safety configuration for " + path)
+  const config = read(configPath)
   if (c.guard) source = source.replace(c.guard, "IF FALSE THEN")
   const result = await check({ source, config, workers: 1, livenessCheck: "final" })
   const distinct_states = result.distinctStates,
