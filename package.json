@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node scripts/build.mts",
     "build:check": "node scripts/build.mts --check",
-    "check": "tsrs --noEmit --fast && oxlint --deny-warnings . && oxfmt --check .",
+    "check": "tsrs --noEmit && oxlint --deny-warnings . && oxfmt --check .",
     "test": "vitest run",
     "spec": "node scripts/model.mts",
     "smoke": "node scripts/smoke.mts"
@@ -24,6 +24,7 @@
     "@xstate/effect": "1.0.0-beta.7",
     "acorn": "8.19.2",
     "effect": "4.2.2",
+    "js-tokens": "^10.0.3",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",

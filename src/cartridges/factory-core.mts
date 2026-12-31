@@ -81,15 +81,14 @@ function request(action: Action, argv: string[]) {
   return { action, id, actorId, http: post("claim", { ...actor, ttlMs: ttl * 1000 }) }
 }
 
-// Factory claims are work-item ownership, never local quota tickets. No retries
-// after a lost acknowledgement: the coordinator can inspect the item by ID.
 export const factoryWave = Effect.fn("factoryWave")(
   function* (action: Action, argv: string[]) {
-    const req = yield* Effect.try({ try: () => request(action, argv), catch: describe })
-    if (req.action === "help") return { ok: true, backend: "factory-core", options: req.options }
+    const workItemRequest = yield* Effect.try({ try: () => request(action, argv), catch: describe })
+    if (workItemRequest.action === "help")
+      return { ok: true, backend: "factory-core", options: workItemRequest.options }
     const client = yield* HttpClient.HttpClient
     const response = yield* client
-      .execute(req.http)
+      .execute(workItemRequest.http)
       .pipe(Effect.mapError(() => "factory-core request failed"))
     if (response.status !== 200) {
       const hint = action === "status" && response.status === 401 ? " (check FACTORY_CORE_READ_TOKEN)" : ""
@@ -97,23 +96,26 @@ export const factoryWave = Effect.fn("factoryWave")(
     }
     const ok = { ok: true, backend: "factory-core" }
     const invalid = () => "invalid factory-core receipt"
-    if (!req.id) return { ...ok, items: yield* readList(response).pipe(Effect.mapError(invalid)) }
+    if (!workItemRequest.id) return { ...ok, items: yield* readList(response).pipe(Effect.mapError(invalid)) }
     const item =
-      req.action === "status"
+      workItemRequest.action === "status"
         ? (yield* readDetail(response).pipe(Effect.mapError(invalid))).item
         : yield* readItem(response).pipe(Effect.mapError(invalid))
-    if (item.id !== req.id) return yield* Effect.fail(invalid())
-    if (req.action === "admit") {
+    if (item.id !== workItemRequest.id) return yield* Effect.fail(invalid())
+    if (workItemRequest.action === "admit") {
       if (
         !["Claimed", "Building", "BlindedReview"].includes(item.state) ||
         item.claim?.actorType !== "agent" ||
-        item.claim.actorId !== req.actorId ||
+        item.claim.actorId !== workItemRequest.actorId ||
         item.claim.expiresAt <= (yield* Clock.currentTimeMillis)
       )
         return yield* Effect.fail(invalid())
       return { ...ok, item, lease_id: item.id }
     }
-    if (req.action === "close" && (item.state !== "Stopped" || item.stopReason !== req.reason))
+    if (
+      workItemRequest.action === "close" &&
+      (item.state !== "Stopped" || item.stopReason !== workItemRequest.reason)
+    )
       return yield* Effect.fail(invalid())
     return { ...ok, item }
   },

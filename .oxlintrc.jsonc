@@ -27,6 +27,7 @@
     "executor/no-ts-nocheck": "error",
     "executor/no-try-catch-or-throw": "error",
     "executor/no-unknown-error-message": "error",
+    "executor/no-unlinked-comments": "error",
     "executor/no-unsupported-effect-api": "error",
     "executor/prefer-effect-predicate": "error",
     "executor/prefer-schema-inferred-types": "error",

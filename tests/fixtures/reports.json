@@ -1,0 +1,134 @@
+{
+  "pass": [
+    "TAP version 13\nok 1 - live\n1..1",
+    "<testsuite tests=\"1\"><testcase></testcase></testsuite>",
+    {
+      "success": true,
+      "numFailedTests": 0,
+      "numPassedTests": 1,
+      "numTotalTests": 1,
+      "numTotalTestSuites": 1,
+      "testResults": [
+        {
+          "assertionResults": [
+            {
+              "status": "passed"
+            }
+          ]
+        }
+      ]
+    },
+    [
+      {
+        "Action": "start",
+        "Package": "pkg"
+      },
+      {
+        "Action": "run",
+        "Package": "pkg",
+        "Test": "case"
+      },
+      {
+        "Action": "pass",
+        "Package": "pkg",
+        "Test": "case"
+      },
+      {
+        "Action": "pass",
+        "Package": "pkg"
+      }
+    ],
+    [
+      {
+        "type": "suite",
+        "name": "a",
+        "event": "started"
+      },
+      {
+        "type": "test",
+        "name": "a",
+        "event": "started"
+      },
+      {
+        "type": "test",
+        "name": "a",
+        "event": "ok"
+      },
+      {
+        "type": "suite",
+        "name": "a",
+        "event": "ok"
+      }
+    ]
+  ],
+  "reject": [
+    "TAP version 13\nok 1 - live # SKIP\n1..1",
+    "<testsuite tests=\"1\"><testcase><skipped/></testcase></testsuite>",
+    {
+      "success": true,
+      "numFailedTests": 0,
+      "numPassedTests": 0,
+      "numTotalTests": 1,
+      "numTotalTestSuites": 1,
+      "testResults": [
+        {
+          "assertionResults": [
+            {
+              "status": "skipped"
+            }
+          ]
+        }
+      ]
+    },
+    [
+      {
+        "Action": "start",
+        "Package": "pkg"
+      },
+      {
+        "Action": "run",
+        "Package": "pkg",
+        "Test": "case"
+      },
+      {
+        "Action": "skip",
+        "Package": "pkg",
+        "Test": "case"
+      },
+      {
+        "Action": "pass",
+        "Package": "pkg"
+      }
+    ],
+    [
+      {
+        "type": "suite",
+        "name": "a",
+        "event": "started"
+      },
+      {
+        "type": "test",
+        "name": "a",
+        "event": "started"
+      },
+      {
+        "type": "test",
+        "name": "a",
+        "event": "ignored"
+      },
+      {
+        "type": "suite",
+        "name": "a",
+        "event": "ok"
+      }
+    ],
+    "",
+    "1..0",
+    "# tests 0",
+    "TAP version 13\n# Subtest: suite\n    ok 1 # SKIP\n    1..1\nok 1 - suite\n1..1",
+    "<testsuite tests=\"1\" skipped=\"1\"><testcase/></testsuite>",
+    "<testsuites><testsuite tests=\"2\"><testcase/></testsuite></testsuites>",
+    "ok 1 # SKIP\n1..1",
+    "<testsuite><testcase><skipped/></testcase></testsuite>"
+  ]
+}

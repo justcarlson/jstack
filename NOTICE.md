@@ -1,6 +1,6 @@
 # Third-Party Notices and Attribution
 
-`justcarlson/jstack` is licensed under the MIT License ([LICENSE](LICENSE)). It bundles and builds on MIT-licensed upstream skills and community pull requests, credited below.
+[justcarlson/jstack](https://github.com/justcarlson/jstack) is licensed under the MIT License ([LICENSE](LICENSE)). It bundles and builds on MIT-licensed upstream skills and community pull requests, credited below.
 
 ## Upstream skill repositories
 
@@ -9,11 +9,11 @@
 - Repository: <https://github.com/t3dotgg/tstack>
 - License: MIT ([LICENSE-tstack](LICENSE-tstack))
 - Copyright: Copyright (c) 2026 Theo Browne
-- Skills included: `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `leaving-pr-comments`, `modernize`, `sol-loop`, `takeover`
+- Original skills: `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `leaving-pr-comments`, `modernize`, `sol-loop`, `takeover`
 
 ### Community patches on t3dotgg/tstack
 
-The following pull request contributions to `t3dotgg/tstack` (MIT, inbound=outbound under GitHub Terms of Service Section D.6) are applied on top of `t3dotgg/tstack` and recorded in `patches/` and [UPSTREAM.md](UPSTREAM.md):
+Earlier versions applied these contributions to [t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT, inbound=outbound under GitHub Terms of Service Section D.6). See [UPSTREAM.md](UPSTREAM.md) for the source revision.
 
 | Patch | Upstream PR | Commit | Author | Notes |
 | --- | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ The following pull request contributions to `t3dotgg/tstack` (MIT, inbound=outbo
 - Repository: <https://github.com/mattpocock/skills>
 - License: MIT ([LICENSE-mattpocock-skills](LICENSE-mattpocock-skills))
 - Copyright: Copyright (c) 2026 Matt Pocock
-- Transitive attribution: the **Summary** visuals menu in `skills/pr/SKILL.md` comes from [Dex Horthy](https://github.com/dexhorthy) / [HumanLayer](https://github.com/humanlayer/skills) (`show-me`, MIT), preserved in `skills/pr/CREDITS.md`.
+- Transitive attribution: the former `pr` skill’s **Summary** visuals menu comes from [Dex Horthy](https://github.com/dexhorthy) / [HumanLayer](https://github.com/humanlayer/skills) (`show-me`, MIT), credited [below](#pr-credits).
 
 ### omacom/omarchy and omacom/omarchy-iso (`omarchy-dev`)
 
@@ -46,8 +46,8 @@ The development lint plugin under `scripts/oxlint-plugin-executor` comes from [U
 
 ### Methodological references
 
-- `skills/ci-retro/GUIDE.md` summarizes published CI benchmarks from Owen Gretzinger's post *"How I made our CI 20x faster (steal this)"* (Boardy, 2026-10-30) and Linear's *"CI bottleneck reworked"* in original prose.
-- `skills/epic/references/full-auto.md` adapts autonomous-run, hill-climb, fresh-worker, circuit-breaker, pause, and pickup patterns from Lauren Tan's (`poteto`) [cursor/plugins](https://github.com/cursor/plugins) (`pstack`) in original prose.
+- The former `ci-retro` guide summarized published CI benchmarks from Owen Gretzinger's post *"How I made our CI 20x faster (steal this)"* (Boardy, 2026-10-30) and Linear's *"CI bottleneck reworked"* in original prose.
+- The former `epic` reference adapted autonomous-run, hill-climb, fresh-worker, circuit-breaker, pause, and pickup patterns from Lauren Tan's (`poteto`) [cursor/plugins](https://github.com/cursor/plugins) (`pstack`) in original prose.
 - `skills/design-principles/`, `skills/create-skill/` and the `proof-pack.mjs replay` rule adapt patterns from Lauren Tan's [cursor/plugins](https://github.com/cursor/plugins) `pstack` (`principle-*`, `no-prose`, `correct`), MIT, in original prose.
 - `skills/model-protocol/*` adapts protocol-modeling, three-config safety/liveness/weaker checks, guard flips, twin behavior tests, and `not-checked` epistemic rules from Joel Hooks's [joelhooks/rat-stack](https://github.com/joelhooks/rat-stack) (`model-a-protocol`, `SPEC.md`, MIT) in original prose. It references Aiden Bai's [aidenybai/tla-ts](https://github.com/aidenybai/tla-ts) (MIT), Informal Systems' [quint-co/quint](https://github.com/quint-co/quint) (Apache-2.0), [dearlordylord/quint-connect-ts](https://github.com/dearlordylord/quint-connect-ts) (Apache-2.0), and Matt Carey's [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (MIT).
 

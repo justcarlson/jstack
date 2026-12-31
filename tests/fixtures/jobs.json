@@ -1,0 +1,60 @@
+{
+  "jobs": [
+    {
+      "name": "test",
+      "started_at": "1970-01-01T00:00:20.000Z",
+      "completed_at": "1970-01-01T00:01:20.000Z",
+      "created_at": "1970-01-01T00:00:00.000Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "started_at": "1970-01-01T00:00:20.000Z",
+          "completed_at": "1970-01-01T00:00:22.000Z"
+        },
+        {
+          "name": "actions/checkout@v4",
+          "started_at": "1970-01-01T00:00:22.000Z",
+          "completed_at": "1970-01-01T00:00:30.000Z"
+        },
+        {
+          "name": "npm ci",
+          "started_at": "1970-01-01T00:00:30.000Z",
+          "completed_at": "1970-01-01T00:00:35.000Z"
+        },
+        {
+          "name": "Run tests",
+          "started_at": "1970-01-01T00:00:35.000Z",
+          "completed_at": "1970-01-01T00:01:15.000Z"
+        }
+      ],
+      "conclusion": "success"
+    },
+    {
+      "name": "lint",
+      "started_at": "1970-01-01T00:00:05.000Z",
+      "completed_at": "1970-01-01T00:00:30.000Z",
+      "created_at": "1970-01-01T00:00:00.000Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "started_at": "1970-01-01T00:00:05.000Z",
+          "completed_at": "1970-01-01T00:00:06.000Z"
+        },
+        {
+          "name": "Run lint",
+          "started_at": "1970-01-01T00:00:06.000Z",
+          "completed_at": "1970-01-01T00:00:28.000Z"
+        }
+      ],
+      "conclusion": "success"
+    },
+    {
+      "name": "docs",
+      "started_at": "1970-01-01T00:00:00.000Z",
+      "completed_at": "1970-01-01T00:00:00.000Z",
+      "created_at": "1970-01-01T00:00:00.000Z",
+      "steps": [],
+      "conclusion": "skipped"
+    }
+  ]
+}

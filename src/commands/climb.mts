@@ -136,9 +136,7 @@ type Rung = {
   reason: string
 } & Doc
 type Entry = Rung | ({ kind: "holdout" } & Doc)
-function publish(d: string, state: State, entries: Entry[]) {
-  // Stable public names follow one generation pointer. Readers take the run
-  // lock across both opens. An interrupted writer leaves the old pair visible.
+function publishGeneration(d: string, state: State, entries: Entry[]) {
   const next = fs.mkdtempSync(join(d, ".snapshot-"))
   const current = join(d, ".current"),
     old = attempt(() => fs.readlinkSync(current))
@@ -180,7 +178,7 @@ function processRun(a: Options, d: string, cmd: string): Doc {
       evaluator_pins: pins(c.ev),
       holdout_pins: pins(c.pins),
     }
-    publish(d, empty(run_id), [])
+    publishGeneration(d, empty(run_id), [])
     atomic(path, json(lock))
     return { ok: true, run_id, charter_sha256, pinned_files: [...c.ev, ...c.pins].sort(), lock: path }
   }
@@ -299,7 +297,7 @@ function processRun(a: Options, d: string, cmd: string): Doc {
       } else s.stall_count++
       if (lane === "simplification") s.keeps_since_simplify = 0
     }
-    publish(d, s, entries)
+    publishGeneration(d, s, entries)
     return { ok: true, rung_id, outcome, ...progress() }
   }
   if (cmd === "holdout") {
@@ -334,7 +332,7 @@ function processRun(a: Options, d: string, cmd: string): Doc {
       verdict: alert ? "goodhart_alert" : "pass",
     }
     entries.push({ kind: "holdout", ...rec, timestamp: now() })
-    publish(d, s, entries)
+    publishGeneration(d, s, entries)
     return { ok: !alert, code: alert ? 5 : 0, ...rec }
   }
   const archive = rungs.filter(

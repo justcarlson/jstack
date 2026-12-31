@@ -1,0 +1,12 @@
+{
+  "task_id": "t",
+  "status": "solved",
+  "cause": "flag",
+  "hypothesis": "fix",
+  "evidence": [],
+  "invariants": ["inv"],
+  "tradeoffs": ["tr"],
+  "fails_if": ["fi"],
+  "unknowns": ["u"],
+  "checks": []
+}

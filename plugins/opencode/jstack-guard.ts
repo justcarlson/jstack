@@ -2,11 +2,10 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 
-// Structural subset of the OpenCode 2.6.7 promise API. No client SDK in a plugin cache.
 type Hook<Name extends string, Event> = {
   hook(name: Name, handler: (event: Event) => void): Promise<unknown>
 }
-type Context = {
+type OpenCodeV2Hooks = {
   tool: Hook<"execute.before", { tool: string; input: unknown }>
   permission: Hook<
     "evaluate",
@@ -35,7 +34,7 @@ export const policy = {
 
 export default {
   id: "jstack.guard",
-  async setup(ctx: Context) {
+  async setup(ctx: OpenCodeV2Hooks) {
     await ctx.tool.hook("execute.before", (event) => {
       assert(check(event.tool, event.input), "jstack denied this tool or could not verify it")
     })

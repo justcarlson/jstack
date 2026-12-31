@@ -42,4 +42,4 @@ What Omarchy's own repositories do. Pin what you cite to a commit.
 
 ## Keeping the VM image compliant
 
-`scripts/omarchy-vm` handles sha256 verification, cache pruning, `OMARCHY_VM_OFFLINE`/`STRICT` network policy, and upstream `test.yml` channel checks (`omarchy-vm check --refresh`). If upstream's workflow changes channel, `check` fails: update this skill.
+`../scripts/omarchy-vm` runs sha256 verification, cache pruning, `OMARCHY_VM_OFFLINE`/`STRICT` network policy, and upstream `test.yml` channel checks (`omarchy-vm check --refresh`). If upstream's workflow changes channel, `check` fails: update this skill.

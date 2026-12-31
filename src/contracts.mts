@@ -25,6 +25,11 @@ export const invariants = [
   ["Worker tool and compaction limits", "bin/jstack-guard.mjs", "bin/jstack.mjs"],
   ["Single canonical owner and reference byte ratchet", "scripts/validate-skills.mjs", "size-budget.json"],
   ["Liveness `checked` requires completed nonempty search", "bin/jstack.mjs"],
+  [
+    "Unlinked prose comments and unlisted Markdown are banned",
+    "bin/jstack.mjs",
+    "scripts/oxlint-plugin-executor.js",
+  ],
   ["Distill cuts must not grow `slop_signals`", "bin/jstack.mjs"],
   ["Keep `.climb/` and `holdout.pin_files` untracked", "bin/jstack.mjs"],
   ["No secrets in `~/.config/hindsight/sources.json`", "bin/jstack.mjs"],

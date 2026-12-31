@@ -10,7 +10,7 @@ import { chmodSync, mkdtempSync, readlinkSync, symlinkSync, utimesSync } from "n
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { hostname, tmpdir } from "node:os"
-import { cli, env, git, ok, repo, root, test, interruptPublish } from "./helpers.mts"
+import { cli, env, fixture, git, ok, repo, root, test, interruptAtRename } from "./helpers.mts"
 import { args, atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
 import { locked } from "../src/lock.mts"
 import { dec } from "../src/money.mts"
@@ -19,24 +19,16 @@ import { defaults, profiles } from "../src/wave-policy.mts"
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
 const when = "2026-12-27T19:24:54Z"
+const waveFixture = fixture<Record<"manifest" | "scout" | "writer" | "first" | "interaction", Doc>>("wave")
 const ledger = ["--state=ledger", "--now=" + when]
 const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
 const admission = ["admit", ...ledger, ...task]
 const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
   json({
+    ...fixture<Doc>("solution"),
     id,
-    task_id: "t",
     base_sha,
-    status: "solved",
-    cause: "flag",
-    hypothesis: "fix",
     changed_paths: [file],
-    evidence: [],
-    invariants: ["inv"],
-    tradeoffs: ["tr"],
-    fails_if: ["fi"],
-    unknowns: ["u"],
-    checks: [],
     artifact_digest: sha("patch\0" + patch),
   })
 it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
@@ -78,11 +70,7 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   ok(call("close", ...ledger, "--state=c", "--lease-id=" + id, "--error-class=429"))
   expect(route("review", "red", "--state=c")).toMatchObject({ pool: "local" })
   const first = parse<{ lease: { lease_id: string } }>(ok(admit("a", "0.49999998999")))
-  expect(first).toMatchObject({
-    pace_tier: "green",
-    seat_cap: 40,
-    lease: { cold_reserve_micro_cents: 49999999 },
-  })
+  expect(first).toMatchObject(waveFixture.first)
   const replay = parse(ok(admit("a", "0.49999998999")))
   expect(replay).toMatchObject({ idempotent_replay: true, lease: first.lease })
   expect(admit("a", "0.01").status).toBe(2)
@@ -97,20 +85,12 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
   expect(route("research", "snapshot")).toMatchObject({ pool: "local" })
   atomic(d + "/high", json({ max_live_writers: 16 }))
-  expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject({
-    pace_tier: "green",
-    seat_cap: 40,
-    lease: { max_requests: 24, cold_reserve_micro_cents: 5754000 },
-  })
+  expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject(waveFixture.scout)
   const bare = run("--state=writers --kind=writer --isolation=worktree")
   expect(parse(bare.stdout)).toMatchObject({ ok: false, reason: "metered writers require a profile" })
   const writer = (i: number, file = "snapshot") =>
     run(`--state=writers --policy=high --profile=epic-code --task-id=t${i}`, file)
-  expect(parse(ok(writer(0, "yellow")))).toMatchObject({
-    pace_tier: "yellow",
-    seat_cap: 12,
-    lease: { max_requests: 40, cold_reserve_micro_cents: 9402000 },
-  })
+  expect(parse(ok(writer(0, "yellow")))).toMatchObject(waveFixture.writer)
   expect(parse(writer(99, "red").stdout)).toMatchObject({ ok: false, reason: "pace above yellow limit" })
   for (let i = 1; i < 12; i++) ok(writer(i))
   expect(parse(writer(12).stdout)).toMatchObject({ ok: false, reason: "max_live_writers reached" })
@@ -248,16 +228,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   atomic(file, "export const live = false\n")
   const patch = git(d, "diff") + "\n"
   atomic(file, before)
-  const manifest = {
-    schema: "jstack.wave-manifest/1",
-    run_id: "r",
-    task_id: "t",
-    base_sha,
-    path_allowlist: ["app.mts"],
-    gate_ids: ["ok"],
-    gates: { ok: { argv: ["grep", "false", "app.mts"] } },
-  }
-  atomic(d + "/manifest", json(manifest))
+  const manifest = { ...waveFixture.manifest, base_sha }
   atomic(d + "/candidate/patch.diff", patch)
   atomic(d + "/candidate/result.json", candidateResult("w", base_sha, "app.mts", patch))
   const gate = () =>
@@ -315,7 +286,7 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
       "bin/jstack.mts wave climb",
       [...record, "--dir", "state", "--json"],
       "",
-      interruptPublish(d, path + ".current"),
+      interruptAtRename(d, path + ".current"),
     ).status,
   ).toBe(86)
   expect(load(path + "state.json").rungs).toBe(0)
@@ -352,11 +323,12 @@ test("gate0 counts a full deletion against the replacement's line budget", (d) =
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
   const tool = "bin/jstack.mjs gate spec"
-  const config = "spec/Test.cfg",
-    safety = [{ config, min_states: 2 }],
-    liveness = [{ config: "spec/Live.cfg" }]
-  const flips = [{ name: "Gate", invariant: "Owned" }]
-  atomic(d + "/spec/spec-lock.json", json({ safety, liveness, flips }))
+  const { manifest, report } = fixture<{
+    manifest: Doc
+    report: { safety: Doc[]; liveness: Doc[]; flips: Doc[] }
+  }>("spec")
+  const config = "spec/Test.cfg"
+  atomic(d + "/spec/spec-lock.json", json(manifest))
   atomic(d + "/" + config, "SPECIFICATION Spec\nINVARIANT Owned\n")
   git(d, "add", "spec")
   git(d, "commit", "-m", "manifest")
@@ -364,21 +336,6 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
   ok(lock())
   atomic(d + "/" + config, "SPECIFICATION Spec\n(* INVARIANT Owned *)\n")
   expect(lock().status).toBe(1)
-  const checked = { status: "checked", distinct_states: 2, queue_empty: true }
-  const report = {
-    safety: [{ config, ...checked }],
-    liveness: [{ ...liveness[0], ...checked }],
-    flips: [
-      {
-        name: "Gate",
-        status: "counterexample",
-        expected_invariant: "Owned",
-        violated_invariant: "Owned",
-        trace_len: 1,
-        guard_occurrences: 1,
-      },
-    ],
-  }
   const check = (patch: Doc) =>
     cli(d, tool, ["check-report", "-", "--strict-liveness"], json({ ...report, ...patch }))
   ok(check({}))
@@ -386,7 +343,7 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
   expect(cli(d, tool, ["check-report", "-"], json(incomplete)).status).toBe(1)
   for (const patch of [
     { safety: [] },
-    { safety: [{ config, ...checked, distinct_states: 1 }] },
+    { safety: [{ ...report.safety[0], distinct_states: 1 }] },
     { flips: [{ ...report.flips[0], violated_invariant: "Other" }] },
     { flips: [{ ...report.flips[0], guard_occurrences: 2 }] },
     { liveness: [{ ...report.liveness[0], queue_empty: false }] },
@@ -404,45 +361,28 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   atomic(d + "/Root.cfg", "SPECIFICATION Spec\nINVARIANT Alive\n")
   git(d, "add", "models", "Root.cfg")
   git(d, "commit", "-m", "models")
+  const models = ["--spec-dir", "./models/", "--manifest", "./models/spec-lock.json"]
+  const backslashes = models.map((x) => x.replaceAll("/", "\\"))
+  const rejected = (message: string, ...flags: string[]) =>
+    expect(lock(...flags)).toMatchObject({ status: 1, stderr: expect.stringContaining(message) })
   ok(lock("--spec-dir", "./models"))
-  ok(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json"))
-  ok(lock("--spec-dir", ".\\models\\", "--manifest", ".\\models\\spec-lock.json"))
+  ok(lock(...models))
+  ok(lock(...backslashes))
   ok(lock("--spec-dir", "."))
-  for (const bad of [
-    ["--spec-dir", "../models"],
-    ["--spec-dir", "/models"],
-    ["--spec-dir", "///"],
-    ["--manifest", "../spec-lock.json"],
-    ["--manifest", "."],
-  ])
+  for (const bad of fixture<{ invalidArgs: string[][] }>("spec").invalidArgs)
     expect(lock(...bad).status).toBe(2)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\n")
-  expect(lock("--spec-dir", "./models")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
-  })
-  expect(lock("--spec-dir", ".\\models\\")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
-  })
+  for (const dir of ["./models", ".\\models\\"])
+    rejected("models/Test.cfg dropped INVARIANT Owned", "--spec-dir", dir)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
   atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 1 }] }))
-  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg below min_states"),
-  })
+  rejected("models/Test.cfg below min_states", ...models)
   remove(d + "/" + cfg)
-  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("deleted models/Test.cfg"),
-  })
+  rejected("deleted models/Test.cfg", ...models)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
   atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 2 }] }))
   atomic(d + "/Root.cfg", "SPECIFICATION Spec\n")
-  expect(lock("--spec-dir", ".")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("Root.cfg dropped INVARIANT Alive"),
-  })
+  rejected("Root.cfg dropped INVARIANT Alive", "--spec-dir", ".")
 })
 
 test("twin ship reconciles lost acknowledgments and honors revocation before send", (d) => {
@@ -516,7 +456,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     expect(claim(path, "groups").stdout).toContain("requires exclusive")
   atomic(goals, json({ core_solo: ["./src/core/**"] }))
   const admit = [...writer, "--path", ".\\src\\core\\a", "--ticket-out", ticket]
-  expect(cli(d, waveSource, admit, "", interruptPublish(d, ticket)).status).toBe(86)
+  expect(cli(d, waveSource, admit, "", interruptAtRename(d, ticket)).status).toBe(86)
   ok(cli(d, waveSource, admit))
   const lease = load(ticket)
   expect(load(d + "/ledger")).toMatchObject({ claude_starts: [{ lease_id: lease.lease_id }] })
@@ -534,27 +474,14 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   }
   make("app.mts", "a")
   make("other.mts", "b")
-  const manifest = (argv: string[]) =>
-    atomic(
-      d + "/manifest",
-      json({
-        schema: "jstack.wave-manifest/1",
-        base_sha,
-        task_id: "t",
-        run_id: "r",
-        path_allowlist: ["*.mts"],
-        gate_ids: ["check"],
-        gates: { check: { argv } },
-      }),
-    )
+  const manifest = (argv: string[]) => {
+    const gates = { check: { argv } }
+    atomic(d + "/manifest", json({ ...waveFixture.manifest, base_sha, path_allowlist: ["*.mts"], gates }))
+  }
   manifest(["sh", "-c", "! test -f other.mts || grep -q true app.mts"])
   const flags = ["--manifest", "manifest"]
   const select = cli(d, wave, ["select", ...flags, "--candidates", "a", "b", "--disjoint"])
-  expect(parse(select.stdout)).toMatchObject({
-    action: "interaction_escalation",
-    passing_count: 2,
-    ok: false,
-  })
+  expect(parse(select.stdout)).toMatchObject(waveFixture.interaction)
   manifest(["sh", "-c", 'sed -i \'s/"fenced": false/"fenced": true/\' "$1"', "gate", d + "/ledger"])
   const late = cli(d, waveSource, ["gate", ...flags, ...ledger, "--candidate=a", "--lease-file", ticket])
   expect(late.stdout).toContain("lease not active in state ledger")
@@ -590,53 +517,24 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   expect(read(file)).toBe(before)
 })
 it("complete runner reports count real executions and reject truncation", () => {
-  const reports = (skip: boolean) => [
-    `TAP version 13\nok 1 - live${skip ? " # SKIP" : ""}\n1..1`,
-    `<testsuite tests="1"><testcase>${skip ? "<skipped/>" : ""}</testcase></testsuite>`,
-    json({
-      success: true,
-      numFailedTests: 0,
-      numPassedTests: skip ? 0 : 1,
-      numTotalTests: 1,
-      numTotalTestSuites: 1,
-      testResults: [{ assertionResults: [{ status: skip ? "skipped" : "passed" }] }],
-    }),
-    ["start", "run", skip ? "skip" : "pass", "pass"]
-      .map((Action, i) =>
-        JSON.stringify({ Action, Package: "pkg", Test: i === 1 || i === 2 ? "case" : undefined }),
-      )
-      .join("\n"),
-    ["started", "started", skip ? "ignored" : "ok", "ok"]
-      .map((event, i) => JSON.stringify({ type: i === 1 || i === 2 ? "test" : "suite", name: "a", event }))
-      .join("\n"),
-  ]
-  for (const report of [...reports(false), read(root + "/tests/fixtures/go-attr.jsonl")]) {
+  const { pass, reject } = fixture<{ pass: unknown[]; reject: unknown[] }>("reports")
+  const wire = (data: unknown) =>
+    typeof data === "string"
+      ? data
+      : Array.isArray(data)
+        ? data.map((x) => JSON.stringify(x)).join("\n")
+        : json(data)
+  for (const report of [...pass.map(wire), read(root + "/tests/fixtures/go-attr.jsonl")]) {
     expect(executed(report)).toBe(1)
     expect(() => executed(report.trim().slice(0, -2))).toThrow()
   }
-  for (const report of [
-    ...reports(true),
-    "",
-    "1..0",
-    "# tests 0",
-    "TAP version 13\n# Subtest: suite\n    ok 1 # SKIP\n    1..1\nok 1 - suite\n1..1",
-    '<testsuite tests="1" skipped="1"><testcase/></testsuite>',
-    '<testsuites><testsuite tests="2"><testcase/></testsuite></testsuites>',
-    "ok 1 # SKIP\n1..1",
-    "<testsuite><testcase><skipped/></testcase></testsuite>",
-  ])
-    expect(() => executed(report)).toThrow()
+  for (const report of reject.map(wire)) expect(() => executed(report)).toThrow()
 })
 it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
+  const flags = "--mode=stochastic --baseline=[1,1,1,1,1] --min-delta=1 --net-loc=-1 --max-pairs=5".split(" ")
   const test = (cand: string) =>
     evaluate(
-      args(
-        "mode baseline candidate min-delta net-loc max-pairs",
-        "",
-        `--mode=stochastic --baseline=[1,1,1,1,1] --candidate=${cand} --min-delta=1 --net-loc=-1 --max-pairs=5`.split(
-          " ",
-        ),
-      ),
+      args("mode baseline candidate min-delta net-loc max-pairs", "", [...flags, "--candidate=" + cand]),
     )
   expect(test("[0,0,1,1,1]")).toMatchObject({ ok: false })
   expect(test("[1,1,1,1,1]")).toMatchObject({ outcome: "keep_simplicity" })

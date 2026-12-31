@@ -43,28 +43,30 @@ for (const input of inputs) {
   const chunk = output[0]!
   assert.equal(chunk.type, "chunk")
   for (const dep of chunk.imports) assert(isBuiltin(dep), dep)
-  // Rolldown lists inlined lazy entries as edges to the single output chunk.
   if (chunk.dynamicImports.length) {
-    for (const dep of chunk.dynamicImports) assert(dep === chunk.fileName, dep)
+    for (const dep of chunk.dynamicImports) assert(dep === chunk.fileName, "unresolved lazy entry " + dep)
     const tree = parse(chunk.code, { ecmaVersion: "latest", sourceType: "module" })
     JSON.stringify(tree, (_, node) => {
       assert(node?.type !== "ImportExpression", "unresolved dynamic import in " + target)
       return typeof node === "bigint" ? null : node
     })
   }
-  // Each executable carries its own dependency notices.
-  const packages = new Set<string>()
+  const bundledPackages = new Set<string>()
   for (const module of Object.keys(chunk.modules)) {
     const path = module.replaceAll("\\", "/").split("/node_modules/")
     if (path.length === 1) continue
     const parts = path.at(-1)!.split("/")
-    packages.add(parts.slice(0, parts[0]!.startsWith("@") ? 2 : 1).join("/"))
+    bundledPackages.add(parts.slice(0, parts[0]!.startsWith("@") ? 2 : 1).join("/"))
   }
   if (input === "bin/jstack-guard.mts")
-    for (const pkg of ["xstate", "@xstate/effect", "yaml", "smol-toml"])
-      assert(!packages.has(pkg), "guard imports " + pkg)
-  assert.equal(packages.has("acorn"), input === "bin/jstack-guard.mts", "Acorn belongs only in the guard")
-  for (const name of [...packages].sort()) {
+    for (const pkg of ["xstate", "@xstate/effect", "js-tokens", "yaml", "smol-toml"])
+      assert(!bundledPackages.has(pkg), "guard imports " + pkg)
+  assert.equal(
+    bundledPackages.has("acorn"),
+    input === "bin/jstack-guard.mts",
+    "Acorn belongs only in the guard",
+  )
+  for (const name of [...bundledPackages].sort()) {
     const path = join("node_modules", name, "LICENSE")
     const license = readFileSync(existsSync(path) ? path : path + ".md", "utf8").trimEnd()
     assert(!license.includes("*/"))

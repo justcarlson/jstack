@@ -1,3 +1,4 @@
+import { proofProse } from "../prose.mts"
 import { debt } from "../debt.mts"
 import { checkTests, runTests } from "../test-report.mts"
 import { scratchMutation } from "../mutation.mts"
@@ -125,7 +126,7 @@ const effective = <T extends Item & { label: string }>(items: T[]) => [
 function main() {
   const a = args(
     "dir repo head rig task level visibility test-justification review-growth-justification timeout label cwd commit overlay file find replace planted-bug surface kind note reason class tried check-test-bar check-spec-lock spec-report max-review-churn base report-format test-format test-report report mutation-runner status",
-    "force guard check-debt require-tests allow-empty expect-fail redacted human-only allow-blocked markdown help",
+    "force guard check-debt check-prose require-tests allow-empty expect-fail redacted human-only allow-blocked markdown help",
   )
   const [cmd, path] = a.pos,
     requested = fs.realpathSync(a.get("repo", ".")),
@@ -167,13 +168,11 @@ function main() {
     }
     atomic(file, json(data))
   }
-  // Admission and drain are serialized. Shared readers hold independent PID tickets
-  // while the packet lock is free. Verification never waits behind a running check.
-  function execution<T>(action: "verify" | "mutation" | "run" | "replay", fn: () => T) {
-    const shared = action === "run" || action === "replay"
+  function withExecutionLock<T>(action: "verify" | "mutation" | "run" | "replay", fn: () => T) {
+    const sharedReader = action === "run" || action === "replay"
     const release = attempt(() => acquire(lock("exec"), action === "verify" ? 0 : 900000))
     ensure(release, "active proof-pack run, replay, or mutation is still in progress")
-    if (shared) {
+    if (sharedReader) {
       const ticket = using(() => acquire(lock("reader-" + randomUUID())), release)
       return using(fn, ticket)
     }
@@ -321,7 +320,7 @@ function main() {
           sha(json([cwd, argv, commit, a.all("overlay").sort()])).slice(0, 8),
       ),
     )
-    return execution(kind, () => {
+    return withExecutionLock(kind, () => {
       const release = attempt(() => acquire(lock("label-" + sha(kind + label)), 0))
       ensure(release, "another " + kind + " with label " + label + " is already in progress", 2)
       return using(() => {
@@ -565,6 +564,9 @@ function main() {
       if (!a.has("allow-blocked")) errors.push(msg)
     }
     if (a.has("check-debt") && !attempt(() => debt(repo))) errors.push("debt ledger rejected")
+    const prose = attempt(() => proofProse(repo, a.has("check-prose")))
+    if (!prose) errors.push("prose policy or inputs unreadable")
+    else for (const issue of prose) errors.push("prose: " + issue)
     const base = a.get("check-test-bar")
     if (base) {
       const b = attempt(() => analyze(git("merge-base", "HEAD", base), "HEAD", true))
@@ -707,9 +709,9 @@ function main() {
       console.log("self-test: ok")
     })
   if (cmd === "run" || cmd === "replay") return runCheck(cmd)
-  if (cmd === "mutation") return execution(cmd, () => packet(() => mutate(readPacket())))
+  if (cmd === "mutation") return withExecutionLock(cmd, () => packet(() => mutate(readPacket())))
   if (cmd === "verify")
-    return locked(lock("verify"), () => execution(cmd, () => packet(() => verify(readPacket()))))
+    return locked(lock("verify"), () => withExecutionLock(cmd, () => packet(() => verify(readPacket()))))
   return packet(() => {
     if (cmd === "init") {
       ensure(!stat(file) || a.has("force"), "packet exists; pass --force", 2)

@@ -60,7 +60,7 @@ Plugins, themes, apps, dotfiles and desktop automation:
 
 ## The VM tool
 
-`scripts/omarchy-vm` wraps the image's own `vm-boot` in upstream's image layout (see its header for `OMARCHY_VM_OFFLINE`/`STRICT`/cache details and host deps):
+`scripts/omarchy-vm` wraps the image's `vm-boot`. Run `omarchy-vm --help` for host requirements, cache settings, offline options and upstream freshness checks.
 
 ```sh
 omarchy-vm fetch [stable|edge]

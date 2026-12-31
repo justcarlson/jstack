@@ -1,6 +1,6 @@
 import { expect } from "@effect/vitest"
 import { realpathSync, symlinkSync, readlinkSync } from "node:fs"
-import { cli, ok, root, test, env, interruptPublish } from "./helpers.mts"
+import { cli, ok, root, test, env, interruptAtRename } from "./helpers.mts"
 import { atomic, json, load, mkdir, parse, proc, read, stat, remove, type Doc } from "../src/cli.mts"
 import { digest } from "../src/rig.mts"
 import { marker, owns, resolveSkills } from "../src/skills.mts"
@@ -148,7 +148,7 @@ test("twin install keeps the previous complete release reachable across an atomi
     entries: [{ path: d + "/.gemini/config/plugins" }],
   })
   atomic(d + "/.config/jstack/rig.json", json(rig))
-  expect(cli(d, "scripts/install.mts", argv, "", interruptPublish(d, path)).status).toBe(86)
+  expect(cli(d, "scripts/install.mts", argv, "", interruptAtRename(d, path)).status).toBe(86)
   expect(readlinkSync(path)).toBe(first)
   expect(run("--check").status).toBe(1)
   ok(run())
@@ -289,7 +289,7 @@ for await (const line of createInterface({input:process.stdin})) {
   for (const status of ["untrusted", "modified"]) expect(drift.stdout).toContain(status)
   for (const op of ["reconcile", "check"]) ok(api(op))
   atomic(state, json({ ...load<Doc>(state), ...modified, [file + ":post_compact:0:0"]: false }))
-  expect(cli(d, script, [...args, "--uninstall"], "", interruptPublish(d, file)).status).toBe(86)
+  expect(cli(d, script, [...args, "--uninstall"], "", interruptAtRename(d, file)).status).toBe(86)
   expect(load(state)).toEqual(prior)
   ok(cli(d, script, [...args, "--uninstall"]))
   expect(load(state)).toEqual(prior)

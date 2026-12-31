@@ -9,8 +9,7 @@ const host = hostname()
 const delay = new Int32Array(new SharedArrayBuffer(4))
 export const sleep = (ms: number) => Atomics.wait(delay, 0, 0, ms)
 type Owner = { nonce: string; pid: number; host: string; startedAt: number }
-function release(dir: string, nonce: string) {
-  // A concurrent reaper can only unlink this ticket, never a successor's.
+function removeTicketByNonce(dir: string, nonce: string) {
   fs.rmSync(join(dir, nonce), { force: true })
   attempt(() => fs.rmdirSync(dir))
 }
@@ -40,34 +39,31 @@ function recover(dir: string) {
     attempt(() => fs.rmdirSync(dir))
     return
   }
-  for (const nonce of entries) if (abandoned(join(dir, nonce), nonce)) release(dir, nonce)
+  for (const nonce of entries) if (abandoned(join(dir, nonce), nonce)) removeTicketByNonce(dir, nonce)
 }
 export function acquire(path: string, wait = 30000, busyCode = 1) {
   const dir = path + ".d",
     nonce = randomUUID()
   mkdir(dirname(path))
-  const stage = fs.mkdtempSync(path + ".claim-")
+  const stagedTicket = fs.mkdtempSync(path + ".claim-")
   const owner: Owner = { nonce, pid: process.pid, host, startedAt: Date.now() }
-  // O_EXCL creates a complete ticket before rename publishes the nonempty directory.
-  fs.writeFileSync(join(stage, nonce), json(owner), { flag: "wx", mode: 0o600 })
+  fs.writeFileSync(join(stagedTicket, nonce), json(owner), { flag: "wx", mode: 0o600 })
   const deadline = performance.now() + wait
   for (;;) {
-    const result = Result.try(() => fs.renameSync(stage, dir))
+    const result = Result.try(() => fs.renameSync(stagedTicket, dir))
     if (Result.isSuccess(result)) break
     if (!["EEXIST", "ENOTEMPTY"].includes((result.failure as NodeJS.ErrnoException).code ?? "")) {
-      remove(stage)
+      remove(stagedTicket)
       fail("cannot acquire " + path + ": " + result.failure)
     }
     recover(dir)
     if (performance.now() >= deadline && stat(dir)) {
-      remove(stage)
+      remove(stagedTicket)
       fail("already locked: " + path, busyCode)
     }
     sleep(5 + Math.random() * 16)
   }
-  // The directory serializes reapers. Publish the complete ticket at the
-  // interoperable lock path without ever replacing a live exclusive creator.
-  const linked = Result.try(() => {
+  const exclusiveLink = Result.try(() => {
     for (;;) {
       const claim = Result.try(() => fs.linkSync(join(dir, nonce), path))
       if (Result.isSuccess(claim)) return
@@ -80,16 +76,16 @@ export function acquire(path: string, wait = 30000, busyCode = 1) {
       sleep(5 + Math.random() * 16)
     }
   })
-  if (Result.isFailure(linked)) {
-    release(dir, nonce)
-    fail(String(linked.failure), busyCode)
+  if (Result.isFailure(exclusiveLink)) {
+    removeTicketByNonce(dir, nonce)
+    fail(String(exclusiveLink.failure), busyCode)
   }
   return () =>
     using(
       () => {
         if (attempt(() => load<Owner>(path).nonce) === nonce) fs.unlinkSync(path)
       },
-      () => release(dir, nonce),
+      () => removeTicketByNonce(dir, nonce),
     )
 }
 export function locked<T>(path: string, fn: () => T, wait = 30000, busyCode = 1) {

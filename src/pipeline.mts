@@ -2,11 +2,10 @@ import { Effect } from "effect"
 import { createEffectActor, createEffectLogic, setupEffect, waitFor } from "@xstate/effect"
 import { CliFailure, describe } from "./cli.mts"
 
-// Do not publish until both input collection and policy evaluation succeed.
 export async function pipeline<A, B>(
   read: () => A | Promise<A>,
   decide: (a: A) => B,
-  publish: (b: B) => number | void,
+  publishDecision: (b: B) => number | void,
 ) {
   const problems: CliFailure[] = []
   const step = <T,>(work: () => T | Promise<T>) =>
@@ -30,7 +29,7 @@ export async function pipeline<A, B>(
       evaluate: step(() => {
         decision = decide(input)
       }),
-      commit: step(() => publish(decision) ?? 0),
+      commit: step(() => publishDecision(decision) ?? 0),
     },
   }).createMachine({
     initial: "collecting",

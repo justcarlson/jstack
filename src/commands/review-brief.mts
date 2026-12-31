@@ -25,7 +25,6 @@ const commit = (ref: string) => git("rev-parse", "--verify", "--end-of-options",
 type Model = { id: string; options?: { id: string; values: unknown[] }[] }
 type Catalog = { providers: { providerInstanceId: string; models: Model[] }[] }
 
-// Model families by name. Matches at the start of an ID or after a vendor prefix such as `vendor/` or `z-ai-`.
 const FAMILIES = ["gpt", "claude", "gemini", "deepseek", "glm", "kimi", "qwen", "llama", "mistral"]
 const ALIASES: Record<string, string> = { moonshot: "kimi" }
 const FAMILY = new RegExp(
@@ -41,13 +40,12 @@ function family(id: string) {
 const EFFORT_KEYS = ["effort", "reasoningEffort", "thought_level", "variant"]
 
 function target(catalog: Catalog, spec: string, lead: string, level = "high") {
-  // Split on the first slash only: model IDs may contain slashes (`opencode/vendor/model`).
   const resolve = (s: string) => {
-    const cut = s.indexOf("/")
-    const p = s.slice(0, cut),
-      id = s.slice(cut + 1)
+    const providerSeparator = s.indexOf("/")
+    const p = s.slice(0, providerSeparator),
+      id = s.slice(providerSeparator + 1)
     const found =
-      cut > 0
+      providerSeparator > 0
         ? catalog.providers.find((x) => x.providerInstanceId === p)?.models.find((x) => x.id === id)
         : undefined
     if (!found) fail("Requested model unavailable. Refresh the catalog.")
@@ -81,8 +79,7 @@ function target(catalog: Catalog, spec: string, lead: string, level = "high") {
   }
 }
 
-// Only immutable commit metadata goes in the cache. No file bodies, user prompts or verdicts.
-function summary(base: string, head: string, paths: string[]) {
+function cachedCommitSummary(base: string, head: string, paths: string[]) {
   const root = git("rev-parse", "--absolute-git-dir")
   const dir = join(root, "jstack-review-v2"),
     file = join(dir, digest(JSON.stringify([base, head, ...paths])))
@@ -219,8 +216,6 @@ function rules(mode: string, allowPendingProof = false) {
   ]
 }
 
-// --- --parse-review: validate reviewer output against the diff and emit a PR-body ledger ---------
-
 const FINDING_ID = /^[A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?$/
 const FINDING = /^[\s>*_`-]*([A-Za-z]{1,3}-?\d{1,4}(?:[.-]\d{1,3})?)[*_`:]*\s+\[([A-Za-z]+)\]\s*(.*)$/
 const VERDICT = /^[\s>*_`-]*VERDICT:\s*(APPROVE|CHANGES)[\s*_`.]*$/
@@ -343,7 +338,6 @@ function diffRanges(base: string, head: string) {
       if (file) files.set(file, files.get(file) ?? [])
     } else if (row.startsWith("@@")) {
       header = false
-      // A deleted file has no new lines: ground findings in the old side.
       const m = (
         deleted ? /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/ : /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/
       ).exec(row)
@@ -408,14 +402,13 @@ function parseReview(
   if (format !== "markdown" && format !== "json") fail("Choose --format markdown or json.")
   const rawText = file === "-" ? (stdinText ?? readFileSync(0, "utf8")) : readFileSync(file, "utf8")
   const text = rawText.replace(/\r\n/g, "\n")
-  // Quoted examples inside code fences are not findings or verdicts.
   let fence = ""
-  const lines = text.split("\n").filter((l) => {
+  const unfencedLines = text.split("\n").filter((l) => {
     const open = /^\s*(```|~~~)/.exec(l)?.[1]
     if (open && (!fence || open === fence)) return void (fence = fence ? "" : open)
     return !fence
   })
-  const verdicts = lines.flatMap((l) => VERDICT.exec(l)?.[1] ?? [])
+  const verdicts = unfencedLines.flatMap((l) => VERDICT.exec(l)?.[1] ?? [])
   if (verdicts.length !== 1)
     fail(
       verdicts.length
@@ -426,7 +419,7 @@ function parseReview(
   const root = git("rev-parse", "--show-toplevel")
   const ranges = diffRanges(commit(base), commit(v.head ?? "HEAD"))
   const findings: Finding[] = []
-  for (const row of lines) {
+  for (const row of unfencedLines) {
     const m = FINDING.exec(row)
     if (!m || !FINDING_ID.test(m[1]!)) continue
     const [, id = "", raw = "", rest = ""] = m,
@@ -573,7 +566,7 @@ function execute(args: string[], stdinText?: string) {
   if (allowPendingProof && (v.previous || v.ledger))
     fail("--allow-pending-proof is only allowed on Round 1 (without --previous or --ledger).")
   clean(root, proof, head, allowPendingProof)
-  const scope = summary(previous, head, paths)
+  const scope = cachedCommitSummary(previous, head, paths)
   if (!scope.files) fail("Review scope contains no changes.")
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
   const task = [

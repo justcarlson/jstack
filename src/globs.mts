@@ -10,8 +10,12 @@ export function normalizeGlob(raw: string) {
   )
   return parts.join("/")
 }
-// Search the product of two glob automata. A star can advance either input.
-function intersects(a: string[], b: string[], star: string, compatible: (x: string, y: string) => boolean) {
+function productAccepts(
+  a: string[],
+  b: string[],
+  star: string,
+  compatible: (x: string, y: string) => boolean,
+) {
   const seen = new Set<string>(),
     pending = [[0, 0] as const] as (readonly [number, number])[]
   while (pending.length) {
@@ -44,7 +48,6 @@ function alternatives(pattern: string) {
       paths.push(current.split("/"))
       continue
     }
-    // Bound the cross product before admitting either writer.
     const choices = group[1]!.split(",")
     ensure(paths.length + pending.length + choices.length <= 1024, "too many glob alternatives")
     for (const choice of choices) pending.push(current.replace(group[0], () => choice))
@@ -52,22 +55,21 @@ function alternatives(pattern: string) {
   return paths
 }
 
-// A class consumes one character, including when both patterns use ranges.
-const atoms = (s: string) => s.match(/\[[!^]?\]?(?:\[:\w+:\]|[^\]])+\]|./gu) ?? []
+const classOrCharacter = (s: string) => s.match(/\[[!^]?\]?(?:\[:\w+:\]|[^\]])+\]|./gu) ?? []
 function compatible(x: string, y: string) {
   if (x === y || x === "?" || y === "?") return true
   if (!x.startsWith("[") && !y.startsWith("[")) return false
-  // Test class membership inside a segment so a dot isn't treated as a hidden file.
-  const accepts = (c: string) => c !== "/" && matchesGlob("_" + c, "_" + x) && matchesGlob("_" + c, "_" + y)
-  if (!x.startsWith("[")) return accepts(x)
-  if (!y.startsWith("[")) return accepts(y)
-  // POSIX classes have implicit ranges. Check ASCII as well as explicit endpoints.
+  const sharedSegmentCharacter = (c: string) =>
+    c !== "/" && matchesGlob("_" + c, "_" + x) && matchesGlob("_" + c, "_" + y)
+  if (!x.startsWith("[")) return sharedSegmentCharacter(x)
+  if (!y.startsWith("[")) return sharedSegmentCharacter(y)
   if (x.includes("[:") || y.includes("[:"))
-    for (let n = 1; n < 128; n++) if (accepts(String.fromCharCode(n))) return true
-  // For literal ranges, membership changes at an endpoint or its successor.
-  for (const c of "\u0001/" + x + y) {
+    for (let n = 1; n < 128; n++) if (sharedSegmentCharacter(String.fromCharCode(n))) return true
+  const rangeEndpoints = "\u0001/" + x + y
+  for (const c of rangeEndpoints) {
     const n = c.codePointAt(0)!
-    if (accepts(c) || (n < 0x10ffff && accepts(String.fromCodePoint(n + 1)))) return true
+    if (sharedSegmentCharacter(c) || (n < 0x10ffff && sharedSegmentCharacter(String.fromCodePoint(n + 1))))
+      return true
   }
   return false
 }
@@ -78,6 +80,10 @@ export function intersectGlobs(a: string, b: string) {
   const left = alternatives(a),
     right = alternatives(b)
   return left.some((p) =>
-    right.some((q) => intersects(p, q, "**", (x, y) => intersects(atoms(x), atoms(y), "*", compatible))),
+    right.some((q) =>
+      productAccepts(p, q, "**", (x, y) =>
+        productAccepts(classOrCharacter(x), classOrCharacter(y), "*", compatible),
+      ),
+    ),
   )
 }

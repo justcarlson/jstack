@@ -1,59 +1,53 @@
 #!/bin/bash
-# Runs a command in a throwaway Omarchy VM, the way Omarchy tests itself.
-# Adapted from omacom/omarchy test/ci-vm and .github/workflows/test.yml, and
-# omacom/omarchy-iso test/vm-image/vm-boot (MIT).
-# Copyright (c) David Heinemeier Hansson (omacom/omarchy) and
-# Copyright (c) 2026 Anton Hvornum (omacom/omarchy-iso). Stock: it holds no host,
-# account or personal setting, so it can be copied into any repository.
-#
-#   omarchy-vm fetch [stable|edge]      download and verify the nightly VM image,
-#                                       then prune every other cached version
-#   omarchy-vm check [--refresh] [--no-kvm] [stable|edge]
-#                                       verify the host, upstream CI's channel and
-#                                       the cached image; --refresh fetches first
-#   omarchy-vm path [stable|edge]       print the image folder (for test/ci-vm)
-#   omarchy-vm run [options] -- <cmd>   boot a fresh overlay, copy files in,
-#                                       run <cmd> in the desktop session, copy
-#                                       ~/out back, power off
-#   omarchy-vm shell [stable|edge]      boot and print the ssh line; Ctrl-C ends it
-#
-# run options:
-#   --channel stable|edge   image channel (default stable, as upstream CI)
-#   --copy <path>           copy <path> into ~/src/<basename> (repeatable)
-#   --pkg <name>            pacman package to install in the overlay first (repeatable)
-#   --out <dir>             where ~/out lands on the host (default ./vm-out)
-#
-# The image folder holds base.qcow2, vmlinuz, initrd and cmdline, the layout
-# test/ci-vm and vm-boot read. <cmd> runs as user omarchy through
-# `systemd-run --user`, so it sees the session's Hyprland, Wayland and AT-SPI
-# environment like an Omarchy terminal. OMARCHY_VM_CHANNEL and
-# OMARCHY_VM_VERSION name the image. Input, windows and drawing stay inside the
-# VM. The image is never written: vm-boot runs it on a copy-on-write overlay
-# and deletes it on exit.
-#
-# run, path and shell first compare the cached image with the site's
-# latest.json and fetch a newer one. With no network they warn and use the
-# cached image.
-#
-# Env: OMARCHY_VM_CACHE (~/.cache/omarchy-vm), SMP (4), MEM (8G), and the
-# vm-boot variables (VM_STATE_DIR, QEMU_EXTRA, APPEND). OMARCHY_VM_OFFLINE=1
-# skips the freshness check; OMARCHY_VM_STRICT=1 fails when it cannot run.
-# OMARCHY_VM_SITE and OMARCHY_UPSTREAM_TEST_YML replace the image site and the
-# upstream workflow URL.
+# SPDX-License-Identifier: MIT
+# Copyright (c) David Heinemeier Hansson https://github.com/omacom/omarchy
+# Copyright (c) 2026 Anton Hvornum https://github.com/omacom/omarchy-iso
 set -euo pipefail
 
 cache=${OMARCHY_VM_CACHE:-$HOME/.cache/omarchy-vm}
 site=${OMARCHY_VM_SITE:-https://nightly.omarchy.org}
 upstream_yml=${OMARCHY_UPSTREAM_TEST_YML:-https://raw.githubusercontent.com/omacom/omarchy/quattro/.github/workflows/test.yml}
 
-usage() { sed -n '2,42p' "$0" >&2; exit 2; }
+help_text() {
+  cat <<'USAGE'
+Run a command in a fresh Omarchy VM. The base image stays unchanged.
+
+  omarchy-vm fetch [stable|edge]                 Verify the image and prune older versions.
+  omarchy-vm check [--refresh] [--no-kvm] [stable|edge]
+                                                Check the host, CI channel and image.
+  omarchy-vm path [stable|edge]                  Print the image directory.
+  omarchy-vm run [options] -- <command> [args]   Run in the desktop session and collect output.
+  omarchy-vm shell [stable|edge]                 Print the SSH command. Ctrl-C stops the VM.
+
+Run options
+  --channel stable|edge   Select the image. The default is stable.
+  --copy <path>           Copy a path into ~/src in the VM. Repeat as needed.
+  --pkg <name>            Install a package before running the command. Repeat as needed.
+  --out <dir>             Copy ~/out from the VM here. The default is ./vm-out.
+
+Use check --refresh to fetch a missing or stale image. The host needs curl, jq,
+ssh, qemu-img, qemu-system-x86_64 and read/write access to /dev/kvm unless
+you pass --no-kvm to check.
+
+Run, path and shell check for a newer image and fall back to the cache on outages.
+  OMARCHY_VM_OFFLINE=1   Skip that check.
+  OMARCHY_VM_STRICT=1    Fail if the check cannot reach the image site.
+  OMARCHY_VM_CACHE       Image cache, default ~/.cache/omarchy-vm.
+  OMARCHY_VM_SITE        Override the image site.
+  OMARCHY_UPSTREAM_TEST_YML   Override the upstream CI workflow URL.
+
+SMP defaults to 4 and MEM to 8G. vm-boot also accepts VM_STATE_DIR, QEMU_EXTRA
+and APPEND. Commands run in ~/src with OMARCHY_VM_CHANNEL and OMARCHY_VM_VERSION.
+USAGE
+}
+
+usage() { help_text >&2; exit 2; }
 
 channel_ok() { [[ $1 == "stable" || $1 == "edge" ]] || { echo "omarchy-vm: channel is stable or edge, not $1" >&2; exit 2; }; }
 
-# Cached versions of a channel other than $2: stale or partial downloads.
-stray_dirs() { [[ -d $cache/$1 ]] || return 0; find "$cache/$1" -mindepth 1 -maxdepth 1 ! -name "$2" ! -name current; }
+stale_image_dirs() { [[ -d $cache/$1 ]] || return 0; find "$cache/$1" -mindepth 1 -maxdepth 1 ! -name "$2" ! -name current; }
 
-disk_ok() { (cd "$1" && echo "$(jq -r .vm.sha256 latest.json)  base.qcow2" | sha256sum -c --quiet - 2>/dev/null); }
+disk_checksum_ok() { (cd "$1" && echo "$(jq -r .vm.sha256 latest.json)  base.qcow2" | sha256sum -c --quiet - 2>/dev/null); }
 
 fetch() {
   local channel=${1:-stable} version dir url file
@@ -66,7 +60,7 @@ fetch() {
   for file in $(jq -r '.vm.unpacked_files[]' "$dir/latest.json"); do
     curl -fsS --retry 3 -o "$dir/$file" "$url$file"
   done
-  if ! [[ -s $dir/base.qcow2 ]] || ! disk_ok "$dir"; then
+  if ! [[ -s $dir/base.qcow2 ]] || ! disk_checksum_ok "$dir"; then
     url=$(jq -r .vm.url "$dir/latest.json")
     if command -v aria2c >/dev/null; then
       aria2c --quiet -x 16 -s 16 -c -d "$dir" -o base.qcow2 "$url"
@@ -74,19 +68,17 @@ fetch() {
       curl -fL --retry 3 -C - -o "$dir/base.qcow2" "$url"
     fi
   fi
-  # SHA256SUMS covers the unpacked files; latest.json carries the disk's sum.
-  if ! (cd "$dir" && sha256sum -c --quiet SHA256SUMS) || ! disk_ok "$dir"; then
+  if ! (cd "$dir" && sha256sum -c --quiet SHA256SUMS) || ! disk_checksum_ok "$dir"; then
     echo "omarchy-vm: $dir does not match its checksums" >&2
     exit 1
   fi
   chmod +x "$dir/vm-boot"
   ln -sfn "$version" "$cache/$channel/current"
-  stray_dirs "$channel" "$version" | xargs -r -d '\n' rm -rf --
+  stale_image_dirs "$channel" "$version" | xargs -r -d '\n' rm -rf --
   echo "omarchy-vm: $channel $version (Omarchy $(jq -r .omarchy_version "$dir/latest.json")) ready in $dir" >&2
 }
 
-# The cached image is current when its version and disk sum match the site's.
-image_current() {
+matches_remote_manifest() {
   local dir=$cache/$1/current
   [[ -s $dir/latest.json && -s $dir/base.qcow2 ]] &&
     [[ $(jq -r '.version, .vm.sha256' "$dir/latest.json" 2>/dev/null) == "$(jq -r '.version, .vm.sha256' <<<"$2")" ]]
@@ -97,7 +89,7 @@ image_dir() {
   if [[ ${OMARCHY_VM_OFFLINE:-} != 1 ]]; then
     if remote=$(curl -fsS --connect-timeout 5 --max-time 10 "$site/$1/latest.json") &&
         jq -e '.version and .vm.sha256' >/dev/null <<<"$remote"; then
-      image_current "$1" "$remote" || fetch "$1"
+      matches_remote_manifest "$1" "$remote" || fetch "$1"
     elif [[ ${OMARCHY_VM_STRICT:-} == 1 || ! -s $dir/base.qcow2 ]]; then
       echo "omarchy-vm: cannot check $site/$1/latest.json" >&2
       exit 1
@@ -109,7 +101,6 @@ image_dir() {
   realpath "$dir"
 }
 
-# Host and image meet what upstream's PR CI needs. Prints one problem per line.
 check() {
   local refresh=0 kvm=1 channel=stable tool yml refs remote dir ci=stable
   local -a problems=() missing=()
@@ -143,13 +134,13 @@ check() {
   dir=$cache/$channel/current
   probe() {
     problems=()
-    if image_current "$channel" "$remote"; then
+    if matches_remote_manifest "$channel" "$remote"; then
       (cd "$dir" && sha256sum -c --quiet SHA256SUMS) >/dev/null 2>&1 || problems+=("SHA256SUMS does not match")
-      disk_ok "$dir" || problems+=("base.qcow2 does not match its sha256")
+      disk_checksum_ok "$dir" || problems+=("base.qcow2 does not match its sha256")
     else
       problems+=("cached $channel image is missing or is not upstream's $(jq -r .version <<<"$remote")")
     fi
-    [[ -z $(stray_dirs "$channel" "$(jq -r .version <<<"$remote")") ]] || problems+=("unpruned versions in $cache/$channel")
+    [[ -z $(stale_image_dirs "$channel" "$(jq -r .version <<<"$remote")") ]] || problems+=("unpruned versions in $cache/$channel")
   }
   probe
   if (( refresh && ${#problems[@]} )); then
@@ -164,19 +155,15 @@ check() {
   echo "omarchy-vm: check ok: upstream CI uses $ci; $channel $(jq -r .version <<<"$remote") verified in $cache$( ((kvm)) || echo '; /dev/kvm skipped')" >&2
 }
 
-# Runs inside the VM over ssh. stdin is the tar of --copy paths; stdout is
-# reserved for the tar of ~/out, so everything else goes to stderr.
-read -r -d '' guest <<'GUEST' || true
+read -r -d '' guest_tar_session <<'GUEST' || true
 set -euo pipefail
 mkdir -p ~/src ~/out && tar xf - -C ~/src
 until systemctl --user show-environment | grep -q ^HYPRLAND_INSTANCE_SIGNATURE=; do
   (( SECONDS < 300 )) || { echo "omarchy-vm: no desktop session after 300 s" >&2; exit 1; }
   sleep 0.3
 done
-# Nobody touches this machine; without stay-awake the screen goes black.
 systemd-run --user --quiet --collect --wait omarchy-toggle-idle stay-awake >/dev/null
 if [[ -n $OMARCHY_VM_PKGS ]]; then
-  # The image's sync databases are as old as the image: refresh them.
   echo omarchy | sudo -S -p '' pacman -Sy --noconfirm --needed $OMARCHY_VM_PKGS >&2
 fi
 echo "omarchy-vm: session up after ${SECONDS} s; $(omarchy-version)" >&2
@@ -207,14 +194,13 @@ run() {
   printf -v cmd '%q ' "$@"
   mkdir -p "$out"
   rm -f "$out/rc"
-  # Git metadata comes along, as in test/ci-vm; build output does not.
   local tar_args=(--exclude=.git/objects/pack/tmp_* --exclude=*/target --exclude=*/node_modules --exclude=*/.venv) path
   for path in "${copies[@]}"; do tar_args+=(-C "$(dirname "$path")" "$(basename "$path")"); done
   (( ${#copies[@]} )) || tar_args+=(-T /dev/null)
   printf -v env 'OMARCHY_VM_CMD=%q OMARCHY_VM_PKGS=%q OMARCHY_VM_CHANNEL=%q OMARCHY_VM_VERSION=%q' \
     "$cmd" "${pkgs[*]}" "$channel" "$version"
   tar cf - "${tar_args[@]}" | SMP=${SMP:-4} MEM=${MEM:-8G} "$dir/vm-boot" "$dir" \
-      "$env bash -c $(printf %q "$guest")" |
+      "$env bash -c $(printf %q "$guest_tar_session")" |
     tar xf - --no-same-owner -C "$out"
   local rc
   rc=$(cat "$out/rc" 2>/dev/null || echo 1)
@@ -223,6 +209,7 @@ run() {
 }
 
 case ${1:-} in
+  -h|--help) help_text ;;
   fetch) shift; fetch "$@" ;;
   check) shift; check "$@" ;;
   path) shift; channel_ok "${1:-stable}"; image_dir "${1:-stable}" ;;

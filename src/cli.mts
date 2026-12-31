@@ -12,7 +12,6 @@ export class CliFailure extends Error {
     this.code = code
   }
 }
-// Normalize synchronous OS and argument failures once at the Effect entry point.
 export function fail(message: string, code = 1): never {
   // oxlint-disable-next-line executor/no-try-catch-or-throw -- abort the current synchronous transaction before any further writes
   throw new CliFailure(message, code)

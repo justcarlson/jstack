@@ -27,6 +27,7 @@ import noTsNocheck from "./oxlint-plugin-executor/rules/no-ts-nocheck.js";
 import noTryCatchOrThrow from "./oxlint-plugin-executor/rules/no-try-catch-or-throw.js";
 import noUnknownErrorMessage from "./oxlint-plugin-executor/rules/no-unknown-error-message.js";
 import noUnknownShapeProbing from "./oxlint-plugin-executor/rules/no-unknown-shape-probing.js";
+import noUnlinkedComments from "./oxlint-plugin-executor/rules/no-unlinked-comments.js";
 import noUnsupportedEffectApi from "./oxlint-plugin-executor/rules/no-unsupported-effect-api.js";
 import noVitestImport from "./oxlint-plugin-executor/rules/no-vitest-import.js";
 import preferEffectPredicate from "./oxlint-plugin-executor/rules/prefer-effect-predicate.js";
@@ -71,6 +72,7 @@ export default {
     "no-try-catch-or-throw": noTryCatchOrThrow,
     "no-unknown-error-message": noUnknownErrorMessage,
     "no-unknown-shape-probing": noUnknownShapeProbing,
+    "no-unlinked-comments": noUnlinkedComments,
     "no-unsupported-effect-api": noUnsupportedEffectApi,
     "prefer-effect-predicate": preferEffectPredicate,
     "prefer-schema-inferred-types": preferSchemaInferredTypes,

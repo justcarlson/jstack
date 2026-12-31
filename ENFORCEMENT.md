@@ -42,7 +42,7 @@ Use `./install.sh --client codex --hooks-only --check` to check definitions
 and live trust. Use `--reconcile` to repair drift or `--uninstall` to remove
 the managed hooks and their matching trust entries. With `--hooks-only`,
 jstack skips skill installation, reconciliation and removal. The Codex
-app-server may initialize its own `skills/.system` directory on startup.
+app-server may initialize its own system skills directory on startup.
 Use the same flag with `--json-api check|apply|reconcile`. Selecting
 skills with `--only` skips hook management. Codex trust keys depend on array
 indices, so jstack updates its groups in place, appends new groups and leaves
@@ -87,6 +87,7 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Worker tool and compaction limits | `bin/jstack-guard.mjs`, `bin/jstack.mjs` | hook | Count observed child events and check reported totals with wave worker. |
 | Single canonical owner and reference byte ratchet | `scripts/validate-skills.mjs`, `size-budget.json` | validator | Check names, links, slots, policy, per-skill and total bytes. |
 | Liveness `checked` requires completed nonempty search | `bin/jstack.mjs` | script | gate spec requires queue exhaustion and positive distinct states. |
+| Unlinked prose comments and unlisted Markdown are banned | `bin/jstack.mjs`, `scripts/oxlint-plugin-executor.js` | script | gate prose and executor/no-unlinked-comments. |
 | Distill cuts must not grow `slop_signals` | `bin/jstack.mjs` | script | gate distill compare --fail-on-shell-game. |
 | Keep `.climb/` and `holdout.pin_files` untracked | `bin/jstack.mjs` | script | wave climb preflight rejects tracked state or holdout. |
 | No secrets in `~/.config/hindsight/sources.json` | `bin/jstack.mjs` | script | eval discover rejects secret-like config. |

@@ -1,0 +1,26 @@
+{
+  "invalidArgs": [
+    ["--spec-dir", "../models"],
+    ["--spec-dir", "/models"],
+    ["--spec-dir", "///"],
+    ["--manifest", "../spec-lock.json"],
+    ["--manifest", "."]
+  ],
+  "manifest": {
+    "safety": [{ "config": "spec/Test.cfg", "min_states": 2 }],
+    "liveness": [{ "config": "spec/Live.cfg" }],
+    "flips": [{ "name": "Gate", "invariant": "Owned" }]
+  },
+  "report": {
+    "safety": [{ "config": "spec/Test.cfg", "status": "checked", "distinct_states": 2, "queue_empty": true }],
+    "liveness": [{ "config": "spec/Live.cfg", "status": "checked", "distinct_states": 2, "queue_empty": true }],
+    "flips": [{
+      "name": "Gate",
+      "status": "counterexample",
+      "expected_invariant": "Owned",
+      "violated_invariant": "Owned",
+      "trace_len": 1,
+      "guard_occurrences": 1
+    }]
+  }
+}
