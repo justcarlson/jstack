@@ -1,9 +1,10 @@
 import { Effect, Result } from "effect"
 import { homedir } from "node:os"
-import { ensure, fail, load, record, stat, type Options, type Doc } from "./cli.mts"
+import { ensure, fail, load, record, stat, str, type Options, type Doc } from "./cli.mts"
+import { binding, isFamily, loadRig } from "./rig.mts"
 import { defaults, profiles, roleProfiles } from "./wave-policy.mts"
 import { day, dec, time, iso, usd, Fraction } from "./money.mts"
-export const pools = ["metered", "gemini", "claude"] as const
+export const pools = ["metered", "gemini", "xai", "openai", "claude"] as const
 export type Pool = (typeof pools)[number]
 export type Lease = Doc & {
   lease_id: string
@@ -23,7 +24,9 @@ type Breaker = {
   circuit_opened_at: string | null
   transient_errors: string[]
 }
-export type State = {
+type Subscription = Exclude<Pool, "metered" | "gemini">
+type Start = { run_id: string; lease_id: string; started_at: string }
+export type State = Record<`${Subscription}_starts`, Start[]> & {
   schema: string
   leases: Record<string, Lease>
   ledger: {
@@ -39,7 +42,6 @@ export type State = {
     snapshot_observed_at?: string
   }[]
   idempotency: Record<string, { lease_id: string; sig: Doc }>
-  claude_starts: { run_id: string; lease_id: string; started_at: string }[]
   breakers: Record<Pool, Breaker>
 }
 export function policy(a: Options) {
@@ -58,6 +60,14 @@ export function policy(a: Options) {
   return p
 }
 type Config = typeof defaults
+export function allowed(pool: Pool, profile: (typeof profiles)[keyof typeof profiles], p: Config) {
+  return pool === "claude"
+    ? p.claude.supported === true && profile.kind !== "reader"
+    : profile.allowed_pools.includes(pool)
+}
+export function starts24h(s: State, pool: Subscription, now: bigint) {
+  return s[`${pool}_starts`].filter((x) => time(x.started_at) > now - day).length
+}
 import { resolveSnapshot } from "./cartridges/metered-venice.mts"
 export { resolveSnapshot, meteredAuthFile } from "./cartridges/metered-venice.mts"
 export type Snapshot = Effect.Success<ReturnType<typeof resolveSnapshot>>
@@ -196,19 +206,87 @@ type Availability = {
   pace_tier?: ReturnType<typeof pace>["pace_tier"]
 }
 export type Role = keyof typeof roleProfiles
-export function routeIdlePool(snapshot: Partial<Record<Pool, Availability>>, role: Role) {
-  const profile = profiles[roleProfiles[role]]
+const poolFamily = {
+  metered: "deepseek",
+  gemini: "google",
+  xai: "xai",
+  openai: "openai",
+  claude: "anthropic",
+  local: "local",
+} as const
+function poolFor(provider: string, model: string): Pool | "local" | undefined {
+  if (provider === "cursor") return "xai"
+  if (provider === "codex") return "openai"
+  if (provider === "antigravity") return "gemini"
+  if (provider === "opencode") {
+    if (model.startsWith("venice-gateway/")) return "metered"
+    if (model.startsWith("ai-max-local/")) return "local"
+  }
+}
+function inferredFamily(pool: Pool | "local", model: string) {
+  if (pool === "metered") {
+    if (/\/(?:openai|gpt)[-/]/i.test(model)) return "openai"
+    if (/\/(?:google|gemini)[-/]/i.test(model)) return "google"
+    if (/\/(?:xai|grok)[-/]/i.test(model)) return "xai"
+  }
+  return poolFamily[pool]
+}
+export function routePlan(a: Options) {
+  const role = a.need("role") as Role
+  ensure(Object.hasOwn(roleProfiles, role), "invalid --role", 2)
+  const excluded = a.all("exclude-family")
+  ensure(excluded.every(isFamily), "invalid --exclude-family", 2)
+  const skill = a.has("skill") ? a.need("skill") : undefined
+  const rig = skill || a.has("rig") ? loadRig(a.need("rig")) : undefined
+  if (!skill) return { role, skill, pools: pools.filter((pool) => !excluded.includes(poolFamily[pool])) }
+  const entry = rig?.skills?.[skill]
+  ensure(rig?.skills && Object.hasOwn(rig.skills, skill) && entry, "unknown skill in rig", 2)
+  const candidates = [entry.primary, ...(entry.secondary ?? [])].flatMap((alias) => {
+    const target = binding(rig, alias)
+    const provider = str(target.provider),
+      model = str(target.model)
+    const pool = poolFor(provider, model)
+    if (!pool || entry.avoid?.includes(alias)) return []
+    const family = isFamily(target.family) ? target.family : inferredFamily(pool, model)
+    if (excluded.includes(family)) return []
+    return [{ pool, alias, provider, model, variant: target.variant ?? null, family }]
+  })
+  return { role, skill, candidates, pools: pools.filter((pool) => candidates.some((c) => c.pool === pool)) }
+}
+export function routeIdlePool(
+  snapshot: Partial<Record<Pool, Availability>>,
+  plan: ReturnType<typeof routePlan>,
+) {
+  const { role, skill } = plan
   const pace = snapshot.metered?.pace_tier ?? "unknown"
+  function available(pool: Pool) {
+    const quota = snapshot[pool]
+    if (pool === "metered" && pace !== "green" && pace !== "yellow") return 0
+    return quota && !quota.reason && Number.isSafeInteger(quota.headroom) && quota.headroom > 0
+      ? quota.headroom
+      : 0
+  }
+  if (plan.candidates) {
+    for (const target of plan.candidates) {
+      const headroom = target.pool === "local" ? 0 : available(target.pool)
+      if (target.pool === "local" || headroom > 0)
+        return { ...target, skill, reason: "first eligible alias for " + skill, headroom, pace }
+    }
+    return {
+      pool: "local",
+      skill,
+      reason: "no eligible alias with headroom for " + skill + " as " + role,
+      headroom: 0,
+      pace,
+    }
+  }
   let pool: Pool | "local" = "local",
     headroom = 0
-  const meteredOpen = pace === "green" || pace === "yellow"
-  for (const candidate of pools) {
-    if (!profile.allowed_pools.includes(candidate)) continue
-    const quota = snapshot[candidate]
-    if (candidate === "metered" && !meteredOpen) continue
-    if (quota && !quota.reason && Number.isSafeInteger(quota.headroom) && quota.headroom > headroom) {
+  for (const candidate of plan.pools) {
+    const seats = available(candidate)
+    if (seats > headroom) {
       pool = candidate
-      headroom = quota.headroom
+      headroom = seats
     }
   }
   const reason = pool === "local" ? "no safe seats for " + role : "most available seats for " + role
@@ -228,24 +306,24 @@ export function quota(
   const b = s.breakers[pool],
     run = a.get("run-id")
   if (b.circuit_open) return { headroom: 0, reason: "circuit open (" + pool + "): " + b.circuit_reason }
-  if (pool === "claude") {
-    const c = p.claude,
-      run_starts = s.claude_starts.filter((x) => x.run_id === run).length,
-      day_starts = s.claude_starts.filter((x) => time(x.started_at) > now - day).length
+  if (pool !== "gemini" && pool !== "metered") {
+    const c = p[pool],
+      run_starts = s[`${pool}_starts`].filter((x) => x.run_id === run).length,
+      day_starts = starts24h(s, pool, now)
     const reason =
       c.supported !== true
-        ? "claude disabled by policy"
+        ? pool + " disabled by policy"
         : active >= c.max_active
-          ? "claude active cap reached"
+          ? pool + " active cap reached"
           : run_starts >= c.max_per_run
-            ? "claude per-run cap reached"
+            ? pool + " per-run cap reached"
             : day_starts >= c.max_starts_24h
-              ? "claude 24h start cap reached"
+              ? pool + " 24h start cap reached"
               : undefined
     const headroom = reason
       ? 0
       : Math.min(c.max_active - active, c.max_per_run - run_starts, c.max_starts_24h - day_starts)
-    return { active_claude: active, run_starts, day_starts, headroom, reason }
+    return { [`active_${pool}`]: active, run_starts, day_starts, headroom, reason }
   }
   if (pool === "gemini") {
     const c = p.gemini,

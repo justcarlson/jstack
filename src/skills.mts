@@ -20,7 +20,7 @@ import {
   using,
   type Doc,
 } from "./cli.mts"
-import { cap, render, slotPattern } from "./rig.mts"
+import { overlayCap, render, slotPattern } from "./rig.mts"
 export const marker = ".jstack-install.json"
 export const root = resolve(import.meta.dirname, "..")
 export const skills = join(root, "skills")
@@ -116,7 +116,7 @@ export function slot(name: string, dir: string, rig: Doc, digest: string) {
     growth,
     owned,
     conflict: !!stat(out) && !owned,
-    over_cap: growth > cap,
+    over_cap: growth > overlayCap(rig),
     drift,
     source_digest,
   }

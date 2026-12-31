@@ -1,7 +1,10 @@
 {
-  "schema": "jstack.rig/1",
+  "schema": "jstack.rig/2",
   "harnesses": [
-    "<harness>"
+    "antigravity",
+    "codex",
+    "cursor",
+    "opencode"
   ],
   "endpoints": {
     "ollama": "http://127.0.0.1:<port>",
@@ -39,78 +42,178 @@
     ]
   },
   "media_uploader": "<uploader-command>",
-  "fallback": "@local",
+  "fallback": "@local-qwen",
   "aliases": {
-    "lead": {
-      "provider": "<provider>",
-      "model": "<model>",
-      "variant": "<variant>"
+    "neon": {
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "variant": "high",
+      "family": "google"
     },
-    "swarm": {
+    "helium": {
+      "provider": "antigravity",
+      "model": "gemini-helium",
+      "variant": "xhigh",
+      "family": "google",
+      "max_concurrent": 16
+    },
+    "grok": {
+      "provider": "cursor",
+      "model": "grok-5-beta",
+      "variant": "high",
+      "family": "xai"
+    },
+    "grok-max": {
+      "provider": "cursor",
+      "model": "grok-5-beta",
+      "variant": "max",
+      "family": "xai"
+    },
+    "astra": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "variant": "xhigh",
+      "family": "openai"
+    },
+    "deepseek-scout": {
       "provider": "opencode",
       "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214",
       "variant": "low",
+      "family": "deepseek",
       "max_concurrent": 40
     },
-    "helium": {
-      "provider": "<provider>",
-      "model": "<model>",
-      "variant": "<variant>",
+    "deepseek-coder": {
+      "provider": "opencode",
+      "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214",
+      "variant": "high",
+      "family": "deepseek",
+      "max_concurrent": 12
+    },
+    "deepseek-flash": {
+      "provider": "opencode",
+      "model": "venice-gateway/deepseek-v4-1-flash-1214",
+      "variant": "high",
+      "family": "deepseek",
       "max_concurrent": 8
     },
-    "flash": {
-      "provider": "<provider>",
-      "model": "<model>",
-      "providers": [
-        "<provider>",
-        "<provider>"
-      ],
-      "variant": "<variant>",
-      "max_concurrent": 8
-    },
-    "strong": {
-      "provider": "<provider>",
-      "model": "<model>",
-      "variant": "<variant>"
-    },
-    "reviewer": {
-      "provider": "<provider>",
-      "model": "<model>",
-      "variant": "<variant>"
-    },
-    "local": {
-      "provider": "<provider>",
-      "model": "<model>"
+    "local-qwen": {
+      "provider": "opencode",
+      "model": "ai-max-local/qwen4-abliterated",
+      "variant": "high",
+      "family": "local",
+      "max_concurrent": 4
     }
   },
   "references": {
     "upstream": "<local-readonly-clone-path>"
   },
   "roles": {
-    "lead": "@lead",
-    "worker_cheap": "@flash",
-    "worker_strong": {
-      "alias": "strong",
-      "variant": "<variant>"
-    },
-    "review": {
-      "alias": "reviewer",
-      "variant": "<variant>"
-    },
+    "lead": "@neon",
+    "worker_cheap": "@helium",
+    "worker_strong": "@grok",
+    "review": "@astra",
     "council": [
-      "@lead",
-      {
-        "alias": "reviewer",
-        "variant": "<variant>"
-      },
-      "@flash"
+      "@astra",
+      "@neon",
+      "@grok",
+      "@deepseek-flash"
     ],
-    "design": "@lead",
-    "fallback": "@local",
-    "swarm_orchestrator": "@lead",
+    "design": "@astra",
+    "fallback": "@local-qwen",
+    "swarm_orchestrator": "@neon",
     "swarm_worker": [
-      "@swarm",
-      "@helium"
+      "@deepseek-scout",
+      "@deepseek-coder",
+      "@helium",
+      "@grok"
     ]
+  },
+  "skills": {
+    "video_motion": {
+      "primary": "@astra",
+      "secondary": [
+        "@neon"
+      ],
+      "avoid": [
+        "@grok",
+        "@grok-max"
+      ]
+    },
+    "long_horizon_code": {
+      "primary": "@grok",
+      "secondary": [
+        "@astra",
+        "@helium"
+      ]
+    },
+    "hard_reasoning": {
+      "primary": "@astra",
+      "secondary": [
+        "@neon"
+      ],
+      "avoid": [
+        "@grok",
+        "@grok-max"
+      ]
+    },
+    "orchestration": {
+      "primary": "@neon",
+      "secondary": [
+        "@grok"
+      ]
+    },
+    "mega_context": {
+      "primary": "@neon",
+      "secondary": [
+        "@astra"
+      ],
+      "avoid": [
+        "@grok",
+        "@grok-max"
+      ]
+    },
+    "ui_craft": {
+      "primary": "@astra",
+      "secondary": [
+        "@neon",
+        "@grok"
+      ]
+    },
+    "fast_parallel": {
+      "primary": "@helium",
+      "secondary": [
+        "@grok",
+        "@deepseek-coder"
+      ]
+    },
+    "scout_scour": {
+      "primary": "@deepseek-scout",
+      "secondary": [
+        "@helium",
+        "@grok"
+      ]
+    },
+    "cyber_audit": {
+      "primary": "@grok",
+      "secondary": [
+        "@astra",
+        "@neon"
+      ]
+    },
+    "knowledge_work": {
+      "primary": "@grok-max",
+      "secondary": [
+        "@grok",
+        "@neon"
+      ]
+    },
+    "code_review": {
+      "primary": "@astra",
+      "secondary": [
+        "@neon",
+        "@grok",
+        "@deepseek-flash"
+      ]
+    }
   }
 }

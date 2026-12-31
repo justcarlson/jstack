@@ -42,8 +42,12 @@ export const defaults = {
     green_seats: 4,
     yellow_seats: 2,
   },
-  claude: { supported: true, max_active: 2, max_per_run: 4, max_starts_24h: 16 },
+  xai: { supported: true, max_active: 8, max_per_run: 24, max_starts_24h: 96 },
+  openai: { supported: true, max_active: 6, max_per_run: 16, max_starts_24h: 64 },
+  claude: { supported: false, max_active: 2, max_per_run: 4, max_starts_24h: 16 },
 }
+const scoutPools = ["metered", "gemini", "xai"]
+const workerPools = [...scoutPools, "openai"]
 export const profiles = {
   "epic-scout": {
     lane: "A",
@@ -51,7 +55,7 @@ export const profiles = {
     isolation: "shared",
     max_requests: 24,
     ttl_seconds: 1200,
-    allowed_pools: ["metered", "gemini"],
+    allowed_pools: scoutPools,
     merge_model: "fresh_synthesis",
   },
   "epic-code": {
@@ -60,7 +64,7 @@ export const profiles = {
     isolation: "worktree",
     max_requests: 40,
     ttl_seconds: 1800,
-    allowed_pools: ["metered", "gemini", "claude"],
+    allowed_pools: workerPools,
     max_writers: 12,
     merge_model: "separate_code_judge",
   },
@@ -70,7 +74,7 @@ export const profiles = {
     isolation: "shared",
     max_requests: 24,
     ttl_seconds: 1200,
-    allowed_pools: ["metered", "gemini"],
+    allowed_pools: scoutPools,
   },
   "hill-climb-rung": {
     lane: "B",
@@ -78,7 +82,7 @@ export const profiles = {
     isolation: "worktree",
     max_requests: 40,
     ttl_seconds: 1800,
-    allowed_pools: ["metered", "gemini", "claude"],
+    allowed_pools: workerPools,
     max_writers: 12,
     merge_model: "separate_code_judge",
   },
@@ -88,7 +92,7 @@ export const profiles = {
     isolation: "shared",
     max_requests: 24,
     ttl_seconds: 1200,
-    allowed_pools: ["metered", "gemini"],
+    allowed_pools: scoutPools,
   },
   refutation: {
     lane: "A",
@@ -96,7 +100,7 @@ export const profiles = {
     isolation: "shared",
     max_requests: 16,
     ttl_seconds: 900,
-    allowed_pools: ["metered", "gemini", "claude"],
+    allowed_pools: workerPools,
     default_to_real: false,
   },
   "hard-bug-bon": {
@@ -105,7 +109,7 @@ export const profiles = {
     isolation: "worktree",
     max_requests: 40,
     ttl_seconds: 1800,
-    allowed_pools: ["metered", "gemini", "claude"],
+    allowed_pools: workerPools,
     max_writers: 12,
     merge_model: "separate_code_judge",
   },

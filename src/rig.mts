@@ -7,6 +7,7 @@ export const TOP_KEYS = [
   "fallback",
   "aliases",
   "roles",
+  "skills",
   "references",
 ]
 export const ROLE_NAMES = [
@@ -36,6 +37,7 @@ export const LOOPBACK_ENDPOINTS = { opencode: 4096, ollama: 11434, llama_server:
 export const HARNESSES = [
   ["claude", ".claude", "claude"],
   ["codex", ".codex", "codex"],
+  ["cursor", ".cursor", null],
   ["antigravity", ".gemini", null],
   ["opencode", ".config/opencode", "opencode"],
   ["pi", ".pi", "pi"],
@@ -57,11 +59,33 @@ const secrets = [
   new RegExp("\\b[0-9a-fA-F]{32,}\\b", ""),
 ]
 
-import { Predicate } from "effect"
+import { Predicate, Result, Schema } from "effect"
 import { array, attempt, compact, ensure, load, record, sha, str, type Doc } from "./cli.mts"
 import { isMeteredSwarmModel } from "./wave-policy.mts"
-export const schema = "jstack.rig/1"
-export const cap = 1024
+export const schema = "jstack.rig/2"
+export const supportedSchemas = ["jstack.rig/1", schema]
+export const isFamily = Schema.is(
+  Schema.Literals(["google", "openai", "xai", "deepseek", "local", "anthropic"]),
+)
+const aliasRef = Schema.String.check(Schema.isStartingWith("@"))
+const aliasRefs = (max: number) =>
+  Schema.optionalKey(Schema.Array(aliasRef).check(Schema.isBetweenLength(1, max)))
+const Skill = Schema.Struct({
+  primary: aliasRef,
+  secondary: aliasRefs(4),
+  avoid: aliasRefs(8),
+  notes: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(120), Schema.isPattern(/^[^\r\n\u2028\u2029]*$/)),
+  ),
+})
+const Skills = Schema.Record(Schema.String, Skill).check(
+  Schema.isMaxProperties(24),
+  Schema.isPropertyNames(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/))),
+)
+const decodeSkills = Schema.decodeUnknownResult(Skills, { onExcessProperty: "error" })
+type Rig = Doc & { skills?: typeof Skills.Type }
+export const cap = 2048
+export const overlayCap = (rig: Doc) => (Object.keys(record(rig.skills)).length ? cap : 1024)
 const simple = /^(?:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}|<[A-Za-z0-9._ -]{1,40}>)$/
 const lane = /^[a-z][a-z0-9_]{0,23}$/
 const alias = /^[a-z][a-z0-9._-]{0,31}$/
@@ -106,7 +130,8 @@ export function validate(rig: Doc) {
   const check = (label: string, v: unknown, re = simple) => {
     if (!str(v) || !re.test(str(v)) || secret(str(v)) || str(v).includes("\n")) problem(label)
   }
-  if (rig.schema !== schema) errors.push("schema must be " + schema)
+  if (!supportedSchemas.includes(str(rig.schema)))
+    errors.push("schema must be " + supportedSchemas.join(" or "))
   if (Object.keys(rig).some((k) => !TOP_KEYS.includes(k))) problem("unknown top-level key")
   if ("harnesses" in rig && !Array.isArray(rig.harnesses)) problem("harnesses")
   for (const h of array(rig.harnesses)) check("harnesses", h)
@@ -136,10 +161,26 @@ export function validate(rig: Doc) {
     if (str(value).split("/").includes("..")) problem("reference path")
   }
   const aliases = record(rig.aliases)
+  if ("skills" in rig) {
+    const skills = decodeSkills(rig.skills)
+    if (rig.schema !== schema || Result.isFailure(skills)) problem("skills")
+    else
+      for (const skill of Object.values(skills.success)) {
+        const refs = [skill.primary, ...(skill.secondary ?? []), ...(skill.avoid ?? [])]
+        if (refs.some((ref) => !Object.hasOwn(aliases, ref.slice(1)))) problem("skills: unknown alias")
+        if (new Set(refs).size !== refs.length) problem("skills: duplicate or overlapping alias")
+        if (skill.notes && secret(skill.notes)) problem("skills.notes")
+      }
+  }
   function model(label: string, raw: unknown) {
     const v: Doc = typeof raw === "string" && raw.startsWith("@") ? { alias: raw.slice(1) } : record(raw)
     const ref = "alias" in v
     const allowed = ref ? ["alias"] : ["provider", "model"]
+    if (label === "aliases") {
+      allowed.push("family")
+      if ("family" in v && (!isFamily(v.family) || (rig.schema === schema && v.family === "anthropic")))
+        problem("aliases.family")
+    }
     if (label !== "fallback") allowed.push("variant", "providers", "max_concurrent")
     if (Object.keys(v).some((k) => !allowed.includes(k))) problem(label)
     if (ref) {
@@ -148,6 +189,13 @@ export function validate(rig: Doc) {
     } else {
       check(label + ".provider", v.provider)
       check(label + ".model", v.model)
+      if (
+        rig.schema === schema &&
+        [v.provider, v.model, ...array(v.providers)].some((v) =>
+          /(?:^|\/)(?:claude(?:agent)?|anthropic)(?:$|[-/.])/i.test(str(v)),
+        )
+      )
+        problem(label + ".family")
     }
     if ("variant" in v) check(label + ".variant", v.variant)
     if ("providers" in v) {
@@ -190,7 +238,7 @@ export function loadRig(path: string) {
   ensure(Predicate.isObject(rig), "rig is not valid JSON", 2)
   const errors = validate(rig)
   ensure(!errors.length, "rig file is invalid:\n" + errors.join("\n"), 2)
-  return rig
+  return rig as Rig
 }
 const slots: Record<string, string[]> = {
   roles: [
@@ -252,12 +300,26 @@ function slotBody(slot: string, rig: Doc, short = false): string {
       "- References (read-only; grep before trusting memory): " +
         refs.map(([k, v]) => k + "=" + tick(v)).join(", "),
     )
+  if (slot === "roles" && rig.skills) {
+    const skills = Object.entries(record(rig.skills)).sort()
+    if (skills.length) lines.push("Skills:")
+    for (const [name, value] of skills) {
+      const { primary, secondary, avoid } = record(value)
+      const details = [
+        secondary && "alt: " + array(secondary).join(", "),
+        avoid && "avoid: " + array(avoid).join(", "),
+      ].filter(Boolean)
+      lines.push(`- Skill ${name}: ${primary}` + (details.length ? " (" + details.join("; ") + ")" : ""))
+    }
+  }
   if (!lines.length) return ""
   const body =
     "\nLocal rig, rendered by jstack from the rig file. Edit the rig file, not this skill.\n" +
     lines.join("\n") +
     "\n"
-  return slot === "roles" && !short && Buffer.byteLength(body) > cap ? slotBody(slot, rig, true) : body
+  return slot === "roles" && !short && Buffer.byteLength(body) > overlayCap(rig)
+    ? slotBody(slot, rig, true)
+    : body
 }
 export const slotPattern = /<!-- jstack:slot:([a-z0-9][a-z0-9-]*) -->(.*?)<!-- \/jstack:slot:\1 -->/s
 export const render = (stock: string, rig: Doc) =>

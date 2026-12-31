@@ -243,7 +243,7 @@ function processRun(a: Options, d: string, cmd: string): Doc {
     ensure(
       Object.hasOwn(s.counts, outcome) &&
         (!lane || lanes.includes(lane)) &&
-        ["", "gemini", "claude"].includes(pool) &&
+        ["", "gemini", "xai", "openai", "claude"].includes(pool) &&
         ["", "pass", "fail", "skip"].includes(wave_gate),
       "invalid outcome, lane, pool or wave gate",
       2,

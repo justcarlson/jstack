@@ -16,10 +16,10 @@ import { locked } from "../src/lock.mts"
 import { dec } from "../src/money.mts"
 import { reserve } from "../src/quota.mts"
 import { defaults, profiles } from "../src/wave-policy.mts"
+import waveFixture from "./fixtures/wave.json" with { type: "json" }
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
 const when = "2026-12-27T19:24:54Z"
-const waveFixture = fixture<Record<"manifest" | "scout" | "writer" | "first" | "interaction", Doc>>("wave")
 const ledger = ["--state=ledger", "--now=" + when]
 const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
 const admission = ["admit", ...ledger, ...task]
@@ -41,34 +41,38 @@ it("metered anomaly profiles fund full concurrency under cache-aware reserves", 
     expect(seats * reserve(args("", "", []), m, p.max_requests), name).toBeLessThanOrEqual(runCap)
   }
 })
-test("twin wave rounds reserves, enforces pace tiers, and caps metered writers via profiles", (d) => {
-  atomic(d + "/policy", json({ metered: { run_cap_usd: "0.50" } }))
-  const call = (...a: string[]) => cli(d, waveSource, a)
+test("twin wave routes by skill and enforces live quota, pace and writer limits", (d) => {
+  atomic(d + "/policy", json(waveFixture.policy))
+  const call = (...a: string[]) => cli(d, wave, a)
   const run = (extra: string, file = "snapshot") =>
     call(...admission, "--pool=metered", "--metered-snapshot=" + file, ...extra.split(" "))
   const admit = (k: string, amt: string) =>
     run(`--policy=policy --cold-reserve-usd=${amt} --idempotency-key=${k}`)
-  const snap = { observed_at: when, remaining_usd: "100", cycle_reset: "2026-12-28T19:24:54Z" }
   for (const [file, net_spent_pct] of Object.entries({ snapshot: 50, yellow: 55, red: 55.00001 }))
-    atomic(d + "/" + file, json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct }))
-  const route = (role: string, file: string, ...extra: string[]) =>
-    parse(ok(call("route", ...ledger, "--role", role, "--snapshot", file, "--run-id=r", ...extra)))
-  expect(route("research", "snapshot")).toMatchObject({ pool: "metered", pace: "green", headroom: 40 })
-  expect(route("perf", "yellow")).toMatchObject({ pool: "metered", pace: "yellow", headroom: 12 })
-  expect(route("coder", "red")).toMatchObject({ pool: "claude", pace: "red", headroom: 2 })
-  expect(route("review", "red", "--deny-claude")).toMatchObject({ pool: "local", headroom: 0 })
-  expect(route("review", "snapshot", "--cold-reserve-usd=2")).toMatchObject({ pool: "claude" })
-  const windows = { "gemini-5h": { usedPercent: 20 }, "gemini-weekly": { usedPercent: 40 } }
-  atomic(d + "/cache", json({ usageLimits: { checkedAt: when, windows } }))
-  expect(route("evolve", "red", "--antigravity-cache=cache")).toMatchObject({ pool: "gemini", headroom: 4 })
+    atomic(d + "/" + file, json({ ...waveFixture.snapshot, net_spent_pct }))
+  atomic(d + "/cache", json(waveFixture.cache))
+  atomic(d + "/rig", read(root + "/rig.example.json"))
+  atomic(d + "/c", json(waveFixture.legacy))
+  const plan = ["route", ...ledger, "--role=coder", "--snapshot=red", "--run-id=r"]
+  const route = (...flags: string[]) => parse(ok(call(...plan, "--rig=rig", ...flags)))
+  for (const { flags, expected } of waveFixture.routes)
+    expect(route(...flags), flags.join(" ")).toMatchObject(expected)
+  for (const flags of waveFixture.invalidRoutes) expect(call(...plan, ...flags).status).toBe(2)
   expect(stat(d + "/ledger")).toBeUndefined()
-  const claude = () => call(...admission, "--pool=claude", "--profile=refutation", "--state=c")
+  const code = () => route("--skill=long_horizon_code", "--state=c", "--policy=policy")
+  ok(call(...admission, "--state=c", "--pool=xai"))
+  expect(code()).toMatchObject({ alias: "@astra" })
+  ok(call(...admission, "--state=c", "--pool=openai", "--run-id=other"))
+  expect(code()).toMatchObject({ pool: "local" })
+  const legacy = ["--state=c", "--allow-claude"]
+  const claude = () => call(...admission, "--pool=claude", "--profile=refutation", ...legacy)
+  const remaining = () => route(...legacy, "--role=review", "--exclude-family=xai", "--exclude-family=openai")
   const id = parse<{ lease: Doc }>(ok(claude())).lease.lease_id
-  expect(route("review", "red", "--state=c")).toMatchObject({ pool: "claude", headroom: 1 })
+  expect(remaining()).toMatchObject({ pool: "claude", headroom: 1 })
   ok(claude())
   expect(claude().stdout).toContain("active cap reached")
   ok(call("close", ...ledger, "--state=c", "--lease-id=" + id, "--error-class=429"))
-  expect(route("review", "red", "--state=c")).toMatchObject({ pool: "local" })
+  expect(remaining()).toMatchObject({ pool: "local" })
   const first = parse<{ lease: { lease_id: string } }>(ok(admit("a", "0.49999998999")))
   expect(first).toMatchObject(waveFixture.first)
   const replay = parse(ok(admit("a", "0.49999998999")))
@@ -81,9 +85,11 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(parse(ok(call(...close)))).toMatchObject({ retained_cold_ceiling: true, circuit_open: true })
   expect(parse(ok(call(...close)))).toMatchObject({ already_closed: true })
   const status = (file: string) => parse(ok(call("status", ...ledger, "--state", file)))
+  expect(status("c")).toMatchObject(waveFixture.migrated)
   expect(status("ledger")).toMatchObject({ metered_24h_committed_usd: "0.50000000" })
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
-  expect(route("research", "snapshot")).toMatchObject({ pool: "local" })
+  const tripped = route("--role=research", "--snapshot=snapshot", "--exclude-family=xai")
+  expect(tripped).toMatchObject({ pool: "local" })
   atomic(d + "/high", json({ max_live_writers: 16 }))
   expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject(waveFixture.scout)
   const bare = run("--state=writers --kind=writer --isolation=worktree")
@@ -95,10 +101,11 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   for (let i = 1; i < 12; i++) ok(writer(i))
   expect(parse(writer(12).stdout)).toMatchObject({ ok: false, reason: "max_live_writers reached" })
   expect(status("writers")).toMatchObject({ metered_24h_committed_usd: "1.12824000" })
-  expect(route("coder", "snapshot", "--state=writers")).toMatchObject({ pool: "local" })
+  expect(route("--snapshot=snapshot", "--state=writers")).toMatchObject({ pool: "local" })
 })
 test("wave admit binds optional conversation_id from env or flag without altering default leases", (d) => {
-  const base = [...admission, "--pool=claude"]
+  const base = [...admission, "--pool=claude", "--allow-claude"]
+  expect(cli(d, wave, [...admission, "--pool=claude"]).status).toBe(3)
   const run = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
     cli(d, waveSource, [...base, "--state=" + s, ...extra], "", vars)
   const lease = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
@@ -118,15 +125,7 @@ it(
       dir = d + "/.config/jstack/",
       auth = dir + "metered-auth.token"
     const token = "local-fixture-only",
-      snap = {
-        observed_at: when,
-        access_permitted: true,
-        cycle_start: "2026-12-20T00:00:00Z",
-        cycle_reset: "2026-12-28T19:24:54Z",
-        cycle_allocation_usd: 120,
-        remaining_usd: "100",
-        pending_debits_usd: 1,
-      }
+      snap = waveFixture.live
     let status = 200,
       body = json({ ...snap, extra: token }),
       requests = 0
@@ -212,13 +211,13 @@ test("competing writers share one lease and recover only the dead owner's ticket
   expect(() => locked(lock, () => 0, 0)).toThrow(/locked/)
   expect(load(lock).nonce).toBe("other")
   atomic(lock, json({ pid: 2147483647, host: hostname(), nonce: "other", startedAt: 0 }))
-  const argv = [...admission, "--pool", "claude", "--allow-claude", "--idempotency-key", "one"]
+  const argv = [...admission, "--pool", "openai", "--idempotency-key", "one"]
   const parallel = 'for i in 1 2 3 4; do "$@" > "$i" & done; wait'
   const command = [process.execPath, root + "/bin/jstack.mjs", "wave", ...argv]
   ok(proc(["sh", "-ec", parallel, "test", ...command], d, { env: env(d) }))
   const ids = [1, 2, 3, 4].map((i) => load<{ lease: Doc }>(d + "/" + i).lease.lease_id)
   expect(new Set(ids).size).toBe(1)
-  expect(load(d + "/ledger").claude_starts).toHaveLength(1)
+  expect(load(d + "/ledger").openai_starts).toHaveLength(1)
 })
 test("the trusted gate tests a detached tree once and keeps the caller checkout intact", (d) => {
   repo(d)
@@ -443,7 +442,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const ticket = d + "/ticket"
   const goals = d + "/.jstack/goals.json"
   atomic(goals, json({ core_solo: ["**/auth.ts"] }))
-  const writer = [...admission, "--profile=epic-code", "--pool=claude"]
+  const writer = [...admission, "--profile=epic-code", "--pool=xai"]
   const claim = (glob: string, state = "writers") =>
     cli(d, wave, [...writer, "--state", state, "--glob", glob])
   ok(claim("docs/readme.md"))
@@ -459,7 +458,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   expect(cli(d, waveSource, admit, "", interruptAtRename(d, ticket)).status).toBe(86)
   ok(cli(d, waveSource, admit))
   const lease = load(ticket)
-  expect(load(d + "/ledger")).toMatchObject({ claude_starts: [{ lease_id: lease.lease_id }] })
+  expect(load(d + "/ledger")).toMatchObject({ xai_starts: [{ lease_id: lease.lease_id }] })
   expect(cli(d, waveSource, [...admit, "--ticket-out", "other", "--path", "other"]).stdout).toContain(
     "core_solo",
   )

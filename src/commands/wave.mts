@@ -22,8 +22,10 @@ import {
 } from "../cli.mts"
 import { locked } from "../lock.mts"
 import { profiles, roleProfiles, trip } from "../wave-policy.mts"
-import { amount, day, dec, time, iso, usd } from "../money.mts"
+import { amount, dec, time, iso, usd } from "../money.mts"
 import {
+  allowed,
+  starts24h,
   policy,
   pools,
   probeSnapshot,
@@ -31,7 +33,7 @@ import {
   reserve,
   resolveSnapshot,
   routeIdlePool,
-  type Role,
+  routePlan,
   totals,
   type Snapshot,
   type State,
@@ -52,8 +54,10 @@ const fresh = (): State => ({
   leases: {},
   idempotency: {},
   ledger: [],
+  xai_starts: [],
+  openai_starts: [],
   claude_starts: [],
-  breakers: { claude: breaker(), gemini: breaker(), metered: breaker() },
+  breakers: { claude: breaker(), gemini: breaker(), metered: breaker(), xai: breaker(), openai: breaker() },
 })
 type Reply = { ok: boolean; code?: number; lease?: Lease } & Doc
 type Action = { _tag: "Status" } | { _tag: "Close" } | { _tag: "Admit" }
@@ -86,8 +90,14 @@ function capacity(
   if (writers.length >= cap) return { seats: 0, reason: "max_live_writers reached" }
   return { seats: Math.min(total, cap - writers.length, solo ? 1 : Infinity) }
 }
-function route(a: Options, state: State, now: bigint, input?: Snapshot): Reply {
-  const role = a.need("role") as Role
+function route(
+  a: Options,
+  plan: ReturnType<typeof routePlan>,
+  state: State,
+  now: bigint,
+  input?: Snapshot,
+): Reply {
+  const { role } = plan
   const preset = profiles[roleProfiles[role]],
     p = policy(a)
   const active = Object.values(state.leases).filter((l) => l.status === "active" && time(l.expires_at) > now)
@@ -105,7 +115,8 @@ function route(a: Options, state: State, now: bigint, input?: Snapshot): Reply {
   const cold = reserve(a, p.metered, a.num("max-requests", preset.max_requests))
   const snapshot: Partial<Record<Pool, ReturnType<typeof quota>>> = {}
   for (const pool of pools) {
-    if (!preset.allowed_pools.includes(pool)) continue
+    if (!allowed(pool, preset, p)) continue
+    if (!plan.pools.includes(pool) && !(pool === "metered" && metered)) continue
     const count = active.filter((l) => l.pool === pool).length
     const result = Result.try(() => quota(a, state, p, pool, now, count, cold, metered, gemini))
     if (Result.isSuccess(result)) {
@@ -113,7 +124,7 @@ function route(a: Options, state: State, now: bigint, input?: Snapshot): Reply {
       snapshot[pool] = { ...detail, headroom: Math.min(seats, detail.headroom) }
     }
   }
-  const receipt = routeIdlePool(snapshot, role)
+  const receipt = routeIdlePool(snapshot, plan)
   return { ok: true, ...receipt, reason: reason ?? receipt.reason }
 }
 function update(a: Options, state: State, now: bigint, action: Action, input?: Snapshot): Reply {
@@ -134,7 +145,9 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       fenced,
       counts,
       metered_24h_committed_usd: usd(totals(state, now, "").daily),
-      claude_24h_starts: state.claude_starts.filter((x) => time(x.started_at) > now - day).length,
+      xai_24h_starts: starts24h(state, "xai", now),
+      openai_24h_starts: starts24h(state, "openai", now),
+      claude_24h_starts: starts24h(state, "claude", now),
       breakers: state.breakers,
       circuit_open: !!pool,
       circuit_reason: pool ? pool + ": " + state.breakers[pool].circuit_reason : null,
@@ -204,10 +217,12 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       2,
     )
     const preset = profile ? profiles[profile as keyof typeof profiles] : undefined
-    if (preset && !preset.allowed_pools.includes(pool))
+    const p = policy(a)
+    if (pool !== "metered" && pool !== "gemini" && p[pool].supported !== true)
+      return { ok: false, reason: pool + " disabled by policy", pool, fenced }
+    if (preset && !allowed(pool, preset, p))
       return { ok: false, reason: `pool ${pool} is disallowed for profile ${profile}`, profile, pool }
-    const p = policy(a),
-      coordinator_id = a.get("coordinator-id", process.env.T3CODE_THREAD_ID).trim(),
+    const coordinator_id = a.get("coordinator-id", process.env.T3CODE_THREAD_ID).trim(),
       conversation_id = a.get("conversation-id", process.env.ANTIGRAVITY_CONVERSATION_ID).trim(),
       options = parse(a.get("options", "{}"))
     ensure(coordinator_id, "--coordinator-id or T3CODE_THREAD_ID is required", 2)
@@ -264,8 +279,6 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       uncertainty_usd: pool === "metered" ? usd(dec(p.metered.uncertainty_usd).ceil()) : null,
       ...(profile ? { profile, lane } : {}),
     }
-    if (pool === "claude" && a.has("deny-claude"))
-      return { ok: false, reason: "claude disabled by policy", pool, fenced }
     const existing = key && Object.hasOwn(state.idempotency, key) && state.idempotency[key]
     if (existing) {
       if (compact(existing.sig) !== compact(sig))
@@ -326,7 +339,8 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
         settled: false,
         ...snapshot,
       })
-    if (pool === "claude") state.claude_starts.push({ lease_id, run_id, started_at: stamp })
+    if (pool !== "gemini" && pool !== "metered")
+      state[`${pool}_starts`].push({ lease_id, run_id, started_at: stamp })
     return { ok: true, pool, fenced, lease, ...detail }
   }
   return Match.value(action).pipe(
@@ -338,20 +352,22 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
 }
 function options(argv: string[]) {
   const a = args(
-    "state policy profile pool role snapshot kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
+    "state policy profile pool role skill exclude-family snapshot kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
     "allow-claude deny-claude disjoint help",
     argv,
   )
   for (const key of ["metered-snapshot", "metered-snapshot-url", "metered-auth-file", "rig"])
     if (a.has(key)) a.need(key)
-  if (a.pos[0] === "route" && !a.has("help")) {
-    ensure(Object.hasOwn(roleProfiles, a.need("role")), "invalid --role", 2)
+  if (a.has("help")) return { ...a, plan: undefined }
+  if (a.pos[0] === "route") {
     if (a.has("snapshot")) a.need("snapshot")
     if (a.has("run-id")) a.need("run-id")
+    return { ...a, plan: routePlan(a) }
   }
-  return a
+  ensure(!a.has("skill") && !a.has("exclude-family"), "skill and family flags require route", 2)
+  return { ...a, plan: undefined }
 }
-function execute(a: Options, input?: Snapshot): Reply {
+function execute(a: ReturnType<typeof options>, input?: Snapshot): Reply {
   const cmd = a.pos[0],
     now = () => time(a.get("now", new Date().toISOString())),
     statePath = a.get(
@@ -363,7 +379,11 @@ function execute(a: Options, input?: Snapshot): Reply {
     return {
       ok: true,
       ...(cmd === "route"
-        ? { roles: roleProfiles, usage: "wave route --role ROLE [--run-id ID] [--snapshot FILE]" }
+        ? {
+            roles: roleProfiles,
+            usage:
+              "wave route --role ROLE [--skill NAME --rig FILE] [--exclude-family FAMILY] [--run-id ID] [--snapshot FILE]",
+          }
         : {}),
       commands: ["profiles", "snapshot", "route", "admit", "close", "status", "gate", "select", "self-test"],
     }
@@ -389,7 +409,7 @@ function execute(a: Options, input?: Snapshot): Reply {
         "admit",
         ...common,
         "--pool",
-        "claude",
+        "xai",
         "--profile",
         "epic-code",
         "--coordinator-id",
@@ -423,7 +443,11 @@ function execute(a: Options, input?: Snapshot): Reply {
       for (const k of Object.keys(breaker()))
         if (k in legacy) Object.assign(state.breakers.metered, { [k]: legacy[k] })
     }
-    if (cmd === "route") return route(a, state, now(), input)
+    for (const pool of pools) {
+      state.breakers[pool] ??= breaker()
+      if (pool !== "metered" && pool !== "gemini") state[`${pool}_starts`] ??= []
+    }
+    if (a.plan) return route(a, a.plan, state, now(), input)
     const ticket = a.has("ticket-out") ? resolve(a.need("ticket-out")) : ""
     ensure(
       !ticket || ![resolve(statePath), resolve(statePath + ".lock")].includes(ticket),
@@ -456,7 +480,7 @@ const command = Effect.gen(function* () {
   const cmd = a.pos[0]
   const metered =
     cmd === "snapshot" ||
-    (cmd === "route" && !a.has("snapshot")) ||
+    (a.plan && !a.has("snapshot") && (a.plan.pools.includes("metered") || a.has("metered-snapshot"))) ||
     (cmd === "admit" && a.get("pool") === "metered")
   const input = metered && !a.has("help") ? yield* resolveSnapshot(a) : undefined
   return yield* Effect.try({ try: () => execute(a, input), catch: describe })

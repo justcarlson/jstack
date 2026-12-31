@@ -10,7 +10,7 @@ node bin/jstack.mjs gate proof run --require-tests -- node --test
 node bin/jstack.mjs wave profiles
 ```
 
-A leading `--json` returns a `jstack.receipt/1` with capability, action, success and exit code. Without it, each command keeps its own output. Set `JSTACK_CAPTAIN=1` to wrap the receipt for submission or `JSTACK_EVENTS_FILE` to append a JSONEachRow event locally. Events omit arguments, output and paths. No endpoint is required. The metered snapshot provider reads the existing `jstack.rig/1` endpoint and owner-only token. Host plugin discovery reports optional executables in the bundle.
+A leading `--json` returns a `jstack.receipt/1` with capability, action, success and exit code. Without it, each command keeps its own output. Set `JSTACK_CAPTAIN=1` to wrap the receipt for submission or `JSTACK_EVENTS_FILE` to append a JSONEachRow event locally. Events omit arguments, output and paths. No endpoint is required. Metered snapshots use the rig endpoint and an owner-only token. Host plugin discovery reports optional executables in the bundle.
 
 ## Wave modes
 
@@ -52,11 +52,13 @@ The guard reads one JSON object on stdin. A child cannot settle threads or merge
 
 ## Coordination and evaluation
 
-`wave route --role review --run-id RUN` reads live quota and the wave ledger without issuing a lease. Use the current run ID to include per-run charges and Claude starts. Omit it to plan a new run. Use the same state, policy and writer paths as admission. The roles `research`, `perf`, `evolve`, `review` and `coder` use `epic-scout`, `hill-climb-scout`, `hill-climb-rung`, `refutation` and `epic-code`, respectively.
+`wave route --role review --run-id RUN` reads quota and leases without writing. Use the same run ID, state, policy and paths as admission. Omit the ID to plan a new run. Roles `research`, `perf`, `evolve`, `review` and `coder` use `epic-scout`, `hill-climb-scout`, `hill-climb-rung`, `refutation` and `epic-code` respectively.
 
-The JSON receipt gives the pool, reason, headroom in additional seats and metered pace. Green allows up to 40 metered seats through 1.00×. Yellow allows up to 12 through 1.10×. Red or unknown pace rules out metered work. The largest available seat count wins, with ties going to metered, Gemini, then Claude among eligible pools. Open circuits exclude their pool. With no safe seats the result is `local`. Claude allows two active leases, four starts per run and 16 starts in a rolling day by default. Use `--deny-claude` on routing and admission to exclude it.
+Add `--skill video_motion --rig FILE` to try the primary alias then its alternatives in order. A missing skill fails. `avoid` and `--exclude-family xai` rule out candidates. The receipt names the selected alias, model, family, pool, reason, free seats and metered pace.
 
-For offline routing, `--snapshot FILE` accepts a metered snapshot (including the output of `wave snapshot`) or an object with a `metered` snapshot and a `gemini` cache containing `usageLimits`. Supply `--antigravity-cache FILE` to read Gemini usage separately. Use `--now ISO_TIMESTAMP` and `--state FILE` to replay the same time and ledger. Freshness checks still apply.
+Without a skill, the pool with the most free seats wins. Ties favor metered, Gemini, xAI then OpenAI. Scouts exclude OpenAI. Claude is off by default. Use `--allow-claude` for legacy runs or `--deny-claude` to override policy. Open circuits block their pool. Routing falls back to `local` when no eligible seats remain. Metered supports 40 seats through 1.00× pace, 12 through 1.10× and zero above that or at unknown pace.
+
+Replay with `--now ISO_TIMESTAMP --state FILE --snapshot FILE`. Supply a fresh `wave snapshot` result or an object with `metered` and a `gemini` cache containing `usageLimits`. `--antigravity-cache FILE` overrides that cache.
 
 Pass writer paths with `wave admit --path` or `--glob`. A match on `core_solo` in `.jstack/goals.json` requires exclusive writer admission. Repeating the same request with the same ticket path recovers the ticket after an interruption. Use `--state` and `--lease-file` or `--lease-dir` at the gate to validate the nonce against the ledger. Disjoint batches of up to four must also pass together.
 

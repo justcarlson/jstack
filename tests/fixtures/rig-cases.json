@@ -1,0 +1,41 @@
+{
+  "metered": {
+    "schema": "jstack.rig/1",
+    "aliases": { "scout": { "provider": "p", "model": "venice-gateway/swarm-fast" } },
+    "roles": { "swarm_worker": [{ "provider": "p", "model": "other" }, "@scout"] },
+    "fallback": "@scout",
+    "media_uploader": "upload"
+  },
+  "invalid": [
+    { "lanes": [] },
+    { "harnesses": "test" },
+    { "harnesses": ["api_key=private"] },
+    { "references": [] },
+    { "roles": { "unknown": "x" } },
+    { "endpoints": { "test": "bad" } },
+    { "schema": "jstack.rig/3" },
+    { "schema": "jstack.rig/1", "skills": {} },
+    { "aliases": { "a": { "provider": "codex", "model": "m", "family": "fake" } } },
+    { "aliases": { "a": { "provider": "claude", "model": "m", "family": "anthropic" } } },
+    { "aliases": { "a": { "provider": "antigravity", "model": "claude-legacy" } } },
+    { "skills": [] },
+    { "skills": { "Bad-key": { "primary": "@astra" } } },
+    { "skills": { "code": {} } },
+    { "skills": { "code": { "primary": "astra" } } },
+    { "skills": { "code": { "primary": "@missing" } } },
+    { "skills": { "code": { "primary": "@astra", "unknown": true } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": ["@missing"] } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": [] } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": ["@astra"] } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": ["@neon", "@neon"] } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": ["@neon", "@grok", "@helium", "@grok-max", "@local-qwen"] } } },
+    { "skills": { "code": { "primary": "@astra", "avoid": ["@missing"] } } },
+    { "skills": { "code": { "primary": "@astra", "avoid": [] } } },
+    { "skills": { "code": { "primary": "@astra", "avoid": ["@astra"] } } },
+    { "skills": { "code": { "primary": "@astra", "avoid": ["@grok", "@grok"] } } },
+    { "skills": { "code": { "primary": "@astra", "secondary": ["@neon"], "avoid": ["@neon"] } } },
+    { "skills": { "code": { "primary": "@astra", "notes": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } },
+    { "skills": { "code": { "primary": "@astra", "notes": "two\nlines" } } },
+    { "skills": { "code": { "primary": "@astra", "notes": "api_key=private" } } }
+  ]
+}
