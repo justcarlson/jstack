@@ -3,17 +3,38 @@ import { chmodSync, symlinkSync } from "node:fs"
 import { cli, fixture, git, ok, repo, test, root, env } from "./helpers.mts"
 import { atomic, json, load, parse, read, remove, stat, proc } from "../src/cli.mts"
 import { validate } from "../src/rig.mts"
+import { executed } from "../src/test-report.mts"
 const script = "bin/jstack.mjs gate proof",
   packet = "/.proof/pack.json"
 const proof = (d: string, ...args: string[]) => cli(d, script, args)
 const init = ["init", "--task", "prove change", "--level", "L1", "--visibility", "public"]
-const run = [
-  "run",
-  "--",
-  "node",
-  "-e",
-  'require("node:test")("fixture",()=>require("node:fs").statSync("app.mts"))',
-]
+const fixtureTest = 'require("node:test")("app.js",()=>require("node:fs").statSync("app.mts"))'
+const run = ["run", "--", "node", "-e", fixtureTest]
+test("Node counts registered tests even when their names match file results", (d) => {
+  repo(d)
+  ok(proof(d, ...init))
+  const check = (...args: string[]) => proof(d, "run", "--label=node", "--", "node", "--test", ...args)
+  const empty = ["empty.jsx", "empty.tsx"]
+  for (const file of empty) atomic(d + "/" + file, "")
+  expect(check(...empty).status).toBe(1)
+  expect(proof(d, "verify").status).toBe(1)
+  atomic(d + "/app.js", fixtureTest)
+  for (const reporter of ["spec", "tap", "junit"]) {
+    ok(check("--test-reporter=" + reporter, ...empty, "app.js"))
+    expect(ok(proof(d, "verify"))).toContain("Executed tests:** 1")
+  }
+  const suite = 'describe("quota.mts",()=>test("rejects a path ending in .ts",()=>assert.ok(1)))'
+  const todo = 'test.todo("later",()=>assert.fail("pending"))'
+  atomic(
+    d + "/suite.cjs",
+    `const {test,describe}=require("node:test"),assert=require("node:assert");${suite};${todo}`,
+  )
+  for (const reporter of ["spec", "tap"]) {
+    const report = ok(check("--experimental-test-coverage", "--test-reporter=" + reporter, "suite.cjs"))
+    expect(() => executed(report.replace(/^(?:#|ℹ) duration_ms .*$/m, ""))).toThrow()
+    expect(ok(proof(d, "verify"))).toContain("Executed tests:** 1")
+  }
+})
 test("twin proof rejects green zero-work packets and counts only the latest run per label", (d) => {
   repo(d)
   const p = (...args: string[]) => cli(d, "bin/jstack.mts gate proof", args)
@@ -256,11 +277,8 @@ test("concurrent proof runs share admission but fence verification and duplicate
  grep 'already in progress' duplicate
  proof run --label other -- printf 'ok 1 - concurrent\\n1..1\\n'
  `
-  ok(
-    proc(["sh", "-ec", script], d, {
-      env: env(d, { NODE: process.execPath, PACK: root + "/bin/jstack.mjs" }),
-    }),
-  )
+  const vars = env(d, { NODE: process.execPath, PACK: root + "/bin/jstack.mjs" })
+  ok(proc(["sh", "-ec", script], d, { env: vars }))
   expect(load(d + packet).steps).toHaveLength(2)
   ok(proof(d, "verify"))
 })

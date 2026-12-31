@@ -1,5 +1,5 @@
 import { debt } from "../debt.mts"
-import { checkTests } from "../test-report.mts"
+import { checkTests, runTests } from "../test-report.mts"
 import { scratchMutation } from "../mutation.mts"
 import * as fs from "node:fs"
 import { basename, dirname, resolve, relative, join, isAbsolute } from "node:path"
@@ -231,7 +231,8 @@ function main() {
       phase && a.has("mutation-runner") ? [a.need("mutation-runner"), phase, a.need("file"), ...argv] : argv
     const report = a.get("test-report", a.get("report"))
     const previous = report ? stat(resolve(cwd, report))?.mtimeMs : undefined
-    const r = proc(command, cwd, { timeout }),
+    const invoke = (args: string[]) => proc(args, cwd, { timeout })
+    const r = cmd === "run" ? runTests(command, invoke) : { ...invoke(command), filePasses: 0 },
       text = redact(r.stdout + r.stderr)
     const result =
       cmd === "run" && r.status === 0
@@ -246,6 +247,7 @@ function main() {
               a.get("report-format", a.get("test-format")) || undefined,
               !!report || a.has("require-tests"),
               allowEmpty,
+              r.filePasses,
             ),
           }))
         : {}

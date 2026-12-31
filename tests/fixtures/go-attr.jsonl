@@ -1,0 +1,10 @@
+{"Time":"2026-12-31T08:20:59.767742163-05:00","Action":"start","Package":"command-line-arguments"}
+{"Time":"2026-12-31T08:20:59.769513928-05:00","Action":"run","Package":"command-line-arguments","Test":"TestWithAttribute"}
+{"Time":"2026-12-31T08:20:59.769556937-05:00","Action":"output","Package":"command-line-arguments","Test":"TestWithAttribute","Output":"=== RUN   TestWithAttribute\n","OutputType":"frame"}
+{"Time":"2026-12-31T08:20:59.769578787-05:00","Action":"attr","Package":"command-line-arguments","Test":"TestWithAttribute","Key":"label","Value":"present"}
+{"Time":"2026-12-31T08:20:59.769581752-05:00","Action":"output","Package":"command-line-arguments","Test":"TestWithAttribute","Output":"=== ATTR  TestWithAttribute label present\n","OutputType":"frame"}
+{"Time":"2026-12-31T08:20:59.769587032-05:00","Action":"output","Package":"command-line-arguments","Test":"TestWithAttribute","Output":"--- PASS: TestWithAttribute (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T08:20:59.769589016-05:00","Action":"pass","Package":"command-line-arguments","Test":"TestWithAttribute","Elapsed":0}
+{"Time":"2026-12-31T08:20:59.769593454-05:00","Action":"output","Package":"command-line-arguments","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-31T08:20:59.769775728-05:00","Action":"output","Package":"command-line-arguments","Output":"ok  \tcommand-line-arguments\t0.002s\n"}
+{"Time":"2026-12-31T08:20:59.769795545-05:00","Action":"pass","Package":"command-line-arguments","Elapsed":0.002}

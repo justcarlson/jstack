@@ -1,5 +1,58 @@
+import { join } from "node:path"
+import type { TestEvent } from "node:test/reporters"
 import { parser } from "sax"
-import { attempt, docs, ensure, fail, parse, record, str, type Doc } from "./cli.mts"
+import {
+  attempt,
+  docs,
+  ensure,
+  fail,
+  load,
+  parse,
+  record,
+  str,
+  temporary,
+  type Doc,
+  type proc,
+} from "./cli.mts"
+
+// Node renders a successful empty file exactly like a test named after the file.
+// Only the file wrapper originates at 1:1 without a child runner's entryFile.
+// This reporter runs in Node itself, so keep it independent of the CLI bundle.
+async function* fileResults(events: AsyncIterable<TestEvent>) {
+  const { resolve } = process.getBuiltinModule("path")
+  let files = 0
+  for await (const { type, data } of events) {
+    if (
+      type === "test:pass" &&
+      data.nesting === 0 &&
+      data.details.type === "test" &&
+      !data.skip &&
+      !data.todo &&
+      !("entryFile" in data) &&
+      data.line === 1 &&
+      data.column === 1 &&
+      data.file === resolve(data.name)
+    )
+      files++
+    if (type === "test:summary" && !data.file && data.success) yield String(files)
+  }
+}
+
+const nodeTest = (argv: string[]) => /(^|\/)node(?:\.exe)?$/.test(argv[0] ?? "") && argv.includes("--test")
+export function runTests(argv: string[], run: (args: string[]) => ReturnType<typeof proc>) {
+  if (!nodeTest(argv)) return { ...run(argv), filePasses: 0 }
+  return temporary((dir) => {
+    const path = join(dir, "file-passes")
+    const reporter = "data:text/javascript," + encodeURIComponent("export default " + fileResults.toString())
+    const flags = ["--test-reporter=" + reporter, "--test-reporter-destination=" + path]
+    // Preserve the user's reporters and destinations, including Node's implicit defaults.
+    if (!argv.some((x) => /^--test-reporter(?:=|$)/.test(x))) flags.push("--test-reporter=spec")
+    if (!argv.some((x) => /^--test-reporter-destination(?:=|$)/.test(x)))
+      flags.push("--test-reporter-destination=stdout")
+    const result = run([argv[0]!, ...flags, ...argv.slice(1)])
+    return { ...result, filePasses: attempt(() => load<number>(path)) ?? null }
+  })
+}
 
 // Check the counters against closed cases. Suite summaries alone cannot prove work.
 function junit(input: string, invalid: string) {
@@ -19,7 +72,7 @@ function junit(input: string, invalid: string) {
       suites.push({ start: count, skipped, attributes })
     }
     if (name === "testcase") {
-      ensure(parent === "testsuite", invalid)
+      ensure(parent === "testsuite" || parent === "testsuites", invalid)
       skip = ["skipped", "disabled", "notrun"].includes(attributes.status ?? "")
     }
     if (name === "skipped") {
@@ -63,7 +116,7 @@ function events(input: string, go: boolean, invalid: string) {
     }
     const suite = open.get(id)
     ensure(suite, invalid)
-    if (go && ["output", "pause", "cont", "bench"].includes(action)) continue
+    if (go && ["attr", "output", "pause", "cont", "bench"].includes(action)) continue
     const pass = action === (go ? "pass" : "ok")
     const skip = action === (go ? "skip" : "ignored")
     if (name) {
@@ -95,7 +148,7 @@ function events(input: string, go: boolean, invalid: string) {
 
 // Parse whole reports before clipping human-readable logs. Missing terminal events
 // are incomplete work, even if an earlier test passed.
-export function executed(text: string, format = "auto", allowEmpty = false) {
+export function executed(text: string, format = "auto", allowEmpty = false, filePasses = 0) {
   const input = text.trim()
   const kind =
     format === "auto"
@@ -110,7 +163,8 @@ export function executed(text: string, format = "auto", allowEmpty = false) {
           : "tap"
       : format
   const invalid = "missing, failed, all-skipped or incomplete " + kind + " test report"
-  const checked = (passes: number) => {
+  const checked = (reported: number) => {
+    const passes = reported - filePasses
     ensure(Number.isSafeInteger(passes) && (passes > 0 || (allowEmpty && passes === 0)), invalid)
     return passes
   }
@@ -156,19 +210,26 @@ export function executed(text: string, format = "auto", allowEmpty = false) {
       ensure(matches.length === 1, invalid)
       return Number(matches[0]![1])
     }
-    const pass = count("pass")
+    const pass = count("pass"),
+      todo = count("todo")
+    // Coverage and details of failed TODOs follow the final summary. Keep
+    // rejecting truncated summaries and unrelated trailing test output.
+    const duration = /^(?:#|ℹ) duration_ms \d+(?:\.\d+)?\r?$/m.exec(input)
+    ensure(duration, invalid)
+    const tail = input
+      .slice(duration.index + duration[0].length)
+      .trimStart()
+      .replace(/^(#|ℹ) start of coverage report\r?\n[\s\S]*?\n\1 end of coverage report(?:\r?\n|$)/, "")
+      .trimStart()
     ensure(
       (!pass || (spec ? /^\s*✔/m.test(input) : ran.length > 0)) &&
         count("fail") === 0 &&
         count("cancelled") === 0 &&
-        count("tests") === pass + count("skipped") + count("todo") &&
-        /(?:^|\n)(?:#|ℹ) duration_ms \d+(?:\.\d+)?$/.test(input),
+        count("tests") === pass + count("skipped") + todo &&
+        (!tail || (spec && todo > 0 && tail.startsWith("✖ failing tests:"))),
       invalid,
     )
-    // Node reports a file with no registered tests as a single passing file.
-    // Only named test cases earn credit, even when another file did run tests.
-    const files = input.match(/^(?:✔ |ok \d+ - )[^\r\n]+\.[cm]?[jt]s(?: \([\d.]+ms\))?\r?$/gm)
-    return checked(pass - (files?.length ?? 0))
+    return checked(pass)
   }
   // A Node suite can print a green parent for entirely skipped children.
   ensure(
@@ -183,9 +244,13 @@ export function checkTests(
   format?: string,
   required = false,
   allowEmpty = false,
+  filePasses: number | null = 0,
 ) {
-  const node = /(^|\/)node(?:\.exe)?$/.test(argv[0] ?? "") && argv.includes("--test")
-  if (format || required || node) return executed(stdout, format, allowEmpty)
+  ensure(
+    filePasses !== null && Number.isSafeInteger(filePasses) && filePasses >= 0,
+    "missing Node test summary",
+  )
+  if (format || required || nodeTest(argv)) return executed(stdout, format, allowEmpty, filePasses)
   // A smoke command may have arbitrary output. Only a complete report earns test credit.
   return attempt(() => executed(stdout))
 }

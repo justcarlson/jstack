@@ -14,7 +14,7 @@
     },
     {
       "config": "spec/ProofPack.cfg",
-      "min_states": 732
+      "min_states": 1446
     },
     {
       "config": "spec/Epic.cfg",

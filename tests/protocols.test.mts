@@ -233,22 +233,9 @@ test("competing writers share one lease and recover only the dead owner's ticket
   expect(load(lock).nonce).toBe("other")
   atomic(lock, json({ pid: 2147483647, host: hostname(), nonce: "other", startedAt: 0 }))
   const argv = [...admission, "--pool", "claude", "--allow-claude", "--idempotency-key", "one"]
-  ok(
-    proc(
-      [
-        "sh",
-        "-ec",
-        'for i in 1 2 3 4; do "$@" > "$i" & done; wait',
-        "test",
-        process.execPath,
-        root + "/bin/jstack.mjs",
-        "wave",
-        ...argv,
-      ],
-      d,
-      { env: env(d) },
-    ),
-  )
+  const parallel = 'for i in 1 2 3 4; do "$@" > "$i" & done; wait'
+  const command = [process.execPath, root + "/bin/jstack.mjs", "wave", ...argv]
+  ok(proc(["sh", "-ec", parallel, "test", ...command], d, { env: env(d) }))
   const ids = [1, 2, 3, 4].map((i) => load<{ lease: Doc }>(d + "/" + i).lease.lease_id)
   expect(new Set(ids).size).toBe(1)
   expect(load(d + "/ledger").claude_starts).toHaveLength(1)
@@ -592,12 +579,8 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   expect(mutate("false", "sh", "-c", "grep -q true app.mts || exit 2").status).not.toBe(0)
   const dep = d + "/node_modules/dep"
   atomic(dep, "intact")
-  const killed = mutate(
-    "false",
-    "sh",
-    "-c",
-    'echo changed >node_modules/dep; grep -q true app.mts || kill -KILL "$PPID"',
-  )
+  const interrupt = 'echo changed >node_modules/dep; grep -q true app.mts || kill -KILL "$PPID"'
+  const killed = mutate("false", "sh", "-c", interrupt)
   expect(read(dep)).toBe("intact")
   expect(killed.signal).toBe("SIGKILL")
   expect(read(file)).toBe(before)
@@ -623,7 +606,7 @@ it("complete runner reports count real executions and reject truncation", () => 
       .map((event, i) => JSON.stringify({ type: i === 1 || i === 2 ? "test" : "suite", name: "a", event }))
       .join("\n"),
   ]
-  for (const report of reports(false)) {
+  for (const report of [...reports(false), read(root + "/tests/fixtures/go-attr.jsonl")]) {
     expect(executed(report)).toBe(1)
     expect(() => executed(report.trim().slice(0, -2))).toThrow()
   }

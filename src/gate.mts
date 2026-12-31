@@ -19,7 +19,7 @@ import {
   type Doc,
   type Options,
 } from "./cli.mts"
-import { checkTests } from "./test-report.mts"
+import { checkTests, runTests } from "./test-report.mts"
 import { locked } from "./lock.mts"
 import { time } from "./money.mts"
 import { required, forbidden, listFields, metadata, statuses } from "./wave-policy.mts"
@@ -246,11 +246,14 @@ function inspect(
               GIT_CONFIG_GLOBAL: "/dev/null",
               NO_COLOR: "1",
             }
-            const r = proc(["timeout", "--kill-after=1s", "--", String(seconds), ...spec.argv], wt, {
-              env,
-              timeout: (seconds + 3) * 1000,
-            })
-            if (!r.status) checkTests(spec.argv, r.stdout, spec.report_format, spec.require_tests)
+            const r = runTests(spec.argv, (argv) =>
+              proc(["timeout", "--kill-after=1s", "--", String(seconds), ...argv], wt, {
+                env,
+                timeout: (seconds + 3) * 1000,
+              }),
+            )
+            if (!r.status)
+              checkTests(spec.argv, r.stdout, spec.report_format, spec.require_tests, false, r.filePasses)
             ensure(
               git("rev-parse", "HEAD") === m.base_sha &&
                 git("write-tree") === tree_sha &&
