@@ -16,7 +16,11 @@ function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
   const name = tool === "Bash" ? "run_command" : tool
   const ps = [
     { tool_name: tool, tool_input: args, cwd: e.HOME },
-    { toolCall: { name, args }, cwd: e.HOME },
+    {
+      toolCall: { name, args },
+      cwd: e.HOME,
+      ...(e.T3CODE_THREAD_ID ? { conversationId: e.T3CODE_THREAD_ID } : {}),
+    },
     { turn_id: "t", hook_event_name: "PreToolUse", tool_name: tool, tool_input: args, cwd: e.HOME },
     { client: "opencode", tool: tool === "Bash" ? "bash" : tool, args, cwd: e.HOME },
   ]
@@ -93,6 +97,24 @@ test("only an active, private, coordinator-bound lease with matching target can 
   symlinkSync(path, d + "/link")
   check(true, { JSTACK_WAVE_STATE: d + "/link" })
   check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
+  const call = { name: "mcp__t3-code__delegate_task", args: { task: "x", target } }
+  const agCall = (conversationId: unknown, extra: NodeJS.ProcessEnv = {}) =>
+    response({ conversationId, toolCall: call }, env(d, { JSTACK_WAVE_STATE: path, ...extra }))
+  write({ conversation_id: "conv-1" })
+  for (const e of [{}, { T3CODE_THREAD_ID: "stale-thread" }])
+    expect(agCall("conv-1", e)).toEqual({ decision: "allow" })
+  for (const bad of ["conv-2", id, undefined, "  ", null, 7])
+    expect(agCall(bad, { T3CODE_THREAD_ID: id })).toMatchObject({ decision: "deny" })
+  const codex = (conversation_id: string, T3CODE_THREAD_ID: string) =>
+    response(
+      { turn_id: "t", tool_name: call.name, tool_input: call.args, conversation_id },
+      env(d, { JSTACK_WAVE_STATE: path, T3CODE_THREAD_ID }),
+    )
+  expect(codex("conv-1", "other")).toBeDefined()
+  expect(codex("conv-2", id)).toBeUndefined()
+  write({})
+  expect(agCall("conv-1", { T3CODE_THREAD_ID: id })).toMatchObject({ decision: "deny" })
+  expect(agCall(id)).toEqual({ decision: "allow" })
 })
 test("patch targets use the effective directory and share workspace scope and link checks with writes", (d) => {
   repo(d)

@@ -145,6 +145,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       return { ok: false, reason: `pool ${pool} is disallowed for profile ${profile}`, profile, pool }
     const p = policy(a),
       coordinator_id = a.get("coordinator-id", process.env.T3CODE_THREAD_ID).trim(),
+      conversation_id = a.get("conversation-id", process.env.ANTIGRAVITY_CONVERSATION_ID).trim(),
       options = parse(a.get("options", "{}"))
     ensure(coordinator_id, "--coordinator-id or T3CODE_THREAD_ID is required", 2)
     ensure(
@@ -193,6 +194,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       run_id,
       wave_id: a.need("wave-id"),
       coordinator_id,
+      ...(conversation_id ? { conversation_id } : {}),
       task_id: a.need("task-id"),
       target,
       isolation,
@@ -286,7 +288,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
 }
 function options(argv: string[]) {
   const a = args(
-    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
+    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
     "allow-claude disjoint help",
     argv,
   )

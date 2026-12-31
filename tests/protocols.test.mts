@@ -24,6 +24,23 @@ const admission = (
   when +
   " --coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m"
 ).split(" ")
+const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
+  json({
+    id,
+    task_id: "t",
+    base_sha,
+    status: "solved",
+    cause: "flag",
+    hypothesis: "fix",
+    changed_paths: [file],
+    evidence: [],
+    invariants: ["inv"],
+    tradeoffs: ["tr"],
+    fails_if: ["fi"],
+    unknowns: ["u"],
+    checks: [],
+    artifact_digest: sha("patch\0" + patch),
+  })
 it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
   const { metered: m } = defaults
   const runCap = dec(m.run_cap_usd).ceil()
@@ -98,6 +115,21 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(parse(ok(call("status", "--state=writers", "--now=" + when)))).toMatchObject({
     metered_24h_committed_usd: "1.12824000",
   })
+})
+test("wave admit binds optional conversation_id from env or flag without altering default leases", (d) => {
+  const base = [...admission, "--pool=claude", "--allow-claude"]
+  const run = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
+    cli(d, waveSource, [...base, "--state=" + s, ...extra], "", vars)
+  const lease = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
+    parse<{ lease: Doc }>(ok(run(s, extra, vars))).lease
+  expect("conversation_id" in lease("s1", ["--idempotency-key=k1"])).toBe(false)
+  expect(lease("s2", ["--idempotency-key=k2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
+    "c1",
+  )
+  expect(run("s2", ["--idempotency-key=k2", "--conversation-id=c2"]).status).toBe(2)
+  expect(lease("s3", ["--conversation-id=c2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
+    "c2",
+  )
 })
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
@@ -240,25 +272,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   }
   atomic(d + "/manifest", json(manifest))
   atomic(d + "/candidate/patch.diff", patch)
-  atomic(
-    d + "/candidate/result.json",
-    json({
-      id: "w",
-      task_id: "t",
-      base_sha,
-      status: "solved",
-      hypothesis: "fix",
-      cause: "flag",
-      evidence: [],
-      changed_paths: ["app.mts"],
-      invariants: ["inv"],
-      tradeoffs: ["tr"],
-      fails_if: ["fi"],
-      unknowns: ["u"],
-      checks: [],
-      artifact_digest: sha("patch\0" + patch),
-    }),
-  )
+  atomic(d + "/candidate/result.json", candidateResult("w", base_sha, "app.mts", patch))
   const gate = () =>
     cli(d, wave, ["gate", "--manifest=manifest", "--candidate=candidate", "--seen-trees=seen"])
   atomic(d + "/manifest", json({ ...manifest, gate_ids: [] }))
@@ -282,18 +296,12 @@ test("twin epic rejects intersecting ownership and stale proof even after approv
     ).toBe(1)
   const check = () => invoke("check-ready", ...flags)
   expect(check().status).toBe(1)
+  const shaA = "a".repeat(40)
   ok(
     invoke(
       "checkpoint",
       ...flags,
-      "--head-sha",
-      "a".repeat(40),
-      "--proof-head-sha",
-      "a".repeat(40),
-      "--review-verdict",
-      "APPROVE",
-      "--wave-gate",
-      "pass",
+      ...`--head-sha=${shaA} --proof-head-sha=${shaA} --review-verdict=APPROVE --wave-gate=pass`.split(" "),
     ),
   )
   ok(check())
@@ -536,25 +544,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     const patch = git(d, "diff", "--cached") + "\n"
     git(d, "restore", "--staged", file)
     atomic(d + "/" + name + "/patch.diff", patch)
-    atomic(
-      d + "/" + name + "/result.json",
-      json({
-        id: name,
-        task_id: "t",
-        base_sha,
-        status: "solved",
-        cause: "flag",
-        hypothesis: "fix",
-        changed_paths: [file],
-        evidence: [],
-        invariants: [],
-        tradeoffs: [],
-        fails_if: [],
-        unknowns: [],
-        checks: [],
-        artifact_digest: sha("patch\0" + patch),
-      }),
-    )
+    atomic(d + "/" + name + "/result.json", candidateResult(name, base_sha, file, patch))
   }
   make("app.mts", "a")
   make("other.mts", "b")
@@ -583,10 +573,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const late = cli(d, waveSource, [
     "gate",
     ...flags,
-    "--candidate=a",
-    "--lease-file=" + ticket,
-    "--state=ledger",
-    "--now=" + when,
+    ...`--candidate=a --lease-file=${ticket} --state=ledger --now=${when}`.split(" "),
   ])
   expect(late.stdout).toContain("lease not active in state ledger")
 })
@@ -654,15 +641,13 @@ it("complete runner reports count real executions and reject truncation", () => 
 it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
   const test = (cand: string) =>
     evaluate(
-      args("mode baseline candidate min-delta net-loc max-pairs", "", [
-        "--mode=stochastic",
-        "--baseline=[1,1,1,1,1]",
-        "--candidate",
-        cand,
-        "--min-delta=1",
-        "--net-loc=-1",
-        "--max-pairs=5",
-      ]),
+      args(
+        "mode baseline candidate min-delta net-loc max-pairs",
+        "",
+        `--mode=stochastic --baseline=[1,1,1,1,1] --candidate=${cand} --min-delta=1 --net-loc=-1 --max-pairs=5`.split(
+          " ",
+        ),
+      ),
     )
   expect(test("[0,0,1,1,1]")).toMatchObject({ ok: false })
   expect(test("[1,1,1,1,1]")).toMatchObject({ outcome: "keep_simplicity" })
@@ -691,14 +676,10 @@ test("blind grading excludes incomplete pairs and a guard receipt carries the de
   ok(run("ab-prepare", "--cases", "cases", "--out", "arms"))
   expect(read(d + "/arms")).not.toMatch(/control|variant/)
   const rows = load<{ id: string; pair: string; arm: string }[]>(d + "/key")
-  atomic(
-    d + "/scores",
-    json(
-      rows
-        .filter((r) => r.pair === "one")
-        .map((r) => ({ id: r.id, outcome: r.arm === "variant" ? "pass" : "fail" })),
-    ),
-  )
+  const scored = rows
+    .filter((r) => r.pair === "one")
+    .map((r) => ({ id: r.id, outcome: r.arm === "variant" ? "pass" : "fail" }))
+  atomic(d + "/scores", json(scored))
   for (const action of ["ab-grade", "ablate"])
     expect(parse(ok(run(action, "--results", "scores")))).toMatchObject({
       denominator: 4,
@@ -713,17 +694,9 @@ test("blind grading excludes incomplete pairs and a guard receipt carries the de
 test("paired command trials honor warmup and secondary limits", (d) => {
   const cmd = (value: number) => JSON.stringify(["echo", JSON.stringify({ value, p95_ms: value })])
   const run = cli(d, "bin/jstack.mjs", [
-    "gate",
-    "bench",
-    "--json",
-    "--baseline-command",
-    cmd(1),
-    "--candidate-command",
-    cmd(2),
-    "--rounds=2",
-    "--warmup=1",
-    "--max-p95-ms=1",
-    "--min-worthwhile-gain=0.5",
+    ..."gate bench --json --rounds=2 --warmup=1 --max-p95-ms=1 --min-worthwhile-gain=0.5".split(" "),
+    "--baseline-command=" + cmd(1),
+    "--candidate-command=" + cmd(2),
   ])
   expect(parse(run.stdout)).toMatchObject({
     decision: "reject",
