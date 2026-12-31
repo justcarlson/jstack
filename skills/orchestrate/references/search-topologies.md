@@ -12,7 +12,7 @@ Each candidate lives on a git ref: `refs/climb/<run>/<cand-id>`. Kept candidates
 
 ### Four lanes
 
-As `swarm_orchestrator` (fallback `lead`), run `jstack wave admit --profile hill-climb-rung` (`<=4` writers, 0 metered) across the four lanes (one lane per worker). Gate candidates with `jstack wave select` before holdout; run the Dedicated Merge Model only when 2–4 passing crossover candidates compete. Reserve `worker_strong` / `review` for Gate 3 critics, Stall L2/L3 diagnostics, Simplification rungs, and escalations.
+As `swarm_orchestrator` (fallback `lead`), run `jstack wave admit --profile hill-climb-rung` (`<=12` writers, metered DeepSeek primary, flat-rate backup) across the four lanes. Gate candidates with `jstack wave select` before holdout; run the Dedicated Merge Model only when 2–4 passing crossover candidates compete. Reserve `worker_strong` / `review` for Gate 3 critics, Stall L2/L3 diagnostics, Simplification rungs, and escalations.
 
 1. **Structural/Algorithmic.** Change the algorithm or data layout.
 2. **Systems/Execution.** Change caching, I/O, concurrency or batching.

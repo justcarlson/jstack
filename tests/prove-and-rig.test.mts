@@ -218,6 +218,7 @@ test("metered swarm aliases require a secure endpoint and strict checks require 
     expect(validate(wired(url))).not.toEqual([])
   for (const url of ["https://example.org", "http://127.0.0.1:1234", "http://[::1]", "http://localhost"])
     expect(validate(wired(url))).toEqual([])
+  expect(validate(load(root + "/rig.example.json"))).toEqual([])
 
   const dir = d + "/.config/jstack/",
     auth = dir + "metered-auth.json"

@@ -60,12 +60,31 @@ import { resolveSnapshot } from "./cartridges/metered-venice.mts"
 export { resolveSnapshot, meteredAuthFile } from "./cartridges/metered-venice.mts"
 export type Snapshot = Effect.Success<ReturnType<typeof resolveSnapshot>>
 export function reserve(a: Options, c: Config["metered"], n: number) {
-  const cost = dec(c.max_input_tokens)
-    .mul(dec(c.price_input_per_m))
-    .sub(dec(-c.max_output_tokens).mul(dec(c.price_output_per_m)))
-  const cold = a.has("cold-reserve-usd")
-    ? dec(a.need("cold-reserve-usd"))
-    : cost.mul(dec(n)).div(dec(1000000))
+  if (a.has("cold-reserve-usd")) {
+    const cold = dec(a.need("cold-reserve-usd"))
+    ensure(cold.n > 0n, "cold reserve must be positive", 2)
+    return cold.ceil()
+  }
+  ensure(Number.isSafeInteger(n) && n > 0, "max requests must be positive", 2)
+  const prefix = dec(c.reserve_prefix_tokens),
+    nextInput = dec(c.reserve_new_input_tokens),
+    output = dec(c.reserve_output_tokens),
+    inputPrice = dec(c.price_input_per_m),
+    cachedPrice = dec(c.price_cached_per_m),
+    outputPrice = dec(c.price_output_per_m)
+  ensure(
+    prefix.n >= 0n &&
+      nextInput.n >= 0n &&
+      output.n >= 0n &&
+      inputPrice.n >= 0n &&
+      cachedPrice.n >= 0n &&
+      outputPrice.n >= 0n,
+    "invalid metered reserve parameters",
+    2,
+  )
+  const first = prefix.mul(inputPrice).add(output.mul(outputPrice))
+  const follow = prefix.mul(cachedPrice).add(nextInput.mul(inputPrice)).add(output.mul(outputPrice))
+  const cold = first.add(follow.mul(dec(Math.max(0, n - 1)))).div(dec(1000000))
   ensure(cold.n > 0n, "cold reserve must be positive", 2)
   return cold.ceil()
 }
