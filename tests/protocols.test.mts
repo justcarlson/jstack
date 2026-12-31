@@ -24,6 +24,23 @@ const admission = (
   when +
   " --coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m"
 ).split(" ")
+const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
+  json({
+    id,
+    task_id: "t",
+    base_sha,
+    status: "solved",
+    cause: "flag",
+    hypothesis: "fix",
+    changed_paths: [file],
+    evidence: [],
+    invariants: ["inv"],
+    tradeoffs: ["tr"],
+    fails_if: ["fi"],
+    unknowns: ["u"],
+    checks: [],
+    artifact_digest: sha("patch\0" + patch),
+  })
 it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
   const { metered: m } = defaults
   const runCap = dec(m.run_cap_usd).ceil()
@@ -98,6 +115,27 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(parse(ok(call("status", "--state=writers", "--now=" + when)))).toMatchObject({
     metered_24h_committed_usd: "1.12824000",
   })
+})
+test("wave admit binds optional conversation_id from env or flag without altering default leases", (d) => {
+  const run = (state: string, extra: string[] = [], vars: NodeJS.ProcessEnv = {}) =>
+    cli(
+      d,
+      waveSource,
+      [...admission, "--state=" + state, "--pool=claude", "--allow-claude", ...extra],
+      "",
+      vars,
+    )
+  const plain = parse<{ lease: Doc }>(ok(run("s1", ["--idempotency-key=k1"])))
+  expect("conversation_id" in plain.lease).toBe(false)
+  const fromEnv = parse<{ lease: Doc }>(
+    ok(run("s2", ["--idempotency-key=k2"], { ANTIGRAVITY_CONVERSATION_ID: "conv-env" })),
+  )
+  expect(fromEnv.lease.conversation_id).toBe("conv-env")
+  expect(run("s2", ["--idempotency-key=k2", "--conversation-id=conv-other"]).status).toBe(2)
+  const fromFlag = parse<{ lease: Doc }>(
+    ok(run("s3", ["--conversation-id=conv-flag"], { ANTIGRAVITY_CONVERSATION_ID: "conv-env" })),
+  )
+  expect(fromFlag.lease.conversation_id).toBe("conv-flag")
 })
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
@@ -240,25 +278,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   }
   atomic(d + "/manifest", json(manifest))
   atomic(d + "/candidate/patch.diff", patch)
-  atomic(
-    d + "/candidate/result.json",
-    json({
-      id: "w",
-      task_id: "t",
-      base_sha,
-      status: "solved",
-      hypothesis: "fix",
-      cause: "flag",
-      evidence: [],
-      changed_paths: ["app.mts"],
-      invariants: ["inv"],
-      tradeoffs: ["tr"],
-      fails_if: ["fi"],
-      unknowns: ["u"],
-      checks: [],
-      artifact_digest: sha("patch\0" + patch),
-    }),
-  )
+  atomic(d + "/candidate/result.json", candidateResult("w", base_sha, "app.mts", patch))
   const gate = () =>
     cli(d, wave, ["gate", "--manifest=manifest", "--candidate=candidate", "--seen-trees=seen"])
   atomic(d + "/manifest", json({ ...manifest, gate_ids: [] }))
@@ -282,18 +302,12 @@ test("twin epic rejects intersecting ownership and stale proof even after approv
     ).toBe(1)
   const check = () => invoke("check-ready", ...flags)
   expect(check().status).toBe(1)
+  const shaA = "a".repeat(40)
   ok(
     invoke(
       "checkpoint",
       ...flags,
-      "--head-sha",
-      "a".repeat(40),
-      "--proof-head-sha",
-      "a".repeat(40),
-      "--review-verdict",
-      "APPROVE",
-      "--wave-gate",
-      "pass",
+      ...`--head-sha=${shaA} --proof-head-sha=${shaA} --review-verdict=APPROVE --wave-gate=pass`.split(" "),
     ),
   )
   ok(check())
@@ -536,25 +550,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     const patch = git(d, "diff", "--cached") + "\n"
     git(d, "restore", "--staged", file)
     atomic(d + "/" + name + "/patch.diff", patch)
-    atomic(
-      d + "/" + name + "/result.json",
-      json({
-        id: name,
-        task_id: "t",
-        base_sha,
-        status: "solved",
-        cause: "flag",
-        hypothesis: "fix",
-        changed_paths: [file],
-        evidence: [],
-        invariants: [],
-        tradeoffs: [],
-        fails_if: [],
-        unknowns: [],
-        checks: [],
-        artifact_digest: sha("patch\0" + patch),
-      }),
-    )
+    atomic(d + "/" + name + "/result.json", candidateResult(name, base_sha, file, patch))
   }
   make("app.mts", "a")
   make("other.mts", "b")
@@ -583,10 +579,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const late = cli(d, waveSource, [
     "gate",
     ...flags,
-    "--candidate=a",
-    "--lease-file=" + ticket,
-    "--state=ledger",
-    "--now=" + when,
+    ...`--candidate=a --lease-file=${ticket} --state=ledger --now=${when}`.split(" "),
   ])
   expect(late.stdout).toContain("lease not active in state ledger")
 })
@@ -713,17 +706,9 @@ test("blind grading excludes incomplete pairs and a guard receipt carries the de
 test("paired command trials honor warmup and secondary limits", (d) => {
   const cmd = (value: number) => JSON.stringify(["echo", JSON.stringify({ value, p95_ms: value })])
   const run = cli(d, "bin/jstack.mjs", [
-    "gate",
-    "bench",
-    "--json",
-    "--baseline-command",
-    cmd(1),
-    "--candidate-command",
-    cmd(2),
-    "--rounds=2",
-    "--warmup=1",
-    "--max-p95-ms=1",
-    "--min-worthwhile-gain=0.5",
+    ..."gate bench --json --rounds=2 --warmup=1 --max-p95-ms=1 --min-worthwhile-gain=0.5".split(" "),
+    "--baseline-command=" + cmd(1),
+    "--candidate-command=" + cmd(2),
   ])
   expect(parse(run.stdout)).toMatchObject({
     decision: "reject",

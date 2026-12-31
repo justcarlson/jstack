@@ -93,6 +93,18 @@ test("only an active, private, coordinator-bound lease with matching target can 
   symlinkSync(path, d + "/link")
   check(true, { JSTACK_WAVE_STATE: d + "/link" })
   check(true, { JSTACK_WAVE_LEASE: d + "/missing" })
+  const agCall = (conversationId: string, extra: NodeJS.ProcessEnv = {}) =>
+    response(
+      { conversationId, toolCall: { name: "mcp__t3-code__delegate_task", args: { task: "x", target } } },
+      env(d, { JSTACK_WAVE_STATE: path, ...extra }),
+    )
+  write({ conversation_id: "conv-1" })
+  expect(agCall("conv-1")).toEqual({ decision: "allow" })
+  expect(agCall("conv-1", { T3CODE_THREAD_ID: "stale-thread" })).toEqual({ decision: "allow" })
+  expect(agCall("conv-2", { T3CODE_THREAD_ID: id })).toMatchObject({ decision: "deny" })
+  write({})
+  expect(agCall("conv-1", { T3CODE_THREAD_ID: id })).toMatchObject({ decision: "deny" })
+  expect(agCall(id)).toEqual({ decision: "allow" })
 })
 test("patch targets use the effective directory and share workspace scope and link checks with writes", (d) => {
   repo(d)

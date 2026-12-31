@@ -141,7 +141,14 @@ function glob(p: string) {
     .join("")
   return new RegExp("^" + rx + "$", "s")
 }
-function leaseValid(env: NodeJS.ProcessEnv, self: string, provider: string, model: string, options: Doc) {
+function leaseValid(
+  env: NodeJS.ProcessEnv,
+  self: string,
+  agConv: string,
+  provider: string,
+  model: string,
+  options: Doc,
+) {
   const state = env.JSTACK_WAVE_STATE?.trim()
   function valid(v: unknown) {
     const l = record(v),
@@ -177,7 +184,7 @@ function leaseValid(env: NodeJS.ProcessEnv, self: string, provider: string, mode
       Date.parse(str(live.expires_at)) > Date.now()
     )
   }
-  if (!self) return false
+  if (!agConv && !self) return false
   const file =
     state || join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local/state"), "jstack/wave/state.json")
   const privateFile = (s: fs.Stats) => s.isFile() && s.uid === process.getuid?.() && (s.mode & 0o077) === 0
@@ -189,7 +196,13 @@ function leaseValid(env: NodeJS.ProcessEnv, self: string, provider: string, mode
       const data = parse<Doc>(read(fd))
       return (
         data.schema === "jstack.wave-state/1" &&
-        Object.values(record(data.leases)).some((v) => valid(v) && decoded(record(v).coordinator_id) === self)
+        Object.values(record(data.leases)).some((v) => {
+          if (!valid(v)) return false
+          const l = record(v)
+          return agConv
+            ? decoded(l.conversation_id) === agConv || decoded(l.coordinator_id) === agConv
+            : decoded(l.coordinator_id) === self
+        })
       )
     },
     () => fs.closeSync(fd),
@@ -289,6 +302,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
   const workspace = patch ? str(p.workspace_cwd) || str(record(input).workspace_cwd) : ""
   const cwd = str(p.cwd) || workspace || str(array(p.workspacePaths)[0]) || process.cwd()
   const self = decoded(env.T3CODE_THREAD_ID),
+    agConv = decoded(p.conversationId) || decoded(p.conversation_id),
     child = isChild(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
   function tool(id: string, params: unknown): Reason {
@@ -340,7 +354,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         "JSTACK_WAVE_LEASE" in env ||
         env.JSTACK_WAVE_ENFORCE === "1"
       ) {
-        if (!attempt(() => leaseValid(env, self, provider || driver, model, object(t.options))))
+        if (!attempt(() => leaseValid(env, self, agConv, provider || driver, model, object(t.options))))
           return LEASE_REASON
       }
     }

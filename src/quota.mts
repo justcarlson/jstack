@@ -12,6 +12,7 @@ export type Lease = Doc & {
   expires_at: string
   kind: string
   cold_reserve_micro_cents: number
+  conversation_id?: string
   closed_at?: string
   snapshot_observed_at?: string
 }
