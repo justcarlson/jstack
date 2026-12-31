@@ -60,8 +60,7 @@ export {
   renderSkill as render_skill,
 } from "../src/skills.mts"
 
-// Retire only known v2 and v3 entries owned by this checkout.
-const retiredSkills = new Set(
+const retiredV2AndV3Skills = new Set(
   "principles investigate ship orchestrate evolve oc-sandbox babysit-pr bug ci-retro council distill epic file-pr full-send full-stop hill-climb hindsight hindsight-setup jstack-setup leaving-pr-comments model-protocol modernize no-prose pr prove shift-left sol-loop swarm t3-ids t3-launch-worktrees takeover".split(
     " ",
   ),
@@ -200,8 +199,7 @@ export async function runInstaller() {
     await session().finally(() => child.stdin.end())
   }
 
-  // Match a complete invocation, never a path embedded in someone else's command.
-  function guardCommand(value: unknown) {
+  function exactGuardInvocation(value: unknown) {
     const command = str(record(value).command)
     const args =
       /^node\s+(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|([^\s"';&|]+))(?:\s+(pre-tool|post-compact|stop))?$/.exec(
@@ -222,9 +220,8 @@ export async function runInstaller() {
     ensure(Array.isArray(result), "Invalid Codex hooks/list response")
     const hooks = docs(result)
     return entries.map(({ event, index, command }) => {
-      // Codex reports camelCase event names but embeds snake_case in state keys.
-      const name = event.replace(/[A-Z]/g, (s) => "_" + s.toLowerCase()).slice(1)
-      const key = file + ":" + name + ":" + index + ":0"
+      const snakeCaseEvent = event.replace(/[A-Z]/g, (s) => "_" + s.toLowerCase()).slice(1)
+      const key = file + ":" + snakeCaseEvent + ":" + index + ":0"
       const hook = hooks.find(
         (h) =>
           h.sourcePath === file &&
@@ -267,7 +264,7 @@ export async function runInstaller() {
       const owned: CodexSlot[] = []
       for (const [index, group] of groups.entries()) {
         const handlers = array(record(group).hooks)
-        const existing = handlers.map(guardCommand).find(Boolean)
+        const existing = handlers.map(exactGuardInvocation).find(Boolean)
         if (!existing) continue
         ensure(handlers.length === 1, file + ": mixed hook group at " + event + "[" + index + "]")
         owned.push({ event, index, command: existing })
@@ -284,7 +281,6 @@ export async function runInstaller() {
         slots.push({ event, index, command })
         groups[index] = wanted
       }
-      // Codex uses both indices in the trust key. Leave an empty group before any later user group.
       for (const slot of owned.slice(uninstall ? 0 : 1).reverse()) {
         retired.push(slot)
         if (slot.index === groups.length - 1) groups.pop()
@@ -298,14 +294,14 @@ export async function runInstaller() {
     const binary = codexBinary()
     if (!binary) log("Codex executable unavailable. Hook trust was not verified.")
     let expected = original
-    function unchanged() {
+    function verifyHookFileUnchanged() {
       ensure((stat(file) ? read(file) : undefined) === expected, file + ": changed during installation")
     }
     async function trust(entries: CodexSlot[], removing: boolean) {
       if (!binary || !entries.length || expected === undefined) return
       await withCodex(binary, dir, async (call) => {
         let rows = await listedHooks(call, file, entries)
-        unchanged()
+        verifyHookFileUnchanged()
         if (!check) {
           const edits = rows.flatMap(({ key, hook }) => {
             if (!hook) return []
@@ -322,7 +318,7 @@ export async function runInstaller() {
             ensure(!stat(join(dir, "config.toml"))?.isSymbolicLink(), "Codex config.toml is a symlink")
             await call("config/batchWrite", { edits })
             rows = await listedHooks(call, file, entries)
-            unchanged()
+            verifyHookFileUnchanged()
           }
         }
         for (const { event, hook } of rows) {
@@ -332,10 +328,9 @@ export async function runInstaller() {
         }
       })
     }
-    // Retire trust while the old file still proves slot ownership, then list the published definitions.
     if (!check && changed) {
       await trust(retired, true)
-      unchanged()
+      verifyHookFileUnchanged()
       if (Object.keys(events).length) data.hooks = events
       else delete data.hooks
       if (Object.keys(data).length) {
@@ -474,7 +469,9 @@ export async function runInstaller() {
     function skillsFor(c: string) {
       const dir = join(targets[c]!, "skills")
       const requested = uninstall && !a.has("only") ? list(dir) : names
-      const retired = list(dir).filter((n) => retiredSkills.has(n) && (n === "oc-sandbox" || !a.has("only")))
+      const retired = list(dir).filter(
+        (n) => retiredV2AndV3Skills.has(n) && (n === "oc-sandbox" || !a.has("only")),
+      )
       for (const name of new Set([...retired, ...requested])) {
         const path = join(dir, name),
           owned = owns(path)
@@ -642,7 +639,7 @@ export async function runInstaller() {
         for (const folder of [targets[c]!, ...(c === "antigravity" ? profiles() : [])])
           for (const name of list(join(folder, "skills"))) {
             const path = join(folder, "skills", name)
-            if (!available.includes(name) && !(retiredSkills.has(name) && owns(path))) continue
+            if (!available.includes(name) && !(retiredV2AndV3Skills.has(name) && owns(path))) continue
             if (!stat(path)) continue
             if (check) inspect(path, owns(path) ? "duplicate" : "conflict")
             else if (owns(path) && !modified(path)) remove(path)

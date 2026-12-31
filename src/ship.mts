@@ -71,12 +71,8 @@ export function reconcile(store: string, pr: string, port: Port, submit = false)
       return intent
     }
     const view = read()
-    // An open PR alone cannot distinguish a lost request from delayed visibility.
-    // Never send twice for an unresolved or acknowledged intent.
-    if (
-      prior &&
-      (!submit || prior.state === "merged" || view.state !== "open" || view.absent_key !== prior.key)
-    )
+    const priorProvenAbsent = prior && view.state === "open" && view.absent_key === prior.key
+    if (prior && (!submit || prior.state === "merged" || !priorProvenAbsent))
       return reconcileIntent(prior, view)
     const ready = port.authorize(view)
     if (!submit || !ready.ready) return ready

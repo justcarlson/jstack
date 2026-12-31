@@ -166,20 +166,19 @@ function evidence() {
   )
 }
 
-// Capture the installed plugin API's actual handlers, including its guard subprocess.
-let before: (event: { tool: string; input: unknown }) => void
-let compact: (event: unknown) => void
+let beforeTool: (event: { tool: string; input: unknown }) => void
+let onCompaction: (event: unknown) => void
 await plugin.setup({
   tool: {
     async hook(name, fn) {
       assert.equal(name, "execute.before")
-      before = fn
+      beforeTool = fn
     },
   },
   session: {
     async hook(name, fn) {
       assert.equal(name, "compaction")
-      compact = fn
+      onCompaction = fn
     },
   },
   permission: {
@@ -228,7 +227,7 @@ temporary((cwd) => {
     }
     function check(tool: string, input: object, deny: boolean) {
       if (client === "opencode") {
-        const run = () => before({ tool, input })
+        const run = () => beforeTool({ tool, input })
         if (deny) assert.throws(run, /jstack denied/)
         else run()
       } else if (client === "antigravity") {
@@ -265,7 +264,7 @@ temporary((cwd) => {
     }
     const boundary = () =>
       client === "opencode"
-        ? compact({})
+        ? onCompaction({})
         : invoke({ ...base, hook_event_name: "PostCompact" }, "post-compact")
     using(
       () => {
@@ -275,12 +274,17 @@ temporary((cwd) => {
           if ("tool_calls" in event) replay(event.tool_calls)
           else if (client !== "antigravity") assert.ok(!boundary())
         }
-        // An ignored compaction would also allow the next pair. Prove the worker limit takes effect.
         if (client !== "antigravity") {
           assert.ok(!boundary())
           assert.ok(!boundary())
-          if (client === "opencode") assert.throws(boundary, /worker limit/)
-          else assert.equal(record(parse(boundary() || "{}")).continue, false, client)
+          if (client === "opencode")
+            assert.throws(boundary, /worker limit/, "third extra compaction exhausts the worker limit")
+          else
+            assert.equal(
+              record(parse(boundary() || "{}")).continue,
+              false,
+              client + " must enforce the compaction limit",
+            )
         }
       },
       () => {

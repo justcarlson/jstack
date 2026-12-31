@@ -44,6 +44,7 @@ export const capabilities = {
     "guardrails",
     "spec",
     "debt",
+    "prose",
   ]),
   wave: contract("wave", [
     "worker",

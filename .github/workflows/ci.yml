@@ -78,6 +78,8 @@ jobs:
           node bin/jstack.mjs self-test
           node bin/jstack-guard.mjs self-test
           node bin/jstack.mjs gate debt
+          node bin/jstack.mjs gate prose self-test
+          node bin/jstack.mjs gate prose
           node evals/run_hook_evals.mjs --self-test
           node evals/run_dispatch_evals.mts
           node evals/run_factory_evals.mts

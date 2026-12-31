@@ -13,11 +13,11 @@ const skip = new Set(".git node_modules vendor .proof dist build __pycache__ .ve
 const source = /\.(py|sh|bash|js|mjs|cjs|ts|mts|cts|tsx|jsx|go|rs|rb|java|kt|swift|c|cc|cpp|h|lua)$/
 export const tests = /(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*$|[._-](test|spec)\.[A-Za-z0-9]+$/
 const anchor = String.raw`(?:\b(?:ROOT|REPO|REPO_ROOT)\b|__file__|__dirname|process\.cwd\(\)|["'](?:\.?\/)?(?:skills|src|lib|scripts|\.github)\/)`
-// Bind the empty body to the test argument, never a later callback in the file.
 const title = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|[\w$.]+)/
 const options = /(?:\{[^{}]*\}|[\w$.]+)/
-const callback = /(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\s*[\w$]*\s*\([^()]*\))\s*\{\s*\}/
-const emptyCallback = String.raw`\b(?:it|test|specify)\s*\(\s*(?:${title.source}\s*,\s*)?(?:${options.source}\s*,\s*)?${callback.source}(?=\s*[,)])`
+const emptyTestArgument =
+  /(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\s*[\w$]*\s*\([^()]*\))\s*\{\s*\}/
+const emptyCallback = String.raw`\b(?:it|test|specify)\s*\(\s*(?:${title.source}\s*,\s*)?(?:${options.source}\s*,\s*)?${emptyTestArgument.source}(?=\s*[,)])`
 const emptyNative =
   /\bfunc Test\w*\([^)]*\)\s*\{\s*\}|(?:\bfn test\w*|#\[test\]\s*fn \w+)\([^)]*\)\s*\{\s*\}|\bdef test\w*\([^)]*\)\s*:\s*(?:pass|\.\.\.)(?:\s|$)/
 export const banned = {

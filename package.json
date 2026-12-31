@@ -16,6 +16,7 @@
     "smoke": "node scripts/smoke.mts"
   },
   "devDependencies": {
+    "@babel/parser": "^8.1.9",
     "@effect/platform-node": "4.2.2",
     "@effect/tsgo": "0.80.0",
     "@effect/vitest": "4.2.2",

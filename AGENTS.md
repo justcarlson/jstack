@@ -1,7 +1,7 @@
 # Learning more about Effect
 
-Read `node_modules/effect/AGENTS.md` completely before writing Effect code.
-Use the installed `node_modules/effect/ai-docs` and `node_modules/effect/src` for API details.
+Read *node_modules/effect/AGENTS.md* completely before writing Effect code.
+Use the installed *node_modules/effect/ai-docs* and *node_modules/effect/src* for API details.
 
 ## Runtime
 

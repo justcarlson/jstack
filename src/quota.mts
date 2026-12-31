@@ -201,11 +201,11 @@ export function routeIdlePool(snapshot: Partial<Record<Pool, Availability>>, rol
   const pace = snapshot.metered?.pace_tier ?? "unknown"
   let pool: Pool | "local" = "local",
     headroom = 0
-  // Stable pool order breaks ties. Red and indeterminate pace close only metered seats.
+  const meteredOpen = pace === "green" || pace === "yellow"
   for (const candidate of pools) {
     if (!profile.allowed_pools.includes(candidate)) continue
     const quota = snapshot[candidate]
-    if (candidate === "metered" && pace !== "green" && pace !== "yellow") continue
+    if (candidate === "metered" && !meteredOpen) continue
     if (quota && !quota.reason && Number.isSafeInteger(quota.headroom) && quota.headroom > headroom) {
       pool = candidate
       headroom = quota.headroom

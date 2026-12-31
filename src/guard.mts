@@ -102,8 +102,7 @@ function currentTarget(path: string) {
   }
   return attempt(() => follow(path, 0))
 }
-// Only file headers are tool arguments. Diff contents can include arbitrary shell text.
-function patchFiles(command: unknown) {
+function patchHeaderTargets(command: unknown) {
   const lines = str(command).trimEnd().split(/\r?\n/)
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return
   const files: string[] = []
@@ -442,7 +441,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         return head
       },
     )
-    // Keep a placeholder in the parent argv and inspect the nested command separately.
+    const substitutionPlaceholder = "\u0001"
     let source = "",
       quote = ""
     for (let i = 0; i < raw.length; i++) {
@@ -478,7 +477,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         if (i >= raw.length) return unknownTarget
         const why = shell(raw.slice(start, i), depth + 1)
         if (why) return why
-        source += "\u0001"
+        source += substitutionPlaceholder
         continue
       }
       if (ch === quote) quote = ""
@@ -639,13 +638,13 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       .map((g) => glob(g.trim().replaceAll("\\", "/").replace(/^\.\//, "")))
     const base = currentTarget(resolve(cwd))
     if (!base) return SCOPE_REASON.replace("{path}", cwd)
-    // Codex resolves patch paths after changing directories. Scope stays with the original workspace.
-    const anchor = workspace && workspace !== cwd ? currentTarget(resolve(workspace)) : base
-    if (!anchor) return SCOPE_REASON.replace("{path}", workspace)
+    const workspaceAnchor = workspace && workspace !== cwd ? currentTarget(resolve(workspace)) : base
+    if (!workspaceAnchor) return SCOPE_REASON.replace("{path}", workspace)
     const root =
-      proc(["git", "rev-parse", "--show-toplevel"], anchor, { timeout: 5000 }).stdout.trim() || anchor
+      proc(["git", "rev-parse", "--show-toplevel"], workspaceAnchor, { timeout: 5000 }).stdout.trim() ||
+      workspaceAnchor
     const paths = patch
-      ? patchFiles(record(input).command)
+      ? patchHeaderTargets(record(input).command)
       : Object.entries(record(input))
           .filter(([k]) => has(norm(k), "filepath path targetfile notebookpath"))
           .map(([, v]) => str(v).trim())

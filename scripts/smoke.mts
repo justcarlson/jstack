@@ -6,7 +6,6 @@ import { atomic, ensure, json, proc, temporary } from "../src/cli.mts"
 const root = resolve(import.meta.dirname, "..")
 temporary((home) => {
   const cache = join(home, "marketplace cache/jstack")
-  // The client may copy just the plugin. Do not follow imports back to this checkout.
   const env = {
     HOME: home,
     PATH: home + ":" + dirname(process.execPath) + ":/usr/bin:/bin",
@@ -46,6 +45,7 @@ globalThis.fetch = denied
   ensure(diagnosis.status === 1 && diagnosis.stdout.includes("npx skills add"), "missing runtime diagnosis")
   check([main, "gate", "proof", "self-test"])
   check([main, "wave", "self-test"])
+  check([main, "gate", "prose", "--root", root])
   check([main, "eval", "scenarios", "--self-test"])
   check([join(cache, "bin/jstack-guard.mjs"), "self-test"])
   check([
@@ -82,6 +82,7 @@ globalThis.fetch = denied
     ["rig"],
     ["gate", "spec"],
     ["gate", "distill"],
+    ["gate", "prose"],
     ["gate", "guardrails"],
   ])
     check([main, ...args, "self-test"])
@@ -114,21 +115,20 @@ esac
         ? [join(cache, "bin/jstack-guard.mjs"), "pre-tool"]
         : [join(cache, "hooks", name + "-guard.mjs")]
     ensure(check(hook, payload).includes(want), "offline " + name + " decision")
-    // No preload, compile cache or warm process. Measure from spawn to exit.
-    const samples = Array.from({ length: 31 }, () => {
+    const coldProcessTimes = Array.from({ length: 31 }, () => {
       const t = performance.now()
       const result = check([process.execPath, ...hook], payload, false)
       const elapsed = performance.now() - t
       ensure(result.includes(want), "unexpected " + name + " response")
       return elapsed
     }).sort((a, b) => a - b)
-    const median = samples[15]!
+    const median = coldProcessTimes[15]!
     console.log(
       name +
         " cold start (31 processes) p50 " +
         median.toFixed(1) +
         " ms, p95 " +
-        samples[29]!.toFixed(1) +
+        coldProcessTimes[29]!.toFixed(1) +
         " ms",
     )
     ensure(median < 60, name + " median cold start exceeded 60 ms")

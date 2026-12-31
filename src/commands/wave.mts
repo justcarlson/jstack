@@ -429,7 +429,7 @@ function execute(a: Options, input?: Snapshot): Reply {
       !ticket || ![resolve(statePath), resolve(statePath + ".lock")].includes(ticket),
       "ticket conflicts with ledger",
     )
-    const reply = update(
+    const ledgerReply = update(
       a,
       state,
       now(),
@@ -438,11 +438,9 @@ function execute(a: Options, input?: Snapshot): Reply {
       },
       input,
     )
-    // The ticket and its recovery key commit in the same ledger rename.
-    // A retry after interruption republishes the exact stored nonce.
     atomic(statePath, json(state))
-    if (reply.lease && ticket) atomic(ticket, json(reply.lease))
-    return reply
+    if (ledgerReply.lease && ticket) atomic(ticket, json(ledgerReply.lease))
+    return ledgerReply
   })
   return reply
 }

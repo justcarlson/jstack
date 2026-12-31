@@ -37,5 +37,35 @@
     "test_s": 45,
     "spec_s": 20,
     "build_check_s": 2
+  },
+  "prose": {
+    "markdown_allowlist": [
+      "AGENTS.md",
+      "ENFORCEMENT.md",
+      "NOTICE.md",
+      "PROJECT_GOALS.md",
+      "README.md",
+      "UPSTREAM.md",
+      "debt.md",
+      "docs/installer.md",
+      "docs/runtime.md",
+      "evals/README.md",
+      "rules/AGENTS.md",
+      "skills/code-review/SKILL.md",
+      "skills/create-skill/SKILL.md",
+      "skills/design-principles/SKILL.md",
+      "skills/empirical-research/SKILL.md",
+      "skills/omarchy-dev/SKILL.md",
+      "skills/omarchy-dev/references/upstream-standard.md",
+      "skills/perf-analysis/SKILL.md",
+      "skills/project-goals/SKILL.md",
+      "spec/README.md"
+    ],
+    "ignore": [
+      "scripts/oxlint-plugin-executor/rules/!(no-unlinked-comments).js"
+    ],
+    "max_legacy_comments": 0,
+    "max_legacy_markdown_files": 0,
+    "max_markdown_bytes": 79165
   }
 }

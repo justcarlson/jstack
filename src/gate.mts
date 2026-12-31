@@ -384,9 +384,7 @@ export function gate(a: Options, state: string): Outcome {
           ),
         ),
     )
-  // Each survivor has already passed in isolation. A failed combined run
-  // with green singletons is an interaction, never a direct integration.
-  let integrated: string | undefined
+  let verifiedBatchTree: string | undefined
   if (disjoint && passing.length > 1) {
     if (passing.length > 4) return { ...base, ok: false, action: "split_batch", limit: 4 }
     const combined = Result.try(() => inspect(a, m, "", state, new Map(), passing))
@@ -400,14 +398,14 @@ export function gate(a: Options, state: string): Outcome {
         gates: Result.isSuccess(combined) ? combined.success.item.gates : {},
       }
     }
-    integrated = combined.success.item.tree_sha
+    verifiedBatchTree = combined.success.item.tree_sha
   }
   for (const p of passing) p.live?.()
   if (passing.length === 1 || disjoint)
     return {
       ...base,
       disjoint,
-      integrated_tree_sha: integrated,
+      integrated_tree_sha: verifiedBatchTree,
       action: "direct_integrate",
       selected: passing.map(({ candidate, tree_sha, changed_paths }) => ({
         candidate,

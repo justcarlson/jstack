@@ -206,9 +206,8 @@ export function pointer(path: string, target: string) {
   const pending = join(parent, ".next-" + randomUUID())
   fs.symlinkSync(target, pending)
   if (stat(path)?.isDirectory()) {
-    // A legacy, non-empty directory cannot be replaced by rename(2).
-    const swap = proc(["mv", "--exchange", "--no-copy", "-T", pending, path])
-    if (swap.status !== 0) {
+    const directoryExchange = proc(["mv", "--exchange", "--no-copy", "-T", pending, path])
+    if (directoryExchange.status !== 0) {
       remove(pending)
       ensure(false, "Atomic legacy migration needs mv --exchange support. Existing directory preserved.")
     }

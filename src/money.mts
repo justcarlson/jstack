@@ -1,6 +1,5 @@
 import { ensure } from "./cli.mts"
-// Keep the denominator through cycle-rate and policy comparisons. Round only at
-// the boundary in question (daily cents, available balance, or reserved cost).
+const microCentsPerDollar = 100000000n
 export class Fraction {
   readonly n: bigint
   readonly d: bigint
@@ -26,7 +25,7 @@ export class Fraction {
     return v / this.d - (v % this.d < 0n ? 1n : 0n)
   }
   ceil() {
-    return (this.n * 100000000n + this.d - 1n) / this.d
+    return (this.n * microCentsPerDollar + this.d - 1n) / this.d
   }
 }
 export function dec(value: unknown) {
@@ -39,7 +38,8 @@ export function dec(value: unknown) {
     10n ** BigInt(Math.max(0, digits)),
   )
 }
-export const usd = (n: bigint) => String(n / 100000000n) + "." + String(n % 100000000n).padStart(8, "0")
+export const usd = (n: bigint) =>
+  String(n / microCentsPerDollar) + "." + String(n % microCentsPerDollar).padStart(8, "0")
 export function amount(n: bigint) {
   ensure(n >= 0n && Number.isSafeInteger(Number(n)), "out of range micro-cent amount", 2)
   return Number(n)

@@ -10,7 +10,7 @@ import { chmodSync, mkdtempSync, readlinkSync, symlinkSync, utimesSync } from "n
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { hostname, tmpdir } from "node:os"
-import { cli, env, git, ok, repo, root, test, interruptPublish } from "./helpers.mts"
+import { cli, env, fixture, git, ok, repo, root, test, interruptAtRename } from "./helpers.mts"
 import { args, atomic, json, load, parse, proc, read, remove, sha, stat, type Doc } from "../src/cli.mts"
 import { locked } from "../src/lock.mts"
 import { dec } from "../src/money.mts"
@@ -24,19 +24,10 @@ const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p
 const admission = ["admit", ...ledger, ...task]
 const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
   json({
+    ...fixture<Doc>("solution"),
     id,
-    task_id: "t",
     base_sha,
-    status: "solved",
-    cause: "flag",
-    hypothesis: "fix",
     changed_paths: [file],
-    evidence: [],
-    invariants: ["inv"],
-    tradeoffs: ["tr"],
-    fails_if: ["fi"],
-    unknowns: ["u"],
-    checks: [],
     artifact_digest: sha("patch\0" + patch),
   })
 it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
@@ -315,7 +306,7 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
       "bin/jstack.mts wave climb",
       [...record, "--dir", "state", "--json"],
       "",
-      interruptPublish(d, path + ".current"),
+      interruptAtRename(d, path + ".current"),
     ).status,
   ).toBe(86)
   expect(load(path + "state.json").rungs).toBe(0)
@@ -352,11 +343,12 @@ test("gate0 counts a full deletion against the replacement's line budget", (d) =
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
   const tool = "bin/jstack.mjs gate spec"
-  const config = "spec/Test.cfg",
-    safety = [{ config, min_states: 2 }],
-    liveness = [{ config: "spec/Live.cfg" }]
-  const flips = [{ name: "Gate", invariant: "Owned" }]
-  atomic(d + "/spec/spec-lock.json", json({ safety, liveness, flips }))
+  const { manifest, report } = fixture<{
+    manifest: Doc
+    report: { safety: Doc[]; liveness: Doc[]; flips: Doc[] }
+  }>("spec")
+  const config = "spec/Test.cfg"
+  atomic(d + "/spec/spec-lock.json", json(manifest))
   atomic(d + "/" + config, "SPECIFICATION Spec\nINVARIANT Owned\n")
   git(d, "add", "spec")
   git(d, "commit", "-m", "manifest")
@@ -364,21 +356,6 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
   ok(lock())
   atomic(d + "/" + config, "SPECIFICATION Spec\n(* INVARIANT Owned *)\n")
   expect(lock().status).toBe(1)
-  const checked = { status: "checked", distinct_states: 2, queue_empty: true }
-  const report = {
-    safety: [{ config, ...checked }],
-    liveness: [{ ...liveness[0], ...checked }],
-    flips: [
-      {
-        name: "Gate",
-        status: "counterexample",
-        expected_invariant: "Owned",
-        violated_invariant: "Owned",
-        trace_len: 1,
-        guard_occurrences: 1,
-      },
-    ],
-  }
   const check = (patch: Doc) =>
     cli(d, tool, ["check-report", "-", "--strict-liveness"], json({ ...report, ...patch }))
   ok(check({}))
@@ -386,7 +363,7 @@ test("the spec lock rejects missing guards, altered counterexamples and incomple
   expect(cli(d, tool, ["check-report", "-"], json(incomplete)).status).toBe(1)
   for (const patch of [
     { safety: [] },
-    { safety: [{ config, ...checked, distinct_states: 1 }] },
+    { safety: [{ ...report.safety[0], distinct_states: 1 }] },
     { flips: [{ ...report.flips[0], violated_invariant: "Other" }] },
     { flips: [{ ...report.flips[0], guard_occurrences: 2 }] },
     { liveness: [{ ...report.liveness[0], queue_empty: false }] },
@@ -404,9 +381,13 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   atomic(d + "/Root.cfg", "SPECIFICATION Spec\nINVARIANT Alive\n")
   git(d, "add", "models", "Root.cfg")
   git(d, "commit", "-m", "models")
+  const models = ["--spec-dir", "./models/", "--manifest", "./models/spec-lock.json"]
+  const backslashes = models.map((x) => x.replaceAll("/", "\\"))
+  const rejected = (message: string, ...flags: string[]) =>
+    expect(lock(...flags)).toMatchObject({ status: 1, stderr: expect.stringContaining(message) })
   ok(lock("--spec-dir", "./models"))
-  ok(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json"))
-  ok(lock("--spec-dir", ".\\models\\", "--manifest", ".\\models\\spec-lock.json"))
+  ok(lock(...models))
+  ok(lock(...backslashes))
   ok(lock("--spec-dir", "."))
   for (const bad of [
     ["--spec-dir", "../models"],
@@ -417,32 +398,17 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   ])
     expect(lock(...bad).status).toBe(2)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\n")
-  expect(lock("--spec-dir", "./models")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
-  })
-  expect(lock("--spec-dir", ".\\models\\")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg dropped INVARIANT Owned"),
-  })
+  for (const dir of ["./models", ".\\models\\"])
+    rejected("models/Test.cfg dropped INVARIANT Owned", "--spec-dir", dir)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
   atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 1 }] }))
-  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("models/Test.cfg below min_states"),
-  })
+  rejected("models/Test.cfg below min_states", ...models)
   remove(d + "/" + cfg)
-  expect(lock("--spec-dir", "./models/", "--manifest", "./models/spec-lock.json")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("deleted models/Test.cfg"),
-  })
+  rejected("deleted models/Test.cfg", ...models)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\nINVARIANT Owned\n")
   atomic(d + "/" + manifest, json({ safety: [{ config: cfg, min_states: 2 }] }))
   atomic(d + "/Root.cfg", "SPECIFICATION Spec\n")
-  expect(lock("--spec-dir", ".")).toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining("Root.cfg dropped INVARIANT Alive"),
-  })
+  rejected("Root.cfg dropped INVARIANT Alive", "--spec-dir", ".")
 })
 
 test("twin ship reconciles lost acknowledgments and honors revocation before send", (d) => {
@@ -516,7 +482,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     expect(claim(path, "groups").stdout).toContain("requires exclusive")
   atomic(goals, json({ core_solo: ["./src/core/**"] }))
   const admit = [...writer, "--path", ".\\src\\core\\a", "--ticket-out", ticket]
-  expect(cli(d, waveSource, admit, "", interruptPublish(d, ticket)).status).toBe(86)
+  expect(cli(d, waveSource, admit, "", interruptAtRename(d, ticket)).status).toBe(86)
   ok(cli(d, waveSource, admit))
   const lease = load(ticket)
   expect(load(d + "/ledger")).toMatchObject({ claude_starts: [{ lease_id: lease.lease_id }] })
@@ -590,42 +556,18 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   expect(read(file)).toBe(before)
 })
 it("complete runner reports count real executions and reject truncation", () => {
-  const reports = (skip: boolean) => [
-    `TAP version 13\nok 1 - live${skip ? " # SKIP" : ""}\n1..1`,
-    `<testsuite tests="1"><testcase>${skip ? "<skipped/>" : ""}</testcase></testsuite>`,
-    json({
-      success: true,
-      numFailedTests: 0,
-      numPassedTests: skip ? 0 : 1,
-      numTotalTests: 1,
-      numTotalTestSuites: 1,
-      testResults: [{ assertionResults: [{ status: skip ? "skipped" : "passed" }] }],
-    }),
-    ["start", "run", skip ? "skip" : "pass", "pass"]
-      .map((Action, i) =>
-        JSON.stringify({ Action, Package: "pkg", Test: i === 1 || i === 2 ? "case" : undefined }),
-      )
-      .join("\n"),
-    ["started", "started", skip ? "ignored" : "ok", "ok"]
-      .map((event, i) => JSON.stringify({ type: i === 1 || i === 2 ? "test" : "suite", name: "a", event }))
-      .join("\n"),
-  ]
-  for (const report of [...reports(false), read(root + "/tests/fixtures/go-attr.jsonl")]) {
+  const { pass, reject } = fixture<{ pass: unknown[]; reject: unknown[] }>("reports")
+  const wire = (data: unknown) =>
+    typeof data === "string"
+      ? data
+      : Array.isArray(data)
+        ? data.map((x) => JSON.stringify(x)).join("\n")
+        : json(data)
+  for (const report of [...pass.map(wire), read(root + "/tests/fixtures/go-attr.jsonl")]) {
     expect(executed(report)).toBe(1)
     expect(() => executed(report.trim().slice(0, -2))).toThrow()
   }
-  for (const report of [
-    ...reports(true),
-    "",
-    "1..0",
-    "# tests 0",
-    "TAP version 13\n# Subtest: suite\n    ok 1 # SKIP\n    1..1\nok 1 - suite\n1..1",
-    '<testsuite tests="1" skipped="1"><testcase/></testsuite>',
-    '<testsuites><testsuite tests="2"><testcase/></testsuite></testsuites>',
-    "ok 1 # SKIP\n1..1",
-    "<testsuite><testcase><skipped/></testcase></testsuite>",
-  ])
-    expect(() => executed(report)).toThrow()
+  for (const report of reject.map(wire)) expect(() => executed(report)).toThrow()
 })
 it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
   const test = (cand: string) =>

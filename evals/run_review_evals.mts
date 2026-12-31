@@ -7,7 +7,6 @@ const decode = (input: string) =>
     findings: Doc[]
     markdown: string
   }>(input)
-// Run both review contracts from clean, dependency-free copies of the installed skills.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -35,31 +34,30 @@ const authors: [string, string, string, string[], { id: string; values: unknown[
   ],
   ["other", "gemini-example", "thought_level", ["low", "medium", "high", "xhigh"], []],
 ]
-// Extra models: slashes in IDs, `variant` reasoning and the open-weight families.
-const opencode = {
+const openWeightCatalog = {
   providerInstanceId: "opencode",
   models: [
-    "vendor/deepseek-v4-1-flash",
-    "deepseek-v4-pro",
-    "z-ai-glm-5",
-    "zai-org-glm-5",
-    "vendor/kimi-k2",
-    "moonshot-v1",
-    "vendor/Qwen3-coder",
-    "vendor/llama-4",
-    "mistral-large",
-    "vendor/unknown-model",
-  ]
-    .map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] }))
-    // Live catalogs may omit `options` for a model with nothing to configure.
-    .concat([{ id: "vendor/glm-bare" } as never]),
+    ...[
+      "vendor/deepseek-v4-1-flash",
+      "deepseek-v4-pro",
+      "z-ai-glm-5",
+      "zai-org-glm-5",
+      "vendor/kimi-k2",
+      "moonshot-v1",
+      "vendor/Qwen3-coder",
+      "vendor/llama-4",
+      "mistral-large",
+      "vendor/unknown-model",
+    ].map((id) => ({ id, options: [{ id: "variant", values: ["high"] }] })),
+    { id: "vendor/glm-bare" },
+  ],
 }
 const providers = [
   ...authors.map(([providerInstanceId, id, key, values, extra]) => ({
     providerInstanceId,
     models: [{ id, options: [{ id: key, values }, ...extra] }],
   })),
-  opencode,
+  openWeightCatalog,
 ]
 
 type CliResult = { status: number | null; stdout: string; stderr: string }
@@ -218,7 +216,6 @@ try {
     pair("opencode/vendor/glm-bare", "agent/claude-example").stderr,
     /does not offer high reasoning/,
   )
-  // Configurable --effort / --variant levels and unsupported-tier rejection.
   for (const flag of ["--effort", "--variant"]) {
     const xh = brief("sol-loop", flag, "xhigh")
     assert.equal(xh.status, 0, xh.stderr)
@@ -227,7 +224,7 @@ try {
     assert.equal(xhTarget.options.serviceTier, "default")
   }
   const unsupported = brief("council", "--effort", "xhigh")
-  assert.notEqual(unsupported.status, 0)
+  assert.notEqual(unsupported.status, 0, "council rejects unsupported reasoning levels")
   assert.match(unsupported.stderr, /does not offer xhigh reasoning \(supported: low, medium, high\)/)
   const conflict = brief("sol-loop", "--effort", "high", "--variant", "xhigh")
   assert.notEqual(conflict.status, 0)
@@ -278,7 +275,6 @@ try {
     /Round 1/,
   )
 
-  // --parse-review: validate reviewer output against the diff and emit a checkable ledger.
   mkdirSync(join(repo, "src"))
   writeFileSync(join(repo, "src/gone.py"), Array.from({ length: 30 }, (_, i) => `old ${i + 1}\n`).join(""))
   invoke("git", "add", "src")
@@ -291,7 +287,7 @@ try {
   commit()
   const script = join(tmp, "sol-loop", ".local/share/jstack/rendered/plugin/bin/jstack.mjs")
   const solRun = runners.get("sol-loop")!
-  const parseSubprocess = (entry: string[], text: string, ...extra: string[]) =>
+  const parseReviewViaStdin = (entry: string[], text: string, ...extra: string[]) =>
     spawnSync(
       process.execPath,
       [
@@ -333,22 +329,21 @@ try {
         "## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** none\n\n" +
         ledger,
     })
-  // Real subprocess CLI smoke for --parse-review stdin/stdout.
   const approval = "All good.\nVERDICT: APPROVE\n"
-  const clean = parseSubprocess([script, "ship", "review"], approval)
+  const installedApproval = parseReviewViaStdin([script, "ship", "review"], approval)
   for (const ext of ["mts", "mjs"]) {
     const entry = [join(origCwd, "bin/jstack." + ext), "ship", "review"]
-    const valid = parseSubprocess(entry, approval)
+    const valid = parseReviewViaStdin(entry, approval)
     assert.equal(valid.status, 0, valid.stderr)
-    assert.equal(valid.stdout, clean.stdout)
+    assert.equal(valid.stdout, installedApproval.stdout)
     const invalid = spawnSync(process.execPath, [...entry, "--parse-review"], { cwd: repo, encoding: "utf8" })
     assert.equal(invalid.status, 1)
     assert.match(invalid.stderr, /^Provide --review-file .*\n$/)
   }
-  assert.equal(clean.status, 0, clean.stderr)
-  assert.match(clean.stdout, /^## Review ledger\n\nNo findings\.\n$/)
-  assert.equal(bodyCheck(clean.stdout).status, 0, bodyCheck(clean.stdout).stdout)
-  const found = parseSubprocess(
+  assert.equal(installedApproval.status, 0, installedApproval.stderr)
+  assert.match(installedApproval.stdout, /^## Review ledger\n\nNo findings\.\n$/)
+  assert.equal(bodyCheck(installedApproval.stdout).status, 0, bodyCheck(installedApproval.stdout).stdout)
+  const found = parseReviewViaStdin(
     [script, "ship", "review"],
     "S1 [should] src/app.py:12, claim a | b, fix, repro: pytest -k x -> fail\nVERDICT: CHANGES\n",
     "--decision",
@@ -491,7 +486,6 @@ try {
     "--decision",
     "S1=Accepted",
   )
-  // A wrong directory or an out-of-repo path that shares a changed file's name is not that file.
   refuse("S1 [should] wrong/dir/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/)
   refuse("S1 [should] /etc/app.py:10, claim, repro: pytest\nVERDICT: CHANGES\n", /not a changed file/)
   refuse("D1 [should] src/gone.py:50, claim, repro: pytest\nVERDICT: CHANGES\n", /not within/)
@@ -515,7 +509,6 @@ try {
     "--decision",
     "S1=Declined",
   )
-  // A deleted file is grounded in its old lines, not the first few.
   assert.equal(
     parse(
       "D1 [should] src/gone.py:25, claim, repro: pytest\nVERDICT: CHANGES\n",
@@ -523,13 +516,13 @@ try {
       "D1=Accepted:fixed",
     ).status,
     0,
+    "findings on deleted files use the original line range",
   )
-  // Quoted examples in code fences are not verdicts or findings.
-  const fenced = parse(
+  const approvalWithFencedExamples = parse(
     "Format:\n```\nS9 [nit] src/app.py:12, style\nVERDICT: CHANGES\n```\n~~~\nVERDICT: CHANGES\n~~~\nVERDICT: APPROVE\n",
   )
-  assert.equal(fenced.status, 0, fenced.stderr)
-  assert.match(fenced.stdout, /No findings\./)
+  assert.equal(approvalWithFencedExamples.status, 0, approvalWithFencedExamples.stderr)
+  assert.match(approvalWithFencedExamples.stdout, /No findings\./)
   console.log(
     "ok: isolated installs, review contracts, multi-family reviewers, scoped cache, untracked files, stale proof and review ledger parsing",
   )

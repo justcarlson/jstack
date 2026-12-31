@@ -74,6 +74,10 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
       if (action === "mutate") set("mutation")
       return import("../src/commands/proof-pack.mts")
     }
+    if (action === "prose") {
+      const { runProse } = await import("../src/prose.mts")
+      return run(runProse)
+    }
     if (action === "test-budget") return import("../scripts/test-budget.mts")
     if (action === "spec") {
       if (argv[0] === "check-report" && !argv.includes("--strict-liveness"))

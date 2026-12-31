@@ -42,8 +42,7 @@ export function repo(d: string) {
   git(d, "commit", "-m", "initial")
 }
 
-// Stop the child at the last publication syscall, after all staging writes.
-export function interruptPublish(d: string, destination: string) {
+export function interruptAtRename(d: string, destination: string) {
   const file = d + "/fault.mjs"
   atomic(
     file,

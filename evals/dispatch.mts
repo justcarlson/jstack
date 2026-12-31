@@ -57,8 +57,7 @@ function toolName({ name, args }: typeof toolCall.Type) {
   return target.replace(/^mcp(?:_t3-code_|__t3-code__)/, "")
 }
 
-// One sanitized JSONL stream per session. Only adjacent results can belong to the pair.
-export function evaluate(sessions: Iterable<string>) {
+export function evaluate(sessionStreams: Iterable<string>) {
   const counts = {
     provider400: 0,
     providerOther: 0,
@@ -69,7 +68,7 @@ export function evaluate(sessions: Iterable<string>) {
     pairs: 0,
     crossed: 0,
   }
-  for (const session of sessions) {
+  for (const session of sessionStreams) {
     const steps: (typeof row.Type)[] = []
     for (const line of session.split("\n")) {
       if (!line.trim()) continue
@@ -125,7 +124,7 @@ export function evaluate(sessions: Iterable<string>) {
         if (args.some((arg) => arg.name === "t3_thread_group")) counts.incomplete++
         continue
       }
-      const results = [1, 2].map((offset) => {
+      const adjacentResults = [1, 2].map((offset) => {
         const result = steps[i + offset]
         if (result?.type !== "GENERIC" || result.step_index !== step.step_index + offset) return "missing"
         if (result.status === "ERROR") return "rejected"
@@ -135,8 +134,8 @@ export function evaluate(sessions: Iterable<string>) {
         sequences.add(value.value.sequence)
         return "receipt"
       })
-      if (results.includes("rejected")) continue
-      if (results.includes("missing")) counts.incomplete++
+      if (adjacentResults.includes("rejected")) continue
+      if (adjacentResults.includes("missing")) counts.incomplete++
       else {
         counts.pairs++
         if (phase === "start") phase = "paired"
