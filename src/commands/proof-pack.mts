@@ -42,7 +42,15 @@ type Log = {
   needs_git?: boolean
   test_error?: string | undefined
 }
-type Step = Item & Log & { level: string; label: string; allow_empty: boolean; expect_fail: boolean }
+type Step = Item &
+  Log & {
+    level: string
+    label: string
+    executed?: number | undefined
+    allow_empty: boolean
+    test_justification?: string
+    expect_fail: boolean
+  }
 type Replay = Item & Log & { label: string; commit: string; overlays: Record<string, string>; kind: "replay" }
 type Mutation = Item & {
   label: string
@@ -96,6 +104,7 @@ type Packet = {
   replays: Replay[]
   mutations: Mutation[]
   seq?: number
+  allow_empty?: boolean
   test_justification: string
   guard: boolean
   review_growth_justification?: string
@@ -212,7 +221,7 @@ function main() {
     return src
   }
   const argv = a.tail.length ? a.tail : a.pos.slice(1)
-  function capture(cwd: string, phase = "") {
+  function capture(cwd: string, phase = "", allowEmpty = false) {
     ensure(argv.length || a.has("mutation-runner"), "expected -- COMMAND", 2)
     const started = now(),
       start = performance.now(),
@@ -236,6 +245,7 @@ function main() {
                 : r.stdout,
               a.get("report-format", a.get("test-format")) || undefined,
               !!report || a.has("require-tests"),
+              allowEmpty,
             ),
           }))
         : {}
@@ -310,14 +320,17 @@ function main() {
       const release = attempt(() => acquire(lock("label-" + sha(kind + label)), 0))
       ensure(release, "another " + kind + " with label " + label + " is already in progress", 2)
       return using(() => {
-        const generation = packet(() => {
+        const { generation, allow_empty } = packet(() => {
           const data = readPacket()
           save(data)
-          return data.generation
+          return {
+            generation: data.generation,
+            allow_empty: data.allow_empty === true || a.has("allow-empty"),
+          }
         })
         const head_sha = head(),
           tree_hash = tree(),
-          rec = kind === "run" ? capture(cwd) : replay(commit, overlays)
+          rec = kind === "run" ? capture(cwd, "", allow_empty) : replay(commit, overlays)
         const moved = head_sha !== head() || tree_hash !== tree()
         if (moved) rec.test_error = "HEAD or tracked tree changed during execution"
         return packet(() => {
@@ -333,7 +346,10 @@ function main() {
               head_sha,
               tree_hash,
               level,
-              allow_empty: a.has("allow-empty"),
+              allow_empty,
+              ...(a.has("test-justification")
+                ? { test_justification: redact(a.get("test-justification")) }
+                : {}),
               expect_fail,
             })
             if (!expect_fail && head_sha) data.head_sha = head_sha
@@ -413,7 +429,9 @@ function main() {
       warnings: string[] = [],
       rows: string[] = [],
       notes: string[] = []
-    let reached = -1
+    let reached = -1,
+      executed = 0,
+      exception = ""
     const cell = (s: string) =>
       s
         .replaceAll("|", "\\|")
@@ -447,10 +465,20 @@ function main() {
           errors.push(title + ": expected a failure but exit was " + x.exit_code)
       } else if (x.exit_code !== 0) errors.push(title + " exited " + x.exit_code)
       if (!validLog(x.log, x.log_sha256)) errors.push(title + ": log hash mismatch or log is missing")
-      if (!x.output_bytes && !x.allow_empty) errors.push(title + ": empty output")
+      const count = x.executed ?? 0
+      if (!Number.isSafeInteger(count) || count < 0) errors.push(title + ": invalid executed test count")
+      if (!x.output_bytes && !x.allow_empty && !count) errors.push(title + ": empty output")
+      const justification =
+        x.allow_empty === true ? (x.test_justification ?? data.test_justification)?.trim() : ""
+      if (x.executed === 0 && !justification)
+        errors.push(title + ": empty test report needs --test-justification")
       if (n === errors.length && !older) {
         reached = Math.max(reached, levels.indexOf(x.level))
-        if (!x.expect_fail) passing.add(json(x.argv))
+        if (!x.expect_fail) {
+          passing.add(json(x.argv))
+          executed += count
+          exception ||= justification
+        }
       }
       row(
         x,
@@ -574,6 +602,14 @@ function main() {
       note("Review growth justification", data.review_growth_justification || "")
     }
     const got = levels[reached] || "none"
+    if (required !== "L0" || data.required_level !== "L0" || reached > 0) {
+      if (executed) note("Executed tests", String(executed))
+      else if (exception) note("Zero tests allowed", cell(exception))
+      else
+        errors.push(
+          "zero executed tests: record a test report or run with --allow-empty and --test-justification",
+        )
+    }
     if (!levels.includes(required) || reached < levels.indexOf(required))
       errors.push("level " + required + " required, reached " + got)
     if (current !== head() || tree !== treeHash(repo))
@@ -645,7 +681,17 @@ function main() {
         "empty packet accepted",
       )
       ensure(
-        !call("run", "--level", "L2", "--", process.execPath, "-p", "42").status && !call("verify").status,
+        !call("run", "--level", "L2", "--", process.execPath, "-p", "42").status && !!call("verify").status,
+        "zero-work packet accepted",
+      )
+      ensure(
+        !call(
+          "run",
+          "--",
+          process.execPath,
+          "-e",
+          'require("node:test")("sum",()=>require("node:assert").equal(1+1,2))',
+        ).status && !call("verify").status,
         "fresh packet failed",
       )
       ensure(
@@ -685,6 +731,7 @@ function main() {
         mutations: [],
         replays: [],
         guard: a.has("guard"),
+        allow_empty: a.has("allow-empty"),
         test_justification: redact(a.get("test-justification")),
       })
       console.log("packet started:", file, level, visibility)

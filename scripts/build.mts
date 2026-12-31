@@ -65,7 +65,8 @@ for (const input of inputs) {
       assert(!packages.has(pkg), "guard imports " + pkg)
   assert.equal(packages.has("acorn"), input === "bin/jstack-guard.mts", "Acorn belongs only in the guard")
   for (const name of [...packages].sort()) {
-    const license = readFileSync(join("node_modules", name, "LICENSE"), "utf8").trimEnd()
+    const path = join("node_modules", name, "LICENSE")
+    const license = readFileSync(existsSync(path) ? path : path + ".md", "utf8").trimEnd()
     assert(!license.includes("*/"))
     appendFileSync(file, "\n/*! " + name + "\n" + license + "\n*/\n")
   }

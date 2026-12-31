@@ -19,11 +19,9 @@ import { defaults, profiles } from "../src/wave-policy.mts"
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
 const when = "2026-12-27T19:24:54Z"
-const admission = (
-  "admit --state=ledger --now=" +
-  when +
-  " --coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m"
-).split(" ")
+const ledger = ["--state=ledger", "--now=" + when]
+const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
+const admission = ["admit", ...ledger, ...task]
 const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
   json({
     id,
@@ -54,56 +52,60 @@ it("metered anomaly profiles fund full concurrency under cache-aware reserves", 
 test("twin wave rounds reserves, enforces pace tiers, and caps metered writers via profiles", (d) => {
   atomic(d + "/policy", json({ metered: { run_cap_usd: "0.50" } }))
   const call = (...a: string[]) => cli(d, waveSource, a)
-  const run = (extra: string) => call(...admission, ...extra.split(" "))
+  const run = (extra: string, file = "snapshot") =>
+    call(...admission, "--pool=metered", "--metered-snapshot=" + file, ...extra.split(" "))
   const admit = (k: string, amt: string) =>
-    run(
-      `--policy=policy --pool=metered --metered-snapshot=snapshot --cold-reserve-usd=${amt} --idempotency-key=${k}`,
-    )
+    run(`--policy=policy --cold-reserve-usd=${amt} --idempotency-key=${k}`)
   const snap = { observed_at: when, remaining_usd: "100", cycle_reset: "2026-12-28T19:24:54Z" }
-  atomic(d + "/snapshot", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 50 }))
+  for (const [file, net_spent_pct] of Object.entries({ snapshot: 50, yellow: 55, red: 55.00001 }))
+    atomic(d + "/" + file, json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct }))
+  const route = (role: string, file: string, ...extra: string[]) =>
+    parse(ok(call("route", ...ledger, "--role", role, "--snapshot", file, "--run-id=r", ...extra)))
+  expect(route("research", "snapshot")).toMatchObject({ pool: "metered", pace: "green", headroom: 40 })
+  expect(route("perf", "yellow")).toMatchObject({ pool: "metered", pace: "yellow", headroom: 12 })
+  expect(route("coder", "red")).toMatchObject({ pool: "claude", pace: "red", headroom: 2 })
+  expect(route("review", "red", "--deny-claude")).toMatchObject({ pool: "local", headroom: 0 })
+  expect(route("review", "snapshot", "--cold-reserve-usd=2")).toMatchObject({ pool: "claude" })
+  const windows = { "gemini-5h": { usedPercent: 20 }, "gemini-weekly": { usedPercent: 40 } }
+  atomic(d + "/cache", json({ usageLimits: { checkedAt: when, windows } }))
+  expect(route("evolve", "red", "--antigravity-cache=cache")).toMatchObject({ pool: "gemini", headroom: 4 })
+  expect(stat(d + "/ledger")).toBeUndefined()
+  const claude = () => call(...admission, "--pool=claude", "--profile=refutation", "--state=c")
+  const id = parse<{ lease: Doc }>(ok(claude())).lease.lease_id
+  expect(route("review", "red", "--state=c")).toMatchObject({ pool: "claude", headroom: 1 })
+  ok(claude())
+  expect(claude().stdout).toContain("active cap reached")
+  ok(call("close", ...ledger, "--state=c", "--lease-id=" + id, "--error-class=429"))
+  expect(route("review", "red", "--state=c")).toMatchObject({ pool: "local" })
   const first = parse<{ lease: { lease_id: string } }>(ok(admit("a", "0.49999998999")))
   expect(first).toMatchObject({
     pace_tier: "green",
     seat_cap: 40,
     lease: { cold_reserve_micro_cents: 49999999 },
   })
-  expect(parse(ok(admit("a", "0.49999998999")))).toMatchObject({
-    idempotent_replay: true,
-    lease: first.lease,
-  })
+  const replay = parse(ok(admit("a", "0.49999998999")))
+  expect(replay).toMatchObject({ idempotent_replay: true, lease: first.lease })
   expect(admit("a", "0.01").status).toBe(2)
   ok(admit("b", "0.00000001"))
   expect(admit("c", "0.000000001").status).toBe(3)
-  const close =
-    `close --state=ledger --now=${when} --lease-id=${first.lease.lease_id} --status=timeout --measured-usd=0.001 --error-class=429`.split(
-      " ",
-    )
+  const timeout = ["--status=timeout", "--measured-usd=0.001", "--error-class=429"]
+  const close = ["close", ...ledger, "--lease-id", first.lease.lease_id, ...timeout]
   expect(parse(ok(call(...close)))).toMatchObject({ retained_cold_ceiling: true, circuit_open: true })
   expect(parse(ok(call(...close)))).toMatchObject({ already_closed: true })
-  expect(parse(ok(call("status", "--state=ledger", "--now=" + when)))).toMatchObject({
-    metered_24h_committed_usd: "0.50000000",
-  })
+  const status = (file: string) => parse(ok(call("status", ...ledger, "--state", file)))
+  expect(status("ledger")).toMatchObject({ metered_24h_committed_usd: "0.50000000" })
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
-  atomic(d + "/yellow", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 52.5 }))
-  atomic(d + "/red", json({ ...snap, elapsed_cycle_pct: 50, net_spent_pct: 56 }))
+  expect(route("research", "snapshot")).toMatchObject({ pool: "local" })
   atomic(d + "/high", json({ max_live_writers: 16 }))
-  expect(
-    parse(ok(run("--state=scout --profile=epic-scout --pool=metered --metered-snapshot=snapshot"))),
-  ).toMatchObject({
+  expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject({
     pace_tier: "green",
     seat_cap: 40,
     lease: { max_requests: 24, cold_reserve_micro_cents: 5754000 },
   })
-  expect(
-    parse(
-      run("--state=writers --kind=writer --isolation=worktree --pool=metered --metered-snapshot=snapshot")
-        .stdout,
-    ),
-  ).toMatchObject({ ok: false, reason: "metered writers require a profile" })
+  const bare = run("--state=writers --kind=writer --isolation=worktree")
+  expect(parse(bare.stdout)).toMatchObject({ ok: false, reason: "metered writers require a profile" })
   const writer = (i: number, file = "snapshot") =>
-    run(
-      `--state=writers --policy=high --profile=epic-code --pool=metered --metered-snapshot=${file} --task-id=t${i}`,
-    )
+    run(`--state=writers --policy=high --profile=epic-code --task-id=t${i}`, file)
   expect(parse(ok(writer(0, "yellow")))).toMatchObject({
     pace_tier: "yellow",
     seat_cap: 12,
@@ -112,24 +114,21 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(parse(writer(99, "red").stdout)).toMatchObject({ ok: false, reason: "pace above yellow limit" })
   for (let i = 1; i < 12; i++) ok(writer(i))
   expect(parse(writer(12).stdout)).toMatchObject({ ok: false, reason: "max_live_writers reached" })
-  expect(parse(ok(call("status", "--state=writers", "--now=" + when)))).toMatchObject({
-    metered_24h_committed_usd: "1.12824000",
-  })
+  expect(status("writers")).toMatchObject({ metered_24h_committed_usd: "1.12824000" })
+  expect(route("coder", "snapshot", "--state=writers")).toMatchObject({ pool: "local" })
 })
 test("wave admit binds optional conversation_id from env or flag without altering default leases", (d) => {
-  const base = [...admission, "--pool=claude", "--allow-claude"]
+  const base = [...admission, "--pool=claude"]
   const run = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
     cli(d, waveSource, [...base, "--state=" + s, ...extra], "", vars)
   const lease = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
     parse<{ lease: Doc }>(ok(run(s, extra, vars))).lease
+  expect(run("s1", ["--deny-claude"]).status).toBe(3)
   expect("conversation_id" in lease("s1", ["--idempotency-key=k1"])).toBe(false)
-  expect(lease("s2", ["--idempotency-key=k2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
-    "c1",
-  )
+  const conversation = { ANTIGRAVITY_CONVERSATION_ID: "c1" }
+  expect(lease("s2", ["--idempotency-key=k2"], conversation).conversation_id).toBe("c1")
   expect(run("s2", ["--idempotency-key=k2", "--conversation-id=c2"]).status).toBe(2)
-  expect(lease("s3", ["--conversation-id=c2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
-    "c2",
-  )
+  expect(lease("s3", ["--conversation-id=c2"], conversation).conversation_id).toBe("c2")
 })
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
@@ -178,12 +177,13 @@ it(
       expect(result.status).toBe(code)
       return parse<Doc>(result.stdout)
     }
-    const probe = ["snapshot", "--now", when, "--state", "ledger"],
+    const probe = ["snapshot", ...ledger],
       admit = [...admission, "--pool", "metered"]
     const denied = async (reason: string) => {
       for (const cmd of [probe, admit]) expect(await call(cmd)).toMatchObject({ ok: false, reason })
     }
     expect(await call(probe, 0)).toEqual({ ok: true, source: "live", ...snap })
+    expect(await call(["route", ...ledger, "--role=review"], 0)).toMatchObject({ pool: "metered" })
     expect(stat(d + "/ledger")).toBeUndefined()
     expect(await call(admit, 0)).toMatchObject({
       ok: true,
@@ -516,10 +516,9 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   const ticket = d + "/ticket"
   const goals = d + "/.jstack/goals.json"
   atomic(goals, json({ core_solo: ["**/auth.ts"] }))
-  const writer = [...admission, "--profile=epic-code", "--pool=claude", "--allow-claude"]
-  atomic(d + "/policy", json({ claude: { max_active: 2 } }))
+  const writer = [...admission, "--profile=epic-code", "--pool=claude"]
   const claim = (glob: string, state = "writers") =>
-    cli(d, wave, [...writer, "--policy=policy", "--state", state, "--glob", glob])
+    cli(d, wave, [...writer, "--state", state, "--glob", glob])
   ok(claim("docs/readme.md"))
   ok(claim("tests/ui.test.ts"))
   for (const path of ["src/auth.ts", "src/**"]) expect(claim(path).stdout).toContain("requires exclusive")
@@ -570,11 +569,7 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
     ok: false,
   })
   manifest(["sh", "-c", 'sed -i \'s/"fenced": false/"fenced": true/\' "$1"', "gate", d + "/ledger"])
-  const late = cli(d, waveSource, [
-    "gate",
-    ...flags,
-    ...`--candidate=a --lease-file=${ticket} --state=ledger --now=${when}`.split(" "),
-  ])
+  const late = cli(d, waveSource, ["gate", ...flags, ...ledger, "--candidate=a", "--lease-file", ticket])
   expect(late.stdout).toContain("lease not active in state ledger")
 })
 test("twin proof binds dirty inputs and rejects zero tests and invalid mutants", (d) => {
@@ -583,6 +578,8 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   ok(proof("init", "--task", "sample", "--level", "L1", "--visibility", "public"))
   expect(proof("run", "--label", "check", "--", "node", "--test").status).toBe(1)
   expect(proof("verify").status).toBe(1)
+  atomic(d + "/empty.test.js", 'import "node:test"')
+  expect(proof("run", "--label=check", "--", "node", "--test").status).toBe(1)
   ok(proof("run", "--label", "check", "--", "echo", "passed"))
   const file = d + "/app.mts",
     before = read(file)
@@ -606,32 +603,37 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   expect(read(file)).toBe(before)
 })
 it("complete runner reports count real executions and reject truncation", () => {
-  const reports = [
-    "TAP version 13\nok 1 - live\n1..1",
-    '<testsuite tests="1"><testcase/></testsuite>',
+  const reports = (skip: boolean) => [
+    `TAP version 13\nok 1 - live${skip ? " # SKIP" : ""}\n1..1`,
+    `<testsuite tests="1"><testcase>${skip ? "<skipped/>" : ""}</testcase></testsuite>`,
     json({
       success: true,
       numFailedTests: 0,
-      numPassedTests: 1,
+      numPassedTests: skip ? 0 : 1,
       numTotalTests: 1,
       numTotalTestSuites: 1,
-      testResults: [{ assertionResults: [{ status: "passed" }] }],
+      testResults: [{ assertionResults: [{ status: skip ? "skipped" : "passed" }] }],
     }),
-    ["start", "run", "pass", "pass"]
+    ["start", "run", skip ? "skip" : "pass", "pass"]
       .map((Action, i) =>
         JSON.stringify({ Action, Package: "pkg", Test: i === 1 || i === 2 ? "case" : undefined }),
       )
       .join("\n"),
-    ["suite", "test", "test", "suite"]
-      .map((type, i) => JSON.stringify({ type, name: "a", event: i < 2 ? "started" : "ok" }))
+    ["started", "started", skip ? "ignored" : "ok", "ok"]
+      .map((event, i) => JSON.stringify({ type: i === 1 || i === 2 ? "test" : "suite", name: "a", event }))
       .join("\n"),
   ]
-  for (const report of reports) {
+  for (const report of reports(false)) {
     expect(executed(report)).toBe(1)
     expect(() => executed(report.trim().slice(0, -2))).toThrow()
   }
   for (const report of [
+    ...reports(true),
+    "",
+    "1..0",
     "# tests 0",
+    "TAP version 13\n# Subtest: suite\n    ok 1 # SKIP\n    1..1\nok 1 - suite\n1..1",
+    '<testsuite tests="1" skipped="1"><testcase/></testsuite>',
     '<testsuites><testsuite tests="2"><testcase/></testsuite></testsuites>',
     "ok 1 # SKIP\n1..1",
     "<testsuite><testcase><skipped/></testcase></testsuite>",

@@ -7,7 +7,30 @@ const script = "bin/jstack.mjs gate proof",
   packet = "/.proof/pack.json"
 const proof = (d: string, ...args: string[]) => cli(d, script, args)
 const init = ["init", "--task", "prove change", "--level", "L1", "--visibility", "public"]
-const run = ["run", "--label", "tests", "--", "echo", "passed"]
+const run = [
+  "run",
+  "--",
+  "node",
+  "-e",
+  'require("node:test")("fixture",()=>require("node:fs").statSync("app.mts"))',
+]
+test("twin proof rejects green zero-work packets and counts only the latest run per label", (d) => {
+  repo(d)
+  const p = (...args: string[]) => cli(d, "bin/jstack.mts gate proof", args)
+  ok(p(...init))
+  const check = (...flags: string[]) => p("run", "--label=case", ...flags, "--", "echo", "1..0")
+  ok(check())
+  expect(p("verify").stderr).toContain("zero executed tests")
+  ok(p("run", "--label=case", "--", "echo", "ok 1 # SKIP\n1..1"))
+  expect(p("verify").status).toBe(1)
+  ok(p("run", "--label=case", ...run.slice(1)))
+  ok(p("run", "--level=L2", "--", "echo", "smoke"))
+  ok(p("verify", "--level=L2"))
+  ok(check("--allow-empty", "--test-justification= "))
+  expect(p("verify", "--level=L0").status).toBe(1)
+  ok(check("--report-format=tap", "--allow-empty", "--test-justification=No applicable tests"))
+  expect(ok(p("verify"))).toContain("No applicable tests")
+})
 test("twin proof-pack rejects stale evidence and revokes the previous verified stamp", (d) => {
   repo(d)
   const pack = (...args: string[]) => cli(d, script.replace(".mjs", ".mts"), args)
@@ -33,6 +56,8 @@ test("verification gates levels, log integrity, empty runs, expected failures, a
   ok(record("--", "true"))
   expect(check().stderr).toContain("empty output")
   ok(record("--allow-empty", "--", "true"))
+  expect(check().status).toBe(1)
+  ok(p(...run))
   ok(check())
   expect(record("--expect-fail", "--", "true").status).toBe(1)
   ok(record("--expect-fail", "--", "sh", "-c", "echo failed; exit 1"))
@@ -64,18 +89,8 @@ test("configured lanes require exhaustive attempts and later blockers supersede 
   )
   ok(p(...init))
   ok(p(...run))
-  const block = [
-    "block",
-    "--surface",
-    "vnc",
-    "--class",
-    "physical",
-    "--human-only",
-    "--reason",
-    "touch required",
-    "--tried",
-    "viewer-a=prompt",
-  ]
+  const block = "block --surface=vnc --class=physical --human-only --tried=viewer-a=prompt".split(" ")
+  block.push("--reason", "touch required")
   expect(p(...block).status).toBe(4)
   ok(p(...block, "--tried", "viewer-b=prompt"))
   expect(p("verify").status).toBe(1)
@@ -93,7 +108,7 @@ test("replays fail on a past commit with a pinned overlay and pass on the curren
   const p = (...args: string[]) => proof(d, ...args)
   atomic(d + "/app.mts", "fixed")
   git(d, "commit", "-am", "fix")
-  atomic(d + "/check.sh", "echo checking\ngrep -q fixed app.mts\n")
+  atomic(d + "/check.sh", "grep fixed app.mts || exit 1\nprintf 'ok 1 - fixed\\n1..1\\n'")
   ok(p(...init, "--guard"))
   expect(p("verify").stderr).toContain("guard:")
   const replay = ["replay", "--commit", "HEAD~1"],
@@ -139,21 +154,7 @@ test("mutation restores original bytes and only passing checks verify", (d) => {
   ok(p(...run))
   const file = d + "/app.mts",
     before = read(file)
-  ok(
-    p(
-      "mutation",
-      "--file",
-      "app.mts",
-      "--find",
-      "true",
-      "--replace",
-      "false",
-      "--",
-      "grep",
-      "true",
-      "app.mts",
-    ),
-  )
+  ok(p("mutation", "--file=app.mts", "--find=true", "--replace=false", "--", "grep", "true", "app.mts"))
   expect(read(file)).toBe(before)
   ok(p("verify"))
   const log = load<{ steps: { log: string }[] }>(d + packet).steps[0]!.log
@@ -253,7 +254,7 @@ test("concurrent proof runs share admission but fence verification and duplicate
  grep 'still in progress' blocked
  if proof run --label slow -- echo duplicate 2>duplicate; then exit 1; fi
  grep 'already in progress' duplicate
- proof run --label other -- echo done
+ proof run --label other -- printf 'ok 1 - concurrent\\n1..1\\n'
  `
   ok(
     proc(["sh", "-ec", script], d, {

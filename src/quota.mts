@@ -1,9 +1,10 @@
 import { Effect, Result } from "effect"
 import { homedir } from "node:os"
 import { ensure, fail, load, record, stat, type Options, type Doc } from "./cli.mts"
-import { defaults } from "./wave-policy.mts"
+import { defaults, profiles, roleProfiles } from "./wave-policy.mts"
 import { day, dec, time, iso, usd, Fraction } from "./money.mts"
-export type Pool = "claude" | "gemini" | "metered"
+export const pools = ["metered", "gemini", "claude"] as const
+export type Pool = (typeof pools)[number]
 export type Lease = Doc & {
   lease_id: string
   status: string
@@ -46,12 +47,12 @@ export function policy(a: Options) {
   if (a.has("policy")) {
     const override = load(a.need("policy"))
     ensure(override && typeof override === "object" && !Array.isArray(override), "invalid policy", 2)
-    for (const pool of ["metered", "gemini", "claude"] as const)
-      Object.assign(p[pool], record(override[pool]))
+    for (const pool of pools) Object.assign(p[pool], record(override[pool]))
     for (const k of ["max_live_total", "max_live_writers"] as const)
       if (k in override) p[k] = Number(override[k])
   }
   if (a.has("allow-claude")) p.claude.supported = true
+  if (a.has("deny-claude")) p.claude.supported = false
   p.metered.uncertainty_usd = a.get("uncertainty-usd", p.metered.uncertainty_usd)
   ensure(dec(p.metered.uncertainty_usd).n >= 0n, "invalid uncertainty", 2)
   return p
@@ -118,7 +119,8 @@ export function totals(s: State, now: bigint, run: string, observed = now) {
   return { daily, runTotal, open, deduct }
 }
 function pace(s: Doc, now: bigint, reset: bigint, balance: Fraction, c: Config["metered"]) {
-  const stop = (pace_tier: string) => ({ seat_cap: 0, pace: "indeterminate", pace_tier })
+  const stop = (reason: string) =>
+    ({ seat_cap: 0, pace: "indeterminate", pace_tier: "unknown", reason }) as const
   if (s.banked_or_topup) return stop("banked or top-up window has indeterminate pace")
   let elapsed = s.elapsed_cycle_pct == null ? undefined : dec(s.elapsed_cycle_pct)
   if (s.cycle_start != null) {
@@ -141,8 +143,9 @@ function pace(s: Doc, now: bigint, reset: bigint, balance: Fraction, c: Config["
   return {
     seat_cap: green ? c.green_seats : yellow ? c.yellow_seats : 0,
     pace: (Number(rate.n) / Number(rate.d)).toFixed(4),
-    pace_tier: green ? "green" : yellow ? "yellow" : "pace above yellow limit",
-  }
+    pace_tier: green ? "green" : yellow ? "yellow" : "red",
+    reason: green || yellow ? undefined : "pace above yellow limit",
+  } as const
 }
 function checkedSnapshot(input: Snapshot | undefined, c: Config["metered"], now: bigint) {
   ensure(input, "missing metered snapshot")
@@ -171,7 +174,7 @@ function checkedSnapshot(input: Snapshot | undefined, c: Config["metered"], now:
 }
 export function probeSnapshot(input: Snapshot | undefined, c: Config["metered"], now: bigint) {
   const { source, snap, observed, reset, tier } = checkedSnapshot(input, c, now)
-  ensure(tier.seat_cap > 0, tier.pace_tier)
+  ensure(tier.seat_cap > 0, tier.reason ?? "no metered seats")
   return {
     ok: true,
     source,
@@ -182,7 +185,34 @@ export function probeSnapshot(input: Snapshot | undefined, c: Config["metered"],
     cycle_allocation_usd: snap.cycle_allocation_usd ?? null,
     remaining_usd: snap.remaining_usd,
     pending_debits_usd: snap.pending_debits_usd ?? 0,
+    elapsed_cycle_pct: snap.elapsed_cycle_pct,
+    net_spent_pct: snap.net_spent_pct,
+    key_unreserved_usd: snap.key_unreserved_usd,
   }
+}
+type Availability = {
+  headroom: number
+  reason?: string | undefined
+  pace_tier?: ReturnType<typeof pace>["pace_tier"]
+}
+export type Role = keyof typeof roleProfiles
+export function routeIdlePool(snapshot: Partial<Record<Pool, Availability>>, role: Role) {
+  const profile = profiles[roleProfiles[role]]
+  const pace = snapshot.metered?.pace_tier ?? "unknown"
+  let pool: Pool | "local" = "local",
+    headroom = 0
+  // Stable pool order breaks ties. Red and indeterminate pace close only metered seats.
+  for (const candidate of pools) {
+    if (!profile.allowed_pools.includes(candidate)) continue
+    const quota = snapshot[candidate]
+    if (candidate === "metered" && pace !== "green" && pace !== "yellow") continue
+    if (quota && !quota.reason && Number.isSafeInteger(quota.headroom) && quota.headroom > headroom) {
+      pool = candidate
+      headroom = quota.headroom
+    }
+  }
+  const reason = pool === "local" ? "no safe seats for " + role : "most available seats for " + role
+  return { pool, reason, headroom, pace }
 }
 export function quota(
   a: Options,
@@ -193,30 +223,35 @@ export function quota(
   active: number,
   cold: bigint,
   input?: Snapshot,
-): Doc {
+  gemini?: Doc,
+): Doc & Availability {
   const b = s.breakers[pool],
-    run = a.need("run-id")
-  if (b.circuit_open) return { reason: "circuit open (" + pool + "): " + b.circuit_reason }
+    run = a.get("run-id")
+  if (b.circuit_open) return { headroom: 0, reason: "circuit open (" + pool + "): " + b.circuit_reason }
   if (pool === "claude") {
     const c = p.claude,
       run_starts = s.claude_starts.filter((x) => x.run_id === run).length,
       day_starts = s.claude_starts.filter((x) => time(x.started_at) > now - day).length
-    const reason = !c.supported
-      ? "claude quota cache unsupported"
-      : active >= c.max_active
-        ? "claude active cap reached"
-        : run_starts >= c.max_per_run
-          ? "claude per-run cap reached"
-          : day_starts >= c.max_starts_24h
-            ? "claude 24h start cap reached"
-            : undefined
-    return { active_claude: active, run_starts, day_starts, reason }
+    const reason =
+      c.supported !== true
+        ? "claude disabled by policy"
+        : active >= c.max_active
+          ? "claude active cap reached"
+          : run_starts >= c.max_per_run
+            ? "claude per-run cap reached"
+            : day_starts >= c.max_starts_24h
+              ? "claude 24h start cap reached"
+              : undefined
+    const headroom = reason
+      ? 0
+      : Math.min(c.max_active - active, c.max_per_run - run_starts, c.max_starts_24h - day_starts)
+    return { active_claude: active, run_starts, day_starts, headroom, reason }
   }
   if (pool === "gemini") {
     const c = p.gemini,
       file = a.get("antigravity-cache", c.cache_path.replace(/^~\//, homedir() + "/"))
-    ensure(stat(file)?.isFile(), "missing antigravity cache")
-    const l = record(load(file).usageLimits)
+    ensure(gemini || stat(file)?.isFile(), "missing antigravity cache")
+    const l = record((gemini ?? load<Doc>(file)).usageLimits)
     ensure(!l.overagesEnabled && !l.overages_enabled, "overages enabled")
     const age = now - time(l.checkedAt)
     ensure(age >= -5000000n && age <= BigInt(c.max_age_seconds) * 1000000n, "antigravity cache stale")
@@ -243,6 +278,7 @@ export function quota(
       used_weekly_pct: week,
       seat_cap,
       active_gemini: active,
+      headroom: Math.max(0, seat_cap - active),
       reason: !seat_cap
         ? "gemini quota threshold reached"
         : active >= seat_cap
@@ -264,17 +300,19 @@ export function quota(
   const { runTotal, daily, open, deduct } = totals(s, now, run, observed)
   const limits = [dec(c.run_cap_usd).ceil() - runTotal, cap - daily, balance.floor(100000000n) - deduct]
   if (key) limits.push(key.floor(100000000n) - deduct)
+  const funded = limits.reduce((x, y) => (x < y ? x : y)) / cold
   const reason =
     tier.seat_cap <= 0
-      ? tier.pace_tier
+      ? (tier.reason ?? "no metered seats")
       : active >= tier.seat_cap
         ? "metered seat cap reached"
-        : limits.some((limit) => cold > limit)
+        : funded < 1n
           ? "cold reserve exceeds remaining run, daily, key, or account budget"
           : undefined
   return {
     ...tier,
     active_metered: active,
+    headroom: reason ? 0 : Math.min(tier.seat_cap - active, Number(funded)),
     b24_usd: usd(cap).slice(0, -6),
     run_committed_usd: usd(runTotal),
     day_committed_usd: usd(daily),

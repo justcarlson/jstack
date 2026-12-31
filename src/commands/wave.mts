@@ -13,6 +13,7 @@ import {
   load,
   output,
   parse,
+  record,
   stat,
   str,
   temporary,
@@ -20,14 +21,17 @@ import {
   type Doc,
 } from "../cli.mts"
 import { locked } from "../lock.mts"
-import { profiles, trip } from "../wave-policy.mts"
+import { profiles, roleProfiles, trip } from "../wave-policy.mts"
 import { amount, day, dec, time, iso, usd } from "../money.mts"
 import {
   policy,
+  pools,
   probeSnapshot,
   quota,
   reserve,
   resolveSnapshot,
+  routeIdlePool,
+  type Role,
   totals,
   type Snapshot,
   type State,
@@ -35,7 +39,6 @@ import {
   type Lease,
 } from "../quota.mts"
 import { gate } from "../gate.mts"
-const pools: Pool[] = ["metered", "gemini", "claude"]
 const stateSchema = "jstack.wave-state/1"
 const breaker = () => ({
   circuit_open: false,
@@ -53,6 +56,65 @@ const fresh = (): State => ({
 })
 type Reply = { ok: boolean; code?: number; lease?: Lease } & Doc
 type Action = { _tag: "Status" } | { _tag: "Close" } | { _tag: "Admit" }
+function scope(a: Options, kind: string) {
+  const goals = join(a.get("repo", "."), ".jstack/goals.json")
+  const solo = stat(goals) ? (load(goals).core_solo ?? []) : []
+  ensure(Array.isArray(solo) && solo.every((p) => typeof p === "string" && p), "invalid core_solo")
+  const paths = [...a.all("path"), ...a.all("glob")].map(normalizeGlob)
+  const core_solo =
+    kind === "writer" &&
+    solo
+      .map(normalizeGlob)
+      .some((pattern) => !paths.length || paths.some((path) => intersectGlobs(path, pattern)))
+  return { paths, core_solo }
+}
+function capacity(
+  p: ReturnType<typeof policy>,
+  active: Lease[],
+  kind: string,
+  solo: boolean,
+  preset?: (typeof profiles)[keyof typeof profiles],
+) {
+  const total = p.max_live_total - active.length
+  if (total <= 0) return { seats: 0, reason: "max_live_total reached" }
+  if (kind !== "writer") return { seats: total }
+  const writers = active.filter((l) => l.kind === "writer")
+  if (writers.some((l) => solo || l.core_solo))
+    return { seats: 0, reason: "core_solo writer requires exclusive admission" }
+  const cap = Math.min(p.max_live_writers, preset && "max_writers" in preset ? preset.max_writers : Infinity)
+  if (writers.length >= cap) return { seats: 0, reason: "max_live_writers reached" }
+  return { seats: Math.min(total, cap - writers.length, solo ? 1 : Infinity) }
+}
+function route(a: Options, state: State, now: bigint, input?: Snapshot): Reply {
+  const role = a.need("role") as Role
+  const preset = profiles[roleProfiles[role]],
+    p = policy(a)
+  const active = Object.values(state.leases).filter((l) => l.status === "active" && time(l.expires_at) > now)
+  const { seats, reason } = capacity(p, active, preset.kind, scope(a, preset.kind).core_solo, preset)
+  const offline = a.has("snapshot") ? load<Doc>(a.need("snapshot")) : undefined
+  ensure(
+    !a.has("snapshot") || (offline && typeof offline === "object" && !Array.isArray(offline)),
+    "invalid snapshot",
+    2,
+  )
+  const metered = offline
+    ? Result.succeed({ source: "file", snap: record(offline.metered ?? offline) })
+    : input
+  const gemini = offline && !a.has("antigravity-cache") ? record(offline.gemini) : undefined
+  const cold = reserve(a, p.metered, a.num("max-requests", preset.max_requests))
+  const snapshot: Partial<Record<Pool, ReturnType<typeof quota>>> = {}
+  for (const pool of pools) {
+    if (!preset.allowed_pools.includes(pool)) continue
+    const count = active.filter((l) => l.pool === pool).length
+    const result = Result.try(() => quota(a, state, p, pool, now, count, cold, metered, gemini))
+    if (Result.isSuccess(result)) {
+      const detail = result.success
+      snapshot[pool] = { ...detail, headroom: Math.min(seats, detail.headroom) }
+    }
+  }
+  const receipt = routeIdlePool(snapshot, role)
+  return { ok: true, ...receipt, reason: reason ?? receipt.reason }
+}
 function update(a: Options, state: State, now: bigint, action: Action, input?: Snapshot): Reply {
   const stamp = iso(now),
     fenced: string[] = [],
@@ -175,15 +237,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
     const run_id = a.need("run-id"),
       lane = preset?.lane ?? null,
       key = a.get("idempotency-key", a.has("ticket-out") ? "ticket:" + resolve(a.need("ticket-out")) : "")
-    const goals = join(a.get("repo", "."), ".jstack/goals.json")
-    const solo = stat(goals) ? (load(goals).core_solo ?? []) : []
-    ensure(Array.isArray(solo) && solo.every((p) => typeof p === "string" && p), "invalid core_solo")
-    const paths = [...a.all("path"), ...a.all("glob")].map(normalizeGlob)
-    const core_solo =
-      kind === "writer" &&
-      solo
-        .map(normalizeGlob)
-        .some((pattern) => !paths.length || paths.some((path) => intersectGlobs(path, pattern)))
+    const { paths, core_solo } = scope(a, kind)
     const target = { providerInstanceId: a.need("provider"), model: a.need("model"), options }
     const price =
         pool === "metered" || a.has("cold-reserve-usd") ? reserve(a, p.metered, max_requests) : null,
@@ -209,6 +263,8 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       uncertainty_usd: pool === "metered" ? usd(dec(p.metered.uncertainty_usd).ceil()) : null,
       ...(profile ? { profile, lane } : {}),
     }
+    if (pool === "claude" && a.has("deny-claude"))
+      return { ok: false, reason: "claude disabled by policy", pool, fenced }
     const existing = key && Object.hasOwn(state.idempotency, key) && state.idempotency[key]
     if (existing) {
       if (compact(existing.sig) !== compact(sig))
@@ -224,19 +280,12 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       return { ok: true, idempotent_replay: true, fenced, lease }
     }
     const active = leases.filter((x) => x.status === "active")
-    if (active.length >= p.max_live_total) return { ok: false, reason: "max_live_total reached", fenced }
+    const room = capacity(p, active, kind, core_solo, preset)
+    if (room.reason) return { ok: false, reason: room.reason, fenced }
     if (kind === "writer") {
-      if (active.some((l) => l.kind === "writer" && (core_solo || l.core_solo)))
-        return { ok: false, reason: "core_solo writer requires exclusive admission", fenced }
       if (isolation !== "worktree") return { ok: false, reason: "writers require worktree isolation", fenced }
       if (pool === "metered" && !preset)
         return { ok: false, reason: "metered writers require a profile", fenced }
-      const cap = Math.min(
-        p.max_live_writers,
-        preset && "max_writers" in preset ? Number(preset.max_writers) : Infinity,
-      )
-      if (active.filter((x) => x.kind === "writer").length >= cap)
-        return { ok: false, reason: "max_live_writers reached", fenced }
     }
     const verdict = Result.try(() =>
       quota(a, state, p, pool, now, active.filter((x) => x.pool === pool).length, cold, input),
@@ -288,12 +337,17 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
 }
 function options(argv: string[]) {
   const a = args(
-    "state policy profile pool kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
-    "allow-claude disjoint help",
+    "state policy profile pool role snapshot kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
+    "allow-claude deny-claude disjoint help",
     argv,
   )
   for (const key of ["metered-snapshot", "metered-snapshot-url", "metered-auth-file", "rig"])
     if (a.has(key)) a.need(key)
+  if (a.pos[0] === "route" && !a.has("help")) {
+    ensure(Object.hasOwn(roleProfiles, a.need("role")), "invalid --role", 2)
+    if (a.has("snapshot")) a.need("snapshot")
+    if (a.has("run-id")) a.need("run-id")
+  }
   return a
 }
 function execute(a: Options, input?: Snapshot): Reply {
@@ -307,7 +361,10 @@ function execute(a: Options, input?: Snapshot): Reply {
   if (a.has("help"))
     return {
       ok: true,
-      commands: ["profiles", "snapshot", "admit", "close", "status", "gate", "select", "self-test"],
+      ...(cmd === "route"
+        ? { roles: roleProfiles, usage: "wave route --role ROLE [--run-id ID] [--snapshot FILE]" }
+        : {}),
+      commands: ["profiles", "snapshot", "route", "admit", "close", "status", "gate", "select", "self-test"],
     }
   if (cmd === "snapshot") {
     const c = policy(a).metered,
@@ -332,7 +389,6 @@ function execute(a: Options, input?: Snapshot): Reply {
         ...common,
         "--pool",
         "claude",
-        "--allow-claude",
         "--profile",
         "epic-code",
         "--coordinator-id",
@@ -356,7 +412,7 @@ function execute(a: Options, input?: Snapshot): Reply {
       ensure(closed.circuit_open && !main(params).ok, "fencing failed")
       return { ok: true }
     })
-  ensure(cmd === "status" || cmd === "admit" || cmd === "close", "invalid command", 2)
+  ensure(cmd === "status" || cmd === "admit" || cmd === "close" || cmd === "route", "invalid command", 2)
   const reply = locked(statePath + ".lock", () => {
     const state = stat(statePath) ? load<State>(statePath) : fresh()
     ensure(state.schema === stateSchema, "state file has unexpected schema", 2)
@@ -366,6 +422,7 @@ function execute(a: Options, input?: Snapshot): Reply {
       for (const k of Object.keys(breaker()))
         if (k in legacy) Object.assign(state.breakers.metered, { [k]: legacy[k] })
     }
+    if (cmd === "route") return route(a, state, now(), input)
     const ticket = a.has("ticket-out") ? resolve(a.need("ticket-out")) : ""
     ensure(
       !ticket || ![resolve(statePath), resolve(statePath + ".lock")].includes(ticket),
@@ -391,7 +448,10 @@ function execute(a: Options, input?: Snapshot): Reply {
 const command = Effect.gen(function* () {
   const a = yield* Effect.try({ try: () => options(process.argv.slice(2)), catch: describe })
   const cmd = a.pos[0]
-  const metered = cmd === "snapshot" || (cmd === "admit" && a.get("pool") === "metered")
+  const metered =
+    cmd === "snapshot" ||
+    (cmd === "route" && !a.has("snapshot")) ||
+    (cmd === "admit" && a.get("pool") === "metered")
   const input = metered && !a.has("help") ? yield* resolveSnapshot(a) : undefined
   return yield* Effect.try({ try: () => execute(a, input), catch: describe })
 })
