@@ -144,6 +144,7 @@ function glob(p: string) {
 function leaseValid(
   env: NodeJS.ProcessEnv,
   self: string,
+  isAg: boolean,
   agConv: string,
   provider: string,
   model: string,
@@ -184,7 +185,7 @@ function leaseValid(
       Date.parse(str(live.expires_at)) > Date.now()
     )
   }
-  if (!agConv && !self) return false
+  if (isAg ? !agConv : !self) return false
   const file =
     state || join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local/state"), "jstack/wave/state.json")
   const privateFile = (s: fs.Stats) => s.isFile() && s.uid === process.getuid?.() && (s.mode & 0o077) === 0
@@ -199,9 +200,9 @@ function leaseValid(
         Object.values(record(data.leases)).some((v) => {
           if (!valid(v)) return false
           const l = record(v)
-          return agConv
-            ? decoded(l.conversation_id) === agConv || decoded(l.coordinator_id) === agConv
-            : decoded(l.coordinator_id) === self
+          if (!isAg) return decoded(l.coordinator_id) === self
+          const conv = decoded(l.conversation_id)
+          return conv ? conv === agConv : decoded(l.coordinator_id) === agConv
         })
       )
     },
@@ -302,7 +303,8 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
   const workspace = patch ? str(p.workspace_cwd) || str(record(input).workspace_cwd) : ""
   const cwd = str(p.cwd) || workspace || str(array(p.workspacePaths)[0]) || process.cwd()
   const self = decoded(env.T3CODE_THREAD_ID),
-    agConv = decoded(p.conversationId) || decoded(p.conversation_id),
+    isAg = client(p) === "antigravity",
+    agConv = isAg ? decoded(p.conversationId) || decoded(p.conversation_id) : "",
     child = isChild(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
   function tool(id: string, params: unknown): Reason {
@@ -354,7 +356,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         "JSTACK_WAVE_LEASE" in env ||
         env.JSTACK_WAVE_ENFORCE === "1"
       ) {
-        if (!attempt(() => leaseValid(env, self, agConv, provider || driver, model, object(t.options))))
+        if (!attempt(() => leaseValid(env, self, isAg, agConv, provider || driver, model, object(t.options))))
           return LEASE_REASON
       }
     }

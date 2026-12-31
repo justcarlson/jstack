@@ -117,25 +117,19 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   })
 })
 test("wave admit binds optional conversation_id from env or flag without altering default leases", (d) => {
-  const run = (state: string, extra: string[] = [], vars: NodeJS.ProcessEnv = {}) =>
-    cli(
-      d,
-      waveSource,
-      [...admission, "--state=" + state, "--pool=claude", "--allow-claude", ...extra],
-      "",
-      vars,
-    )
-  const plain = parse<{ lease: Doc }>(ok(run("s1", ["--idempotency-key=k1"])))
-  expect("conversation_id" in plain.lease).toBe(false)
-  const fromEnv = parse<{ lease: Doc }>(
-    ok(run("s2", ["--idempotency-key=k2"], { ANTIGRAVITY_CONVERSATION_ID: "conv-env" })),
+  const base = [...admission, "--pool=claude", "--allow-claude"]
+  const run = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
+    cli(d, waveSource, [...base, "--state=" + s, ...extra], "", vars)
+  const lease = (s: string, extra: string[], vars?: NodeJS.ProcessEnv) =>
+    parse<{ lease: Doc }>(ok(run(s, extra, vars))).lease
+  expect("conversation_id" in lease("s1", ["--idempotency-key=k1"])).toBe(false)
+  expect(lease("s2", ["--idempotency-key=k2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
+    "c1",
   )
-  expect(fromEnv.lease.conversation_id).toBe("conv-env")
-  expect(run("s2", ["--idempotency-key=k2", "--conversation-id=conv-other"]).status).toBe(2)
-  const fromFlag = parse<{ lease: Doc }>(
-    ok(run("s3", ["--conversation-id=conv-flag"], { ANTIGRAVITY_CONVERSATION_ID: "conv-env" })),
+  expect(run("s2", ["--idempotency-key=k2", "--conversation-id=c2"]).status).toBe(2)
+  expect(lease("s3", ["--conversation-id=c2"], { ANTIGRAVITY_CONVERSATION_ID: "c1" }).conversation_id).toBe(
+    "c2",
   )
-  expect(fromFlag.lease.conversation_id).toBe("conv-flag")
 })
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
@@ -647,15 +641,13 @@ it("complete runner reports count real executions and reject truncation", () => 
 it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
   const test = (cand: string) =>
     evaluate(
-      args("mode baseline candidate min-delta net-loc max-pairs", "", [
-        "--mode=stochastic",
-        "--baseline=[1,1,1,1,1]",
-        "--candidate",
-        cand,
-        "--min-delta=1",
-        "--net-loc=-1",
-        "--max-pairs=5",
-      ]),
+      args(
+        "mode baseline candidate min-delta net-loc max-pairs",
+        "",
+        `--mode=stochastic --baseline=[1,1,1,1,1] --candidate=${cand} --min-delta=1 --net-loc=-1 --max-pairs=5`.split(
+          " ",
+        ),
+      ),
     )
   expect(test("[0,0,1,1,1]")).toMatchObject({ ok: false })
   expect(test("[1,1,1,1,1]")).toMatchObject({ outcome: "keep_simplicity" })
@@ -684,14 +676,10 @@ test("blind grading excludes incomplete pairs and a guard receipt carries the de
   ok(run("ab-prepare", "--cases", "cases", "--out", "arms"))
   expect(read(d + "/arms")).not.toMatch(/control|variant/)
   const rows = load<{ id: string; pair: string; arm: string }[]>(d + "/key")
-  atomic(
-    d + "/scores",
-    json(
-      rows
-        .filter((r) => r.pair === "one")
-        .map((r) => ({ id: r.id, outcome: r.arm === "variant" ? "pass" : "fail" })),
-    ),
-  )
+  const scored = rows
+    .filter((r) => r.pair === "one")
+    .map((r) => ({ id: r.id, outcome: r.arm === "variant" ? "pass" : "fail" }))
+  atomic(d + "/scores", json(scored))
   for (const action of ["ab-grade", "ablate"])
     expect(parse(ok(run(action, "--results", "scores")))).toMatchObject({
       denominator: 4,
