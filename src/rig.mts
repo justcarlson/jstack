@@ -64,9 +64,19 @@ import { array, attempt, compact, ensure, load, record, sha, str, type Doc } fro
 import { isMeteredSwarmModel } from "./wave-policy.mts"
 export const schema = "jstack.rig/2"
 export const supportedSchemas = ["jstack.rig/1", schema]
-export const isFamily = Schema.is(
-  Schema.Literals(["google", "openai", "xai", "deepseek", "local", "anthropic"]),
-)
+const familyTokens = [
+  ["anthropic", /^(?:claude(?:agent)?\d*|anthropic)$/],
+  ["openai", /^(?:openai|gpt|codex|o[134])$/],
+  ["google", /^(?:google|gemini)$/],
+  ["xai", /^(?:xai|grok)$/],
+  ["deepseek", /^deepseek$/],
+  ["local", /^(?:qwen|local)$/],
+] as const
+export const isFamily = Schema.is(Schema.Literals(familyTokens.map(([family]) => family)))
+export function modelFamily(name: string) {
+  const tokens = name.toLowerCase().split(/[/:._-]/)
+  return familyTokens.find(([, pattern]) => tokens.some((token) => pattern.test(token)))?.[0]
+}
 const aliasRef = Schema.String.check(Schema.isStartingWith("@"))
 const aliasRefs = (max: number) =>
   Schema.optionalKey(Schema.Array(aliasRef).check(Schema.isBetweenLength(1, max)))
@@ -189,14 +199,12 @@ export function validate(rig: Doc) {
     } else {
       check(label + ".provider", v.provider)
       check(label + ".model", v.model)
-      if (
-        rig.schema === schema &&
-        [v.provider, v.model, ...array(v.providers)].some((v) =>
-          /(?:^|\/)(?:claude(?:agent)?|anthropic)(?:$|[-/.])/i.test(str(v)),
-        )
-      )
-        problem(label + ".family")
     }
+    if (
+      rig.schema === schema &&
+      [v.provider, v.model, ...array(v.providers)].some((value) => modelFamily(str(value)) === "anthropic")
+    )
+      problem(label + ".family")
     if ("variant" in v) check(label + ".variant", v.variant)
     if ("providers" in v) {
       const providers = array(v.providers)

@@ -19,8 +19,7 @@ import { defaults, profiles } from "../src/wave-policy.mts"
 import waveFixture from "./fixtures/wave.json" with { type: "json" }
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
-const when = "2026-12-27T19:24:54Z"
-const ledger = ["--state=ledger", "--now=" + when]
+const ledger = ["--state=ledger", "--now=" + waveFixture.snapshot.observed_at]
 const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
 const admission = ["admit", ...ledger, ...task]
 const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
@@ -52,6 +51,7 @@ test("twin wave routes by skill and enforces live quota, pace and writer limits"
     atomic(d + "/" + file, json({ ...waveFixture.snapshot, net_spent_pct }))
   atomic(d + "/cache", json(waveFixture.cache))
   atomic(d + "/rig", read(root + "/rig.example.json"))
+  atomic(d + "/families", json(waveFixture.families))
   atomic(d + "/c", json(waveFixture.legacy))
   const plan = ["route", ...ledger, "--role=coder", "--snapshot=red", "--run-id=r"]
   const route = (...flags: string[]) => parse(ok(call(...plan, "--rig=rig", ...flags)))
@@ -166,7 +166,7 @@ it(
     expect(stat(d + "/ledger")).toBeUndefined()
     expect(await call(admit, 0)).toMatchObject({
       ok: true,
-      lease: { status: "active", snapshot_observed_at: when },
+      lease: { status: "active", snapshot_observed_at: snap.observed_at },
     })
     for (status of [401, 502, 302])
       await denied(status === 302 ? "metered snapshot fetch failed" : "metered snapshot http " + status)

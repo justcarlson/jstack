@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect"
 import { homedir } from "node:os"
 import { ensure, fail, load, record, stat, str, type Options, type Doc } from "./cli.mts"
-import { binding, isFamily, loadRig } from "./rig.mts"
+import { binding, isFamily, loadRig, modelFamily } from "./rig.mts"
 import { defaults, profiles, roleProfiles } from "./wave-policy.mts"
 import { day, dec, time, iso, usd, Fraction } from "./money.mts"
 export const pools = ["metered", "gemini", "xai", "openai", "claude"] as const
@@ -223,14 +223,6 @@ function poolFor(provider: string, model: string): Pool | "local" | undefined {
     if (model.startsWith("ai-max-local/")) return "local"
   }
 }
-function inferredFamily(pool: Pool | "local", model: string) {
-  if (pool === "metered") {
-    if (/\/(?:openai|gpt)[-/]/i.test(model)) return "openai"
-    if (/\/(?:google|gemini)[-/]/i.test(model)) return "google"
-    if (/\/(?:xai|grok)[-/]/i.test(model)) return "xai"
-  }
-  return poolFamily[pool]
-}
 export function routePlan(a: Options) {
   const role = a.need("role") as Role
   ensure(Object.hasOwn(roleProfiles, role), "invalid --role", 2)
@@ -247,7 +239,7 @@ export function routePlan(a: Options) {
       model = str(target.model)
     const pool = poolFor(provider, model)
     if (!pool || entry.avoid?.includes(alias)) return []
-    const family = isFamily(target.family) ? target.family : inferredFamily(pool, model)
+    const family = isFamily(target.family) ? target.family : (modelFamily(model) ?? poolFamily[pool])
     if (excluded.includes(family)) return []
     return [{ pool, alias, provider, model, variant: target.variant ?? null, family }]
   })

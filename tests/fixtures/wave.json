@@ -46,6 +46,26 @@
     "remaining_usd": "100",
     "pending_debits_usd": 1
   },
+  "families": {
+    "schema": "jstack.rig/2",
+    "aliases": {
+      "astra": { "provider": "cursor", "model": "gpt-6.3-astra" },
+      "neutral": { "provider": "cursor", "model": "notgpt-unclauded" },
+      "gpt": { "provider": "opencode", "model": "venice-gateway/swarm-gpt-5" },
+      "grok": { "provider": "opencode", "model": "venice-gateway/swarm-grok-4" },
+      "gemini": { "provider": "opencode", "model": "venice-gateway/swarm-gemini-3" },
+      "deepseek": { "provider": "codex", "model": "vendor:DEEPSEEK_v4" },
+      "reasoner": { "provider": "antigravity", "model": "vendor.o3-mini" },
+      "qwen": { "provider": "cursor", "model": "vendor/qwen-3" },
+      "explicit": { "provider": "cursor", "model": "vendor-gpt", "family": "google" }
+    },
+    "skills": {
+      "cursor": { "primary": "@astra", "secondary": ["@neutral"] },
+      "swarm": { "primary": "@gpt", "secondary": ["@grok", "@gemini"] },
+      "others": { "primary": "@deepseek", "secondary": ["@reasoner", "@qwen"] },
+      "explicit": { "primary": "@explicit" }
+    }
+  },
   "invalidRoutes": [
     ["--skill=video_motion"],
     ["--skill=constructor", "--rig=rig"],
@@ -53,6 +73,15 @@
     ["--exclude-family=bad"]
   ],
   "routes": [
+    { "flags": ["--rig=families", "--skill=cursor"], "expected": { "pool": "xai", "alias": "@astra", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=cursor", "--exclude-family=openai"], "expected": { "pool": "xai", "alias": "@neutral", "family": "xai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot"], "expected": { "pool": "metered", "alias": "@gpt", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot", "--exclude-family=openai"], "expected": { "pool": "metered", "alias": "@grok", "family": "xai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot", "--exclude-family=openai", "--exclude-family=xai"], "expected": { "pool": "metered", "alias": "@gemini", "family": "google" } },
+    { "flags": ["--rig=families", "--skill=others"], "expected": { "pool": "openai", "family": "deepseek" } },
+    { "flags": ["--rig=families", "--skill=others", "--exclude-family=deepseek", "--antigravity-cache=cache"], "expected": { "pool": "gemini", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=others", "--exclude-family=deepseek", "--exclude-family=openai"], "expected": { "pool": "xai", "family": "local" } },
+    { "flags": ["--rig=families", "--skill=explicit", "--exclude-family=openai"], "expected": { "family": "google" } },
     { "flags": ["--skill=long_horizon_code", "--state=c"], "expected": { "pool": "xai", "alias": "@grok", "headroom": 8 } },
     { "flags": ["--role=research", "--snapshot=snapshot"], "expected": { "pool": "metered", "pace": "green", "headroom": 40 } },
     { "flags": ["--role=perf", "--snapshot=yellow"], "expected": { "pool": "metered", "pace": "yellow", "headroom": 12 } },
