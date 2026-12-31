@@ -66,7 +66,12 @@
     "exact.sh": "cat <<EOF\n\tEOF\n  EOF\n# text\nEOF\ncat <<-EOF\n EOF\n# text\n\tEOF",
     "block.php": "<?php\n$text = <<<EOT\n# Title\nEOT;",
     "regex.ex": "x = ~r/#\\d/",
-    "nested.kt": "val s = \"${a[\"//x\"]}\""
+    "nested.kt": "val s = \"${a[\"//x\"]}\"",
+    "bin/data": "// plain file\n#!/bin/sh\n# not a script",
+    "bin/shell": "#!/bin/sh\necho '# data'\n",
+    "bin/py": "#!/usr/bin/env python3\nx = '''# text'''\n",
+    "bin/js": "#!/usr/bin/env node\nconst re = /[/*][/]/\nconst s = `// text`\n",
+    "bin/bash": "#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho ok\n"
   },
   "native": {
     "shift.sh": "n=$(( 1 << 2 ))\n# prose",
@@ -93,6 +98,10 @@
     "bad.hpp": "// prose",
     "assign.rb": "n = 5\nn %= 2\n# forbidden prose\n",
     "tabs.sh": "cat <<-EOF\n# body\n\tEOF\n# forbidden",
-    "terminator.sh": "cat <<EOF\n# body\nEOF\n# forbidden"
+    "terminator.sh": "cat <<EOF\n# body\nEOF\n# forbidden",
+    "bin/denied-python": "#!/usr/bin/env python3\n# forbidden",
+    "bin/denied-bash": "#!/usr/bin/env bash\n# forbidden",
+    "bin/denied-node": "#!/usr/bin/env node\n// forbidden",
+    "bin/denied-ruby": "#!/usr/bin/ruby\n# forbidden"
   }
 }

@@ -15,7 +15,7 @@ import {
   stat,
 } from "../cli.mts"
 import { tests } from "../budget.mts"
-import { walk, ignore, lex, syntax, source, generatedBundle } from "../metrics.mts"
+import { walk, ignore, lex, syntax, sourceCandidate } from "../metrics.mts"
 const schema = "jstack.distill/1",
   defaultFile = ".distill/baseline.json"
 const fields = ["source_loc", "branches", "files", "tiny_files", "slop_signals"] as const
@@ -26,8 +26,8 @@ const titles = [
   "Tiny files (<= 25 LOC)",
   "Type-escape / slop signals",
 ]
-function metric(path: string, raw: string) {
-  const { lang, code, violations, suppressions } = lex(raw, extname(path).toLowerCase())
+function metric(path: string, tokens: NonNullable<ReturnType<typeof lex>>) {
+  const { lang, code, violations, suppressions } = tokens
   const patterns = syntax[lang]!
   return {
     path,
@@ -50,10 +50,9 @@ function measure(repo: string, paths: string[], include_tests: boolean, top: num
       continue
     const ext = extname(path).toLowerCase(),
       file = join(repo, path)
-    if ((ext && !source.has(ext)) || !stat(file)?.isFile()) continue
-    const raw = read(file)
-    if ((!ext && !raw.startsWith("#!")) || generatedBundle(ext, raw)) continue
-    rows.push(metric(path, raw))
+    if (!sourceCandidate(ext) || !stat(file)?.isFile()) continue
+    const tokens = lex(read(file), ext)
+    if (tokens) rows.push(metric(path, tokens))
   }
   const sum = (k: "loc" | "branches" | "slop_signals") => rows.reduce((s, r) => s + r[k], 0)
   return {
@@ -80,8 +79,10 @@ run(() => {
     return
   }
   if (cmd === "self-test") {
-    const sample = metric("x.mts", "// if\nconst x = /can't/;\nif (a && b) return 'if'")
-    ensure(sample.branches === 2 && sample.loc === 2, "incorrect branch count")
+    const tokens = lex("#!/usr/bin/env node\n// if\nconst x = /can't/;\nif (a && b) return 'if'", "")
+    ensure(tokens, "missed extensionless script")
+    const sample = metric("bin/tool", tokens)
+    ensure(sample.branches === 2 && sample.loc === 2 && sample.slop_signals === 1, "incorrect script metrics")
     console.log("self-test: ok")
     return
   }

@@ -19,6 +19,7 @@ test("Omarchy verifies all digests, prunes, handles outages and follows the upst
         ...extra,
       }),
     })
+  expect(ok(vm("--help"))).toContain("OMARCHY_VM_OFFLINE")
   const publish = (version: string, checksum?: string) => {
     const dir = "/stable/" + version + "/",
       disk = "disk " + version,

@@ -5,7 +5,7 @@ import { dirname, extname, join, matchesGlob, posix } from "node:path"
 import { args, atomic, ensure, exec, json, output, parse, proc, stat, type Doc } from "./cli.mts"
 import { normalizeGlob } from "./globs.mts"
 import { locked } from "./lock.mts"
-import { generatedBundle, lex, source } from "./metrics.mts"
+import { lex, source, sourceCandidate } from "./metrics.mts"
 import { message } from "../scripts/oxlint-plugin-executor/rules/no-unlinked-comments.js"
 
 const goalsPath = ".jstack/goals.json"
@@ -94,12 +94,12 @@ function* blobs(root: string, files: Map<string, string>, names: string[], worki
   }
 }
 
-type Violation = ReturnType<typeof lex>["violations"][number]
+type Violation = NonNullable<ReturnType<typeof lex>>["violations"][number]
 function previousViolations(root: string, base: Map<string, string>, name: string, to: string) {
   const from = base.get(name)!
   const raw = blobs(root, base, [name], false).next().value!.toString()
   const ext = extname(name).toLowerCase()
-  const before = generatedBundle(ext, raw) ? [] : lex(raw, ext).violations
+  const before = lex(raw, ext)?.violations ?? []
   if (!before.length) return () => false
   const key = (x: Violation, shift = 0) => [x.line + shift, x.type, x.value].join(":")
   const counts = new Map<string, number>()
@@ -235,7 +235,7 @@ function scan(root: string, view: Snapshot) {
     for (let i = name.indexOf("/"); i >= 0; i = name.indexOf("/", i + 1)) tracked.add(name.slice(0, i))
   const names = [...files.keys()].filter((name) => {
     const ext = extname(name).toLowerCase()
-    if (ignored(name) || (ext !== ".md" && !source.has(ext))) return false
+    if (ignored(name) || (ext !== ".md" && !sourceCandidate(ext))) return false
     if (!working) return true
     const entry = stat(join(root, name))
     return entry !== undefined && !entry.isSymbolicLink()
@@ -258,9 +258,8 @@ function scan(root: string, view: Snapshot) {
       else unlisted.push(name)
       continue
     }
-    if (generatedBundle(ext, raw)) continue
-    const { violations } = lex(raw, ext)
-    if (!violations.length) continue
+    const violations = lex(raw, ext)?.violations
+    if (!violations?.length) continue
     const old = base?.get(name),
       current = files.get(name)!
     const noLegacy = strict(name) || (base !== undefined && !old)
@@ -309,8 +308,9 @@ export function runProse() {
   const a = args("root base", "staged json update-ceiling", { usage: "gate prose [self-test]" })
   if (a.pos.length === 1 && a.pos[0] === "self-test" && !a.tail.length) {
     ensure(
-      lex("const x='//'; // stale", ".mts").violations.length === 1 &&
-        lex("// https://github.com/oxc-project/oxc", ".mts").violations.length === 0 &&
+      lex("const x='//'; // stale", ".mts")?.violations.length === 1 &&
+        lex("#!/bin/sh\n# stale", "")?.violations.length === 1 &&
+        lex("// https://github.com/oxc-project/oxc", ".mts")?.violations.length === 0 &&
         deadPaths("README.md", "`src/stale.ts`", new Set()).length === 1,
       "prose self-test failed",
     )

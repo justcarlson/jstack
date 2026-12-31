@@ -30,10 +30,11 @@ test("oxlint and the installed gate agree on every planted comment and literal",
   const hits = diagnostics.filter((x) => x.message.startsWith("Unlinked prose comment forbidden"))
   expect(new Set(hits.map((x) => x.filename))).toEqual(new Set(Object.keys(bad)))
   const dead = ["src/does-not-exist.mts", "lib/missing", "./other/file"]
+  atomic(d + "/bin/tool", "#!/bin/sh\n# forbidden prose\necho ok\n", 0o755)
   plant({ ...native, "NOTES.md": "stray", "README.md": dead.map((x) => "`" + x + "`").join(" ") })
   const denied = gate(d)
   expect(denied.status).toBe(1)
-  for (const path of [...Object.keys({ ...bad, ...native }), "NOTES.md", ...dead])
+  for (const path of [...Object.keys({ ...bad, ...native }), "bin/tool:2", "NOTES.md", ...dead])
     expect(denied.stderr).toContain(path)
 })
 test("a deleted citation creates a violation even with legacy headroom and a divergent base", (d) => {
