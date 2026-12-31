@@ -7,6 +7,98 @@
     "gate_ids": ["check"],
     "gates": { "check": { "argv": ["grep", "false", "app.mts"] } }
   },
+  "snapshot": { "observed_at": "2026-12-27T19:24:54Z", "remaining_usd": "100", "cycle_reset": "2026-12-28T19:24:54Z", "elapsed_cycle_pct": 50 },
+  "cache": {
+    "usageLimits": {
+      "checkedAt": "2026-12-27T19:24:54Z",
+      "windows": { "gemini-5h": { "usedPercent": 20 }, "gemini-weekly": { "usedPercent": 40 } }
+    }
+  },
+  "policy": {
+    "metered": { "run_cap_usd": "0.50" },
+    "xai": { "max_per_run": 1 },
+    "openai": { "max_starts_24h": 1 }
+  },
+  "migrated": {
+    "claude_24h_starts": 3,
+    "xai_24h_starts": 1,
+    "openai_24h_starts": 1,
+    "breakers": { "metered": { "circuit_open": true }, "xai": { "circuit_open": false }, "openai": { "circuit_open": false } }
+  },
+  "legacy": {
+    "schema": "jstack.wave-state/1",
+    "leases": {},
+    "ledger": [],
+    "idempotency": {},
+    "claude_starts": [{ "run_id": "r", "lease_id": "old", "started_at": "2026-12-27T19:24:54Z" }],
+    "breakers": {
+      "metered": { "circuit_open": true, "circuit_reason": "429", "transient_errors": [] },
+      "gemini": { "circuit_open": false, "transient_errors": [] },
+      "claude": { "circuit_open": false, "transient_errors": [] }
+    }
+  },
+  "live": {
+    "observed_at": "2026-12-27T19:24:54Z",
+    "access_permitted": true,
+    "cycle_start": "2026-12-20T00:00:00Z",
+    "cycle_reset": "2026-12-28T19:24:54Z",
+    "cycle_allocation_usd": 120,
+    "remaining_usd": "100",
+    "pending_debits_usd": 1
+  },
+  "families": {
+    "schema": "jstack.rig/2",
+    "aliases": {
+      "astra": { "provider": "cursor", "model": "gpt-6.3-astra" },
+      "neutral": { "provider": "cursor", "model": "notgpt-unclauded" },
+      "gpt": { "provider": "opencode", "model": "venice-gateway/swarm-gpt-5" },
+      "grok": { "provider": "opencode", "model": "venice-gateway/swarm-grok-4" },
+      "gemini": { "provider": "opencode", "model": "venice-gateway/swarm-gemini-3" },
+      "deepseek": { "provider": "codex", "model": "vendor:DEEPSEEK_v4" },
+      "reasoner": { "provider": "antigravity", "model": "vendor.o3-mini" },
+      "qwen": { "provider": "cursor", "model": "vendor/qwen-3" },
+      "explicit": { "provider": "cursor", "model": "vendor-gpt", "family": "google" }
+    },
+    "skills": {
+      "cursor": { "primary": "@astra", "secondary": ["@neutral"] },
+      "swarm": { "primary": "@gpt", "secondary": ["@grok", "@gemini"] },
+      "others": { "primary": "@deepseek", "secondary": ["@reasoner", "@qwen"] },
+      "explicit": { "primary": "@explicit" }
+    }
+  },
+  "invalidRoutes": [
+    ["--skill=video_motion"],
+    ["--skill=constructor", "--rig=rig"],
+    ["--skill=unknown", "--rig=rig"],
+    ["--exclude-family=bad"]
+  ],
+  "routes": [
+    { "flags": ["--rig=families", "--skill=cursor"], "expected": { "pool": "xai", "alias": "@astra", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=cursor", "--exclude-family=openai"], "expected": { "pool": "xai", "alias": "@neutral", "family": "xai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot"], "expected": { "pool": "metered", "alias": "@gpt", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot", "--exclude-family=openai"], "expected": { "pool": "metered", "alias": "@grok", "family": "xai" } },
+    { "flags": ["--rig=families", "--skill=swarm", "--snapshot=snapshot", "--exclude-family=openai", "--exclude-family=xai"], "expected": { "pool": "metered", "alias": "@gemini", "family": "google" } },
+    { "flags": ["--rig=families", "--skill=others"], "expected": { "pool": "openai", "family": "deepseek" } },
+    { "flags": ["--rig=families", "--skill=others", "--exclude-family=deepseek", "--antigravity-cache=cache"], "expected": { "pool": "gemini", "family": "openai" } },
+    { "flags": ["--rig=families", "--skill=others", "--exclude-family=deepseek", "--exclude-family=openai"], "expected": { "pool": "xai", "family": "local" } },
+    { "flags": ["--rig=families", "--skill=explicit", "--exclude-family=openai"], "expected": { "family": "google" } },
+    { "flags": ["--skill=long_horizon_code", "--state=c"], "expected": { "pool": "xai", "alias": "@grok", "headroom": 8 } },
+    { "flags": ["--role=research", "--snapshot=snapshot"], "expected": { "pool": "metered", "pace": "green", "headroom": 40 } },
+    { "flags": ["--role=perf", "--snapshot=yellow"], "expected": { "pool": "metered", "pace": "yellow", "headroom": 12 } },
+    { "flags": ["--role=coder"], "expected": { "pool": "xai", "pace": "red", "headroom": 8 } },
+    { "flags": ["--role=review", "--exclude-family=xai"], "expected": { "pool": "openai", "headroom": 6 } },
+    { "flags": ["--role=review", "--snapshot=snapshot", "--cold-reserve-usd=2"], "expected": { "pool": "xai" } },
+    { "flags": ["--role=evolve", "--exclude-family=xai", "--exclude-family=openai", "--antigravity-cache=cache"], "expected": { "pool": "gemini", "headroom": 4 } },
+    { "flags": ["--skill=code_review", "--snapshot=snapshot"], "expected": { "pool": "openai", "alias": "@astra", "pace": "green" } },
+    { "flags": ["--skill=video_motion"], "expected": { "pool": "openai", "skill": "video_motion", "pace": "red", "alias": "@astra", "provider": "codex", "model": "gpt-6.3-astra", "variant": "xhigh", "family": "openai" } },
+    { "flags": ["--skill=video_motion", "--exclude-family=openai"], "expected": { "pool": "local", "headroom": 0 } },
+    { "flags": ["--skill=video_motion", "--role=research"], "expected": { "pool": "local" } },
+    { "flags": ["--skill=video_motion", "--exclude-family=openai", "--antigravity-cache=cache"], "expected": { "pool": "gemini", "alias": "@neon" } },
+    { "flags": ["--skill=long_horizon_code"], "expected": { "pool": "xai", "alias": "@grok", "provider": "cursor", "model": "grok-5-beta", "variant": "high", "family": "xai" } },
+    { "flags": ["--skill=long_horizon_code", "--exclude-family=xai"], "expected": { "pool": "openai", "alias": "@astra" } },
+    { "flags": ["--skill=scout_scour", "--role=research", "--snapshot=snapshot"], "expected": { "pool": "metered", "alias": "@deepseek-scout" } },
+    { "flags": ["--skill=scout_scour", "--role=research"], "expected": { "pool": "xai", "alias": "@grok" } }
+  ],
   "first": {
     "pace_tier": "green",
     "seat_cap": 40,

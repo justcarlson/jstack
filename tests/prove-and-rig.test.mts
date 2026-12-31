@@ -2,7 +2,9 @@ import { expect } from "@effect/vitest"
 import { chmodSync, symlinkSync } from "node:fs"
 import { cli, fixture, git, ok, repo, test, root, env } from "./helpers.mts"
 import { atomic, json, load, parse, read, remove, stat, proc } from "../src/cli.mts"
-import { validate } from "../src/rig.mts"
+import example from "../rig.example.json" with { type: "json" }
+import rigFixture from "./fixtures/rig-cases.json" with { type: "json" }
+import { render, validate } from "../src/rig.mts"
 import { executed } from "../src/test-report.mts"
 const script = "bin/jstack.mjs gate proof",
   packet = "/.proof/pack.json"
@@ -187,22 +189,31 @@ test("invalid flags produce a single usage error from the rig and hook grader", 
     expect(result.stderr.trim()).toBe("unknown option --unknown")
   }
 })
+test("rig skill references are bounded, disjoint and rendered in the roles slot", (d) => {
+  expect(validate(example)).toEqual([])
+  const stock = "<!-- jstack:slot:roles --><!-- /jstack:slot:roles -->"
+  const text = render(stock, example)
+  expect(text).toContain("Skills:\n")
+  expect(text).toContain("- Skill video_motion: @astra (alt: @neon; avoid: @grok, @grok-max)")
+  expect(Buffer.byteLength(text) - stock.length).toBeLessThanOrEqual(2048)
+  const entry = { primary: "@astra", notes: "x".repeat(120) }
+  const skills = Object.fromEntries(Array.from({ length: 24 }, (_, i) => ["s" + i, entry]))
+  expect(validate({ ...example, skills })).toEqual([])
+  expect(validate({ ...example, skills: { ...skills, extra: entry } })).not.toEqual([])
+  const base = { schema: example.schema, aliases: example.aliases }
+  const write = (v: object) => cli(d, "bin/jstack.mjs rig write", ["--input=-", "--dry-run"], json(v))
+  ok(write(example))
+  for (const patch of rigFixture.invalid) expect(write({ ...base, ...patch }).status, json(patch)).toBe(2)
+  expect(render(stock, {})).toBe(stock)
+})
 test("rig discovery stays read-only, writes are private and diagnostics never echo values", (d) => {
   const path = d + "/rig.json",
     rig = (...a: string[]) => cli(d, "bin/jstack.mjs rig", [...a, "--path", path])
-  for (const invalid of [
-    { lanes: [] },
-    { harnesses: "test" },
-    { references: [] },
-    { roles: { unknown: "x" } },
-    { endpoints: { test: "bad" } },
-  ])
-    expect(validate({ schema: "jstack.rig/1", ...invalid }).length).toBeGreaterThan(0)
   expect(parse(ok(rig("discover", "--no-net", "--no-gh")))).toHaveProperty("rig")
   expect(ok(rig("discover", "--no-net", "--no-gh", "--human"))).toContain("harnesses")
   expect(stat(path)).toBeUndefined()
   const secret = "ghp_" + "a".repeat(25)
-  atomic(d + "/input", json({ schema: "jstack.rig/1", harnesses: [secret] }))
+  atomic(d + "/input", json({ ...example, skills: { code: { primary: "@astra", notes: secret } } }))
   const result = rig("write", "--input", d + "/input")
   expect(result.status).not.toBe(0)
   expect(result.stderr + result.stdout).not.toContain(secret)
@@ -216,29 +227,19 @@ test("rig discovery stays read-only, writes are private and diagnostics never ec
   expect(rig("check").status).not.toBe(0)
 })
 test("metered swarm aliases require a secure endpoint and strict checks require private auth", (d) => {
-  const worker = { provider: "p", model: "venice-gateway/swarm-fast" }
-  const rig = {
-    schema: "jstack.rig/1",
-    aliases: { scout: worker },
-    roles: { swarm_worker: [{ provider: "p", model: "other" }, "@scout"] },
-    fallback: "@scout",
-    media_uploader: "upload",
-  }
+  const rig = rigFixture.metered
   const wired = (metered_snapshot: string) => ({ ...rig, endpoints: { metered_snapshot } })
   expect(validate(rig).join()).toContain("endpoints.metered_snapshot")
   const inherited = { worker_cheap: "@scout" }
   expect(validate({ ...rig, roles: inherited }).join()).toContain("endpoints.metered_snapshot")
-  expect(
-    validate({ ...rig, roles: { ...inherited, swarm_worker: { provider: "p", model: "other" } } }),
-  ).toEqual([])
-  expect(
-    validate({ ...rig, roles: { swarm_worker: { provider: "opencode-a", model: "swarm-fast" } } }).join(),
-  ).toContain("endpoints.metered_snapshot")
+  const override = (provider: string, model: string) => ({ ...inherited, swarm_worker: { provider, model } })
+  expect(validate({ ...rig, roles: override("p", "other") })).toEqual([])
+  const swarm = override("opencode-a", "swarm-fast")
+  expect(validate({ ...rig, roles: swarm }).join()).toContain("endpoints.metered_snapshot")
   for (const url of ["http://example.org", "https://example.org/?x=y", "https://user@example.org"])
     expect(validate(wired(url))).not.toEqual([])
   for (const url of ["https://example.org", "http://127.0.0.1:1234", "http://[::1]", "http://localhost"])
     expect(validate(wired(url))).toEqual([])
-  expect(validate(load(root + "/rig.example.json"))).toEqual([])
 
   const dir = d + "/.config/jstack/",
     auth = dir + "metered-auth.json"

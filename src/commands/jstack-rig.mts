@@ -118,7 +118,7 @@ function model(spec: string, previous: unknown, aliasAllowed: boolean) {
   }
 }
 function edits(rig: Doc, a: Options) {
-  rig.schema = schema
+  if (!("schema" in rig)) rig.schema = schema
   if (a.has("fallback")) rig.fallback = model(a.need("fallback"), null, true)
   if (a.has("uploader")) rig.media_uploader = a.need("uploader")
   if (a.has("harness")) rig.harnesses = [...new Set(a.all("harness"))].sort()
@@ -164,7 +164,7 @@ async function collect() {
     if (a.has("merge") && existsSync(file)) rig = decode(file)
     if (found)
       for (const [key, v] of Object.entries(found.rig))
-        rig[key] = Predicate.isObject(v) ? { ...record(rig[key]), ...v } : v
+        if (key !== "schema") rig[key] = Predicate.isObject(v) ? { ...record(rig[key]), ...v } : v
     if (a.has("input")) {
       const data = decode(a.need("input"))
       Object.assign(rig, data.rig ?? data)

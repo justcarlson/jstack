@@ -29,7 +29,7 @@ import {
   CliFailure,
 } from "../src/cli.mts"
 import { acquire } from "../src/lock.mts"
-import { cap, digest, loadRig, schema } from "../src/rig.mts"
+import { overlayCap, digest, loadRig, schema } from "../src/rig.mts"
 import {
   available,
   resolveSkills,
@@ -417,11 +417,11 @@ export async function runInstaller() {
       checks,
       version,
       source: root,
-      rig_schema: schema,
+      rig_schema: rig?.schema ?? schema,
       rig_path: rigPath,
       rig,
       rig_digest: rigDigest,
-      overlay_cap: cap,
+      overlay_cap: overlayCap(rig ?? {}),
       plugin_clients: plugins,
       plugin_dirs: pluginDirs(),
       detected,
@@ -455,7 +455,11 @@ export async function runInstaller() {
     ) {
       for (const s of slots.filter((s) => names.includes(s.name))) {
         if (s.over_cap || s.conflict) {
-          refused(s.name + ": " + (s.over_cap ? "overlay over the 1024-byte cap" : "foreign render folder"))
+          refused(
+            s.name +
+              ": " +
+              (s.over_cap ? `overlay over the ${meta.overlay_cap}-byte cap` : "foreign render folder"),
+          )
           continue
         }
         if (s.drift && !check) {
@@ -628,7 +632,7 @@ export async function runInstaller() {
         return
       } else if (state !== "ok" && !uninstall) {
         const overlays = rig ? slots : []
-        for (const s of overlays) if (s.over_cap) refused(s.name + ": over 1024-byte cap")
+        for (const s of overlays) if (s.over_cap) refused(s.name + `: over ${meta.overlay_cap}-byte cap`)
         publish(bundle, overlays, wanted)
         log("plugin: staged " + bundle)
       }
