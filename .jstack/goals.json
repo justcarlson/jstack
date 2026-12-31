@@ -1,0 +1,41 @@
+{
+  "priority": [
+    "Keep verification gates deterministic and fail closed.",
+    "Preserve TLA+ safety and liveness guarantees within the model bounds.",
+    "Keep check and test latency within budget.",
+    "Keep skills compact and prove their value in blinded comparisons."
+  ],
+  "subsystems": {
+    "cli": "L2",
+    "gates": "L2",
+    "spec": "L2",
+    "hooks": "L2",
+    "skills": "L1",
+    "installer": "L2"
+  },
+  "core_solo": [
+    "src/commands/proof-pack.mts",
+    "src/test-report.mts",
+    "src/commands/wave.mts",
+    "src/wave-policy.mts",
+    "src/quota.mts",
+    "src/lock.mts",
+    "src/commands/spec-lock.mts",
+    "scripts/model.mts",
+    "spec/**",
+    "src/guard.mts",
+    "src/hook.mts",
+    "src/stop.mts",
+    "hooks/**",
+    "scripts/install.mts",
+    "src/skills.mts",
+    "bin/**",
+    ".github/workflows/**"
+  ],
+  "budgets": {
+    "cold_check_s": 2,
+    "test_s": 45,
+    "spec_s": 20,
+    "build_check_s": 2
+  }
+}
