@@ -56,6 +56,7 @@ export const capabilities = {
     "climb",
     "profiles",
     "snapshot",
+    "route",
     "self-test",
   ]),
   ship: contract("ship", ["status", "pr-body", "review", "sync", "wait", "merge"]),

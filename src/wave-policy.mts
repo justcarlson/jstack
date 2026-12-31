@@ -42,7 +42,7 @@ export const defaults = {
     green_seats: 4,
     yellow_seats: 2,
   },
-  claude: { supported: false, max_active: 1, max_per_run: 2, max_starts_24h: 4 },
+  claude: { supported: true, max_active: 2, max_per_run: 4, max_starts_24h: 16 },
 }
 export const profiles = {
   "epic-scout": {
@@ -110,6 +110,13 @@ export const profiles = {
     merge_model: "separate_code_judge",
   },
 }
+export const roleProfiles = {
+  research: "epic-scout",
+  perf: "hill-climb-scout",
+  evolve: "hill-climb-rung",
+  review: "refutation",
+  coder: "epic-code",
+} as const satisfies Record<string, keyof typeof profiles>
 export const required = [
   "artifact_digest",
   "base_sha",

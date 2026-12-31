@@ -146,9 +146,9 @@ try {
     "--label",
     "demo",
     "--",
-    "git",
-    "status",
-    "--short",
+    process.execPath,
+    "-e",
+    'require("node:test")("fixture",()=>require("node:assert").equal(require("node:fs").readFileSync("two","utf8"),"change\\n"))',
   )
   for (const mode of ["sol-loop", "council"]) {
     invoke(process.execPath, installScript, "--home", join(tmp, mode), "--client", "antigravity")
