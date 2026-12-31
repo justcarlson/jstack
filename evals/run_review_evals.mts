@@ -173,7 +173,7 @@ try {
     if (mode === "sol-loop") assert.equal(target.options.serviceTier, "default")
     if (mode === "council") assert.equal(target.options.fastMode, false)
     const rules = mode === "council" ? ["6/10", "7/10"] : ["VERDICT:", "S1"]
-    const bar = realpathSync(resolve(dirname(installed), "../skills/project-goals/references/test-bar.md"))
+    const bar = realpathSync(resolve(dirname(installed), "../skills/project-goals/SKILL.md"))
     for (const word of [...rules, "Test bar: " + bar + ".", "Scratch:", "Out of scope: UI", "-- 'one file'"])
       assert(task.includes(word), word)
     process.chdir(repo)

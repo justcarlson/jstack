@@ -3,13 +3,13 @@
   "owner": {
     "name": "justcarlson"
   },
-  "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
+  "description": "Six skills for design, evidence, review and improvement, plus an Omarchy VM kit and standalone Node gates.",
   "plugins": [
     {
       "name": "jstack",
       "source": "./",
-      "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
-      "version": "3.0.0",
+      "description": "Six skills for design, evidence, review and improvement, plus an Omarchy VM kit and standalone Node gates.",
+      "version": "4.0.0",
       "author": {
         "name": "justcarlson"
       },

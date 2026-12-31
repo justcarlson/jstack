@@ -1,39 +1,13 @@
-export const canonical = [
-  [
-    "ship",
-    [
-      "every finding starts as **decline**",
-      "deleting unregenerable data",
-      "cap `@codex review` at 1 batched re-run",
-      "## council (explicit-only)",
-    ],
-  ],
-  ["project-goals", ["## refusal and avoidance", "## verification surfaces", "## ladder"]],
-  ["investigate", ["## upstream reproduction"]],
-  ["orchestrate", ["## worker briefs", "## lazy grouping", "## read-only scour and refutation"]],
-  ["evolve", ["## hindsight setup", "## jstack setup", "## no-prose"]],
-  ["principles", ["# build the lever", "# the fence and debt"]],
-] as const
-
 export const headings = {
-  ship: [
-    "Authority",
-    "Review readiness",
-    "Full stop",
-    "Council (explicit-only)",
-    "Modernize",
-    "Takeover",
-    "Upstream bug",
-    "Review ledger",
-  ],
-  orchestrate: ["Dispatch", "Worker briefs", "Hill-climb"],
-  evolve: ["Hindsight", "Hindsight setup", "Jstack setup", "No-prose", "Distill", "CI retro", "Shift left"],
-  "project-goals": ["Ladder", "Packet", "Refusal and avoidance"],
-  investigate: ["Upstream reproduction"],
+  "design-principles": ["Subtract first", "Make invalid states impossible"],
+  "project-goals": ["Ladder", "Packet", "Test bar"],
+  "empirical-research": ["Clean stops"],
+  "code-review": ["Blind review", "Blocking evidence"],
+  "perf-analysis": ["Paired runs"],
+  "create-skill": ["Blinded ablation"],
 }
 export const rigSlots: Record<string, string> = {
-  orchestrate: "roles",
-  ship: "review-roles",
+  "code-review": "review-roles",
   "project-goals": "rig",
 }
 export const invariants = [

@@ -93,7 +93,7 @@ export function hasMeteredSwarmWorker(rig: Doc): boolean {
     [provider, ...array(providers)].some((p) => isMeteredSwarmModel(str(p).toLowerCase(), str(model))),
   )
 }
-export function validMeteredUrl(value: string) {
+export function validServiceUrl(value: string) {
   return (
     url.test(value) &&
     URL.canParse(value) &&
@@ -121,7 +121,7 @@ export function validate(rig: Doc) {
     check("endpoint name", key, lane)
     check("endpoints", value, url)
   }
-  if (hasMeteredSwarmWorker(rig) && !validMeteredUrl(str(record(rig.endpoints).metered_snapshot)))
+  if (hasMeteredSwarmWorker(rig) && !validServiceUrl(str(record(rig.endpoints).metered_snapshot)))
     errors.push(
       "roles.swarm_worker includes a metered swarm model; endpoints.metered_snapshot (https or loopback http) is required",
     )

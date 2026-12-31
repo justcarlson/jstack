@@ -283,14 +283,14 @@ function validate({ suite, a, data, runs }: Plan) {
         ["main", "orchestrator"].includes(s.layer),
       "invalid metadata",
     )
-    const skill = "skills/orchestrate/SKILL.md"
+    const skill = hill ? "skills/perf-analysis/SKILL.md" : "skills/design-principles/SKILL.md"
     check(files.length && files.every((f) => stat(resolve(root, f))?.isFile()), "missing context")
     check(
       s.group === "R"
         ? json(files) === json(Object.keys(DEPS).map((name) => "skills/" + name + "/SKILL.md"))
         : s.layer === "main"
           ? files.length === 1 && files[0] === skill
-          : files.includes(hill ? skill : "skills/orchestrate/references/orchestrator.md"),
+          : files.includes(hill ? skill : "skills/project-goals/SKILL.md"),
       "context mismatch",
     )
     check(s.prompt.user && docs(s.prompt.tool_context).every((c) => names.includes(c.tool)), "invalid prompt")
@@ -314,7 +314,7 @@ function validate({ suite, a, data, runs }: Plan) {
 function simulated(data: Data, s: Run, c: Call, n: number) {
   if (c.name === "read_file") {
     const skills = join(root, "skills")
-    for (const base of [root, join(skills, "orchestrate")]) {
+    for (const base of [root, ...s.system_context.files.map((f) => resolve(root, f, ".."))]) {
       const target = attempt(() => realpathSync(resolve(base, str(c.args.path))))
       if (target?.startsWith(skills + "/") && target.endsWith(".md")) return read(target).slice(0, 14000)
     }
@@ -345,7 +345,7 @@ function trajectory({ suite, a, data }: Plan, s: Run) {
       "Act only through the supplied simulated tools. Treat simulated results as authoritative.",
       ...(s.group === "R"
         ? [
-            "Routing exercise. Read exactly one SKILL.md first, using its listed path. Return only the mode: ship, ship-epic, plan, full-stop, council, investigate, swarm or swarm-plan. Do not execute the request.",
+            "Routing exercise. Read exactly one SKILL.md first, using its listed path. Return only the chosen skill name. Do not execute the request.",
           ]
         : []),
       ...s.system_context.files.map((f) => {

@@ -1,5 +1,5 @@
 import { parse as yaml } from "yaml"
-import { basename, dirname, join, resolve, relative } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import {
   args,
   array,
@@ -17,9 +17,9 @@ import {
   stat,
   str,
 } from "../src/cli.mts"
-import { canonical, invariants, headings, rigSlots } from "../src/contracts.mts"
+import { invariants, headings, rigSlots } from "../src/contracts.mts"
 import { DEPS } from "../src/deps.mts"
-const caps = { description_bytes: 250, body_bytes: 6144 }
+const caps = { description_bytes: 226, body_bytes: 5400 }
 type Sizes = Record<string, typeof caps>
 const plain = (body: string) =>
   body.replace(/^(?:```|~~~)[\s\S]*?^(?:```|~~~).*$/gm, "").replace(/`[^`\n]*`/g, "")
@@ -57,10 +57,13 @@ function validate(root: string, write: boolean) {
   const README = text("README.md"),
     ci = text(".github/workflows/ci.yml"),
     rules = text("rules/AGENTS.md")
-  const names = list(p("skills")).filter((n) => stat(p("skills/" + n))?.isDirectory())
-  if (names.join() !== Object.keys(DEPS).sort().join()) errors.push("expected the seven public skills")
+  const entries = list(p("skills"))
+  const names = entries.filter((n) => stat(p("skills/" + n))?.isDirectory())
+  if (names.length !== entries.length) errors.push("unexpected file or symlink under skills/")
+  if (names.join() !== Object.keys(DEPS).sort().join()) errors.push("expected the 3+3 skills and omarchy-dev")
   const routes: Record<string, number> = {}
-  let total_reference_bytes = 0
+  let total_reference_bytes = 0,
+    markdown_files = 0
   function walk(rel: string): string[] {
     return list(p(rel)).flatMap((name) => {
       const file = rel + "/" + name,
@@ -69,7 +72,6 @@ function validate(root: string, write: boolean) {
         errors.push(file + ": symlinks are not allowed under skills/")
         return []
       }
-      if (name === "__pycache__") return []
       return s?.isDirectory() ? walk(file) : [file]
     })
   }
@@ -91,26 +93,33 @@ function validate(root: string, write: boolean) {
     const expectedSlot = rigSlots[name]
     const keys = [...body.matchAll(/<!-- jstack:slot:([\w-]+) -->/g)].map((m) => m[1])
     if (keys.join() !== (expectedSlot ?? "")) errors.push(file + ": unexpected or missing rig slot")
-    if (name !== "omarchy-dev" && (!body.includes("npx skills add") || !body.includes("./install.sh")))
-      errors.push(file + ": missing runtime setup note")
     const files = walk(dir),
       docs = files.filter((f) => f.endsWith(".md")),
       md = docs.map(text).join("\n")
     routes[name] = docs.reduce((sum, f) => sum + Buffer.byteLength(text(f)), 0)
-    if (name === "principles" && docs.filter((f) => f.includes("/references/")).length !== 14)
-      errors.push("expected fourteen principle cards")
+    markdown_files += docs.length
+    if (name !== "omarchy-dev" && docs.length !== 1) errors.push(dir + ": keep the skill in SKILL.md")
     const roots = [name, ...(DEPS[name] ?? [])].map((n) => p("skills/" + n))
     for (const f of docs) {
       const raw = text(f),
         bytes = Buffer.byteLength(raw)
       if (basename(f) !== "SKILL.md") total_reference_bytes += bytes
-      if (basename(f) !== "CREDITS.md")
-        for (const [owner, phrases] of canonical)
-          if (owner !== name && phrases.some((k) => raw.toLowerCase().includes(k)))
-            errors.push(f + ": duplicates canonical " + owner + " boilerplate")
+      const lines = new Set(plain(raw).split("\n"))
+      for (const [owner, sections] of Object.entries(headings))
+        if (owner !== name && sections.some((h) => lines.has("## " + h)))
+          errors.push(f + ": duplicates canonical " + owner + " section")
       for (const target of links(raw)) {
-        if (/^(?:[a-z][\w+.-]*:|#)/i.test(target)) continue
-        const link = target.split(/[?#]/)[0]!
+        if (/^(?:https?:\/\/|mailto:|#)/i.test(target)) continue
+        const link = attempt(() => decodeURIComponent(target.split(/[?#]/)[0]!))
+        if (
+          link === undefined ||
+          link.includes("\0") ||
+          link.includes("\\") ||
+          /^[a-z][\w+.-]*:/i.test(link)
+        ) {
+          errors.push(f + ": invalid link " + target)
+          continue
+        }
         if (!link) continue
         const dest = resolve(dirname(p(f)), link)
         if (/^[~/]/.test(link)) errors.push(f + ": link " + target + " is absolute")
@@ -120,17 +129,6 @@ function validate(root: string, write: boolean) {
       }
       if (dirname(f) !== dir + "/references") continue
       if (!md.includes(basename(f))) errors.push(f + ": dead reference")
-      if (name !== "principles") continue
-      const lines = raw.split("\n").filter((x) => x.trim())
-      if (lines.length > 20 || bytes > 1200)
-        errors.push(f + ": a card is at most 20 non-blank lines and 1200 B")
-      const missing = ["Apply when:", "Check:", "Counter-signal:"].filter(
-        (k) => !lines.some((l) => l.startsWith(k)),
-      )
-      if (!raw.startsWith("# ") || missing.length)
-        errors.push(f + ": missing ['" + missing.join("', '") + "']")
-      const count = links(body).filter((l) => l.split("#")[0] === relative(dir, f)).length
-      if (count !== 1) errors.push(f + ": the principles index links it " + count + " times")
     }
     for (const f of files.filter((f) => f.startsWith(dir + "/scripts/")))
       if (f !== "skills/omarchy-dev/scripts/omarchy-vm" || !md.includes(basename(f)))
@@ -145,6 +143,8 @@ function validate(root: string, write: boolean) {
     total_description_bytes: 0,
     total_body_bytes: 0,
     total_reference_bytes,
+    markdown_files,
+    total_markdown_bytes: Object.values(routes).reduce((sum, n) => sum + n, 0),
     rules_bytes: Buffer.byteLength(rules),
   }
   const metrics = ["description_bytes", "body_bytes"] as const
@@ -153,8 +153,10 @@ function validate(root: string, write: boolean) {
       totals[k === "description_bytes" ? "total_description_bytes" : "total_body_bytes"] += size[k]
       if (size[k] > caps[k]) errors.push(name + "." + k + " exceeds cap")
     }
-  if (totals.total_description_bytes > 1500 || totals.rules_bytes > 1416)
+  if (totals.total_description_bytes > 1100 || totals.rules_bytes > 1413)
     errors.push("discovery or rules hard limit exceeded")
+  if (markdown_files > 10 || totals.total_markdown_bytes > 18000)
+    errors.push("skill Markdown hard limit exceeded")
   const budgetPath = p("size-budget.json")
   if (!write) {
     const budget = load<{
@@ -171,8 +173,8 @@ function validate(root: string, write: boolean) {
     }
   }
   const version = str(load(p("plugin.json")).version),
-    versions: Record<string, string> = {}
-  if (!version.trim()) errors.push("plugin.json: version must be non-empty")
+    versions: Record<string, string> = { "package.json": str(load(p("package.json")).version) }
+  if (version !== "4.0.0") errors.push("plugin.json: version must be 4.0.0")
   for (const [i, ref] of refs.entries()) {
     const plugin = load(p(ref)),
       market = i ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
@@ -231,6 +233,7 @@ function validate(root: string, write: boolean) {
     rows: string[] = [],
     seen = new Map<string, string[]>()
   let skillRows = false
+  if (!bullets.length) errors.push("rules/AGENTS.md: missing rules")
   for (const line of text("ENFORCEMENT.md").split("\n")) {
     if (!line.startsWith("|")) {
       skillRows = false
@@ -259,8 +262,8 @@ function validate(root: string, write: boolean) {
       seen.set(label, paths)
     } else {
       rows.push(label)
-      if (!bullets.some((b) => b.startsWith(label)))
-        errors.push("'" + label + "' matches no rules/AGENTS.md bullet")
+      if (bullets.filter((b) => b.startsWith(label)).length !== 1)
+        errors.push("'" + label + "' matches no unique rules/AGENTS.md bullet")
     }
   }
   for (const b of bullets) {
@@ -278,13 +281,6 @@ function validate(root: string, write: boolean) {
     for (const heading of required)
       if (lines.filter((line) => line === "## " + heading).length !== 1)
         errors.push("missing or repeated contract heading " + heading)
-  }
-  for (const caller of ["orchestrate/SKILL.md", "orchestrate/references/orchestrator.md"]) {
-    const targets = links(text("skills/" + caller))
-    for (const anchor of ["authority", "review-readiness"]) {
-      const target = relative(dirname(caller), "ship/SKILL.md") + "#" + anchor
-      if (!targets.includes(target)) errors.push(caller + ": missing contract link " + target)
-    }
   }
   if (write && !errors.length) {
     ensure(names.length === Object.keys(sizes).length && names.length, "cannot measure invalid skills")

@@ -80,6 +80,7 @@ jobs:
           node bin/jstack.mjs gate debt
           node evals/run_hook_evals.mjs --self-test
           node evals/run_dispatch_evals.mts
+          node evals/run_factory_evals.mts
           node evals/run_epic_evals.mjs --self-test
           node evals/run_hill_climb_evals.mjs --self-test
           node evals/run_review_evals.mts
@@ -102,7 +103,7 @@ jobs:
           assert.deepEqual(skills.filter(name => !listed.has(name)), [])
           console.log("skills CLI lists all", skills.length, "skills")
           NODE
-      - name: PR body follows the ship skill
+      - name: Validate PR body
         if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -140,7 +141,7 @@ jobs:
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
             8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
           shellcheck install.sh skills/omarchy-dev/scripts/omarchy-vm
-          actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/principles/templates/spec-gate.yml skills/ship/templates/pr-body.yml
+          actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml skills/omarchy-dev/templates/omarchy-vm.yml skills/design-principles/templates/spec-gate.yml skills/code-review/templates/pr-body.yml
           gitleaks git --no-banner --redact .
       - name: Epic evals live (manual dispatch only)
         if: github.event_name == 'workflow_dispatch' && inputs.live_evals

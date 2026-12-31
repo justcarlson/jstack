@@ -1,20 +1,22 @@
 {
   "_comment": "Caps count UTF-8 bytes. Lower exact ceilings with scripts/validate-skills.mjs --write-budget.",
   "caps": {
-    "description_bytes": 250,
-    "body_bytes": 6144,
-    "total_description_bytes": 1311,
-    "total_body_bytes": 27942,
-    "total_reference_bytes": 52879,
-    "rules_bytes": 1413
+    "description_bytes": 226,
+    "body_bytes": 5400,
+    "total_description_bytes": 1023,
+    "total_body_bytes": 13264,
+    "total_reference_bytes": 2669,
+    "markdown_files": 8,
+    "total_markdown_bytes": 17254,
+    "rules_bytes": 1104
   },
   "skill_markdown_bytes": {
-    "evolve": 8822,
-    "investigate": 2687,
+    "code-review": 1367,
+    "create-skill": 1482,
+    "design-principles": 1356,
+    "empirical-research": 1282,
     "omarchy-dev": 8065,
-    "orchestrate": 27793,
-    "principles": 11333,
-    "project-goals": 8651,
-    "ship": 15052
+    "perf-analysis": 1334,
+    "project-goals": 2368
   }
 }

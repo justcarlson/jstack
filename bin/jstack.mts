@@ -20,7 +20,7 @@ const fullInstall = () =>
     "bin/jstack.mjs",
     "bin/jstack-guard.mjs",
     ".claude-plugin/plugin.json",
-    "skills/principles/SKILL.md",
+    "skills/design-principles/SKILL.md",
   ].every((file) => stat(join(root, file))?.isFile())
 function checked<T>(effect: Effect.Effect<T, CliFailure>) {
   const result = Effect.runSync(Effect.result(effect))
@@ -54,7 +54,9 @@ async function dispatch(group: Capability, action: string, argv: string[]) {
   if (group === "test-budget") return import("../scripts/test-budget.mts")
   if (group === "install" || group === "rig") {
     ensure(fullInstall(), runtimeHint)
-    return group === "install" ? import("../scripts/install.mts") : import("../src/commands/jstack-rig.mts")
+    if (group === "rig") return import("../src/commands/jstack-rig.mts")
+    const { runInstaller } = await import("../scripts/install.mts")
+    return runInstaller()
   }
   if (group === "guard") {
     const guard = join(root, "bin/jstack-guard.mjs")

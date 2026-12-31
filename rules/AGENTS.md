@@ -1,15 +1,8 @@
-# jstack rules
+# jstack v4
 
-- Build the full target directly; no pilots/pauses. Shims, staged cutovers and rollback only for live multi-user prod/explicit gates.
-- Follow `ship` authority. Finish without re-asking.
-- In owned repos merge authorized PRs via `gh pr merge --squash` after `ci-ok`, verified proof, `jstack ship pr-body`, clean Codex Review (max 1 `@codex review`), high-risk cross-family approval.
-- Use T3 `schedule_task` for long waits (never `schedule`), `watch_pull_request` for PRs.
-- Never settle or archive your active thread; settle only your launches after merge and clean `t3_thread_read`.
-- Never loop `t3_thread_wait` on `timedOut: true` without `next`; end or reschedule.
-- On `restart-continuation` or test kill/timeout, check branch/PR first; stop if merged. Cap workers after 2 suite failures/timeouts.
-- Verify each PR head before stop/merge via `project-goals` and `jstack gate proof verify`.
-- Log local review in `## Review ledger` (Reason per finding).
-- Proactively swarm non-trivial research, audits, multi-track builds and multi-repo work via `orchestrate`.
-- Lane A read-only scour <=40 scouts, Lane B <=12 worktree writers (metered DeepSeek primary), `jstack wave` leases/gate, separate cross-family merge.
-- Keep cohesive work in one PR; overlap proof, review, CI and waves.
-- For new repos or packages put `## Code Review Rules` in narrowest `AGENTS.md` (invariants/safe exceptions).
+- Honor the full request and its limits. Never bypass access, approval, branch protection or required checks. Keep credentials with the authorized owner.
+- Decide with `design-principles`, `project-goals` and `empirical-research`. State the invariant, subsystem target and evidence that could disprove it. Stop on expected behavior, failed reproduction or unacceptable risk.
+- Ship with `code-review` and `perf-analysis`. Blind independent reviewers across families, exclude builders and cap review at two rounds. Measure equivalent work against the declared budgets.
+- Verify the exact head with `jstack gate proof`. Reject stale or empty proof. Use `gate spec` for protocols, `gate mutate` for prevention checks and `gate bench` for paired measurements.
+- Keep one writer per landing. With factory-core, claim through `jstack wave` and submit exact candidate receipts to the Lander. Local waves require scoped leases and a passing gate.
+- Evolve with `create-skill`. Blindly ablate every skill or rule change, discard zero-lift prose and turn repeat failures into schemas, lints or tests.

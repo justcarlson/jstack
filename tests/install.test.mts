@@ -8,32 +8,33 @@ const script = "scripts/install.mjs"
 const install = (d: string, ...args: string[]) => cli(d, script, ["--home", d, ...args])
 const rig = { schema: "jstack.rig/1", lanes: { web: ["browser"] } }
 const bundle = "/.local/share/jstack/rendered/plugin"
-test("closure resolves cycles, rejects unknown skills and stock links run from anywhere", (d) => {
-  const deps = ["ship", "investigate", "evolve", "principles"]
-  expect(resolveSkills(["orchestrate"])).toEqual(expect.arrayContaining(deps))
+test("closure installs dependencies, rejects unknown skills and stock links run from anywhere", (d) => {
+  const deps = ["code-review", "design-principles", "empirical-research", "project-goals"]
+  expect(resolveSkills(["code-review"])).toEqual(deps)
   expect(install(d, "--client", "codex", "--only", "missing").status).toBe(2)
   mkdir(d + "/.codex")
   mkdir(d + "/.config/opencode")
-  ok(proc([root + "/install.sh", "--home", d, "--only", "ship"], "/", { env: env(d) }))
+  ok(proc([root + "/install.sh", "--home", d, "--only", "code-review"], "/", { env: env(d) }))
   for (const dir of ["/.codex", "/.config/opencode"])
     expect(realpathSync(d + dir + "/skills/project-goals")).toBe(root + "/skills/project-goals")
   expect(stat(d + "/.local/share/jstack/rendered/skills")).toBeUndefined()
 })
 test("copy, stale, conflict, retirement and uninstall respect ownership and local edits", (d) => {
   const dir = d + "/.codex/skills",
-    pr = dir + "/ship",
+    pr = dir + "/code-review",
     run = (...args: string[]) =>
-      install(d, "--client", "codex", "--mode", "copy", "--only", "ship", "--no-deps", ...args)
+      install(d, "--client", "codex", "--mode", "copy", "--only", "code-review", "--no-deps", ...args)
   mkdir(pr)
   expect(run().status).toBe(1)
   remove(pr)
   const mark = (name: string) =>
     atomic(dir + "/" + name + "/" + marker, json({ source: root, skill: name, digest: "bad" }))
   mark("synced")
-  symlinkSync(root + "/skills/full-send", dir + "/full-send")
+  const retired = ["full-send", "ship", "orchestrate", "investigate", "principles", "evolve"]
+  for (const name of retired) symlinkSync(root + "/skills/" + name, dir + "/" + name)
   ok(run())
   ok(install(d, "--client", "codex"))
-  expect(stat(dir + "/full-send")).toBeUndefined()
+  for (const name of retired) expect(stat(dir + "/" + name)).toBeUndefined()
   ok(run())
   ok(run("--check"))
   expect(owns(pr)).toBe(true)
@@ -237,7 +238,8 @@ test("over-cap overlays refuse the custom text and retain stock", (d) => {
   const r = install(d, "--client", "codex", "--only", "project-goals", "--no-deps", "--rig", d + "/rig.json")
   expect(r.status).toBe(1)
   expect(r.stderr).toContain("1024-byte cap")
-  expect(read(d + "/.codex/skills/project-goals/SKILL.md")).toContain("Stock defaults, no local rig")
+  const stock = "/skills/project-goals/SKILL.md"
+  expect(read(d + "/.codex" + stock)).toBe(read(root + stock))
 })
 test("Codex trusts only installed commands, repairs drift and preserves user slots on uninstall", (d) => {
   const bin = d + "/mock.mjs",

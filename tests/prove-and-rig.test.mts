@@ -280,13 +280,13 @@ test("concurrent proof runs share admission but fence verification and duplicate
   ok(p("verify"))
 })
 
-test("nine workstation roles render once within every installed overlay budget", (d) => {
+test("workstation rig renders only the proof and review slots within budget", (d) => {
   atomic(d + "/rig.json", json(fixture("workstation")))
   const args = ["--home", d, "--json-api=render", "--schema=jstack.install/2", "--rig=" + d + "/rig.json"]
   const result = cli(d, "scripts/install.mjs", args)
   const { schema, slots } = parse<{ schema: string; slots: { name: string; out: string }[] }>(ok(result))
   expect(schema).toBe("jstack.install/2")
-  expect(slots.map((s) => s.name)).toEqual(["orchestrate", "project-goals", "ship"])
+  expect(slots.map((s) => s.name)).toEqual(["code-review", "project-goals"])
   for (const { name, out } of slots) {
     const growth = stat(out + "/SKILL.md")!.size - stat(root + "/skills/" + name + "/SKILL.md")!.size
     expect(growth, name).toBeGreaterThan(0)

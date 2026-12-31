@@ -76,32 +76,42 @@ export function owns(path: string) {
   if (name === "synced") return false
   if (!stat(path)?.isSymbolicLink()) return mark(path).skill === name
   const dest = real(resolve(dirname(path), fs.readlinkSync(path)))
-  const m = mark(dest)
-  return basename(dest) === name && (dirname(dest) === skills || (m.rendered === true && m.skill === name))
+  return basename(dest) === name && (dirname(dest) === skills || isRenderedDir(dest, name))
 }
 export const modified = (path: string) => !stat(path)?.isSymbolicLink() && mark(path).digest !== tree(path)
+export function isRenderedDir(out: string, name: string) {
+  const m = mark(out)
+  return m.rendered === true && m.skill === name
+}
+export function hasSlot(name: string, stock = read(join(skills, name, "SKILL.md"))) {
+  return slotPattern.test(stock)
+}
+export function renderState(
+  name: string,
+  digest: string,
+  dir: string,
+  source = tree(join(skills, name), "source"),
+) {
+  const out = join(dir, name)
+  const m = mark(out)
+  if (m.rendered !== true || m.skill !== name) return "not rendered"
+  if (m.source_digest !== source) return "skill source changed"
+  if (m.rig_digest !== digest) return "rig changed"
+  return m.rendered_digest === tree(out) ? null : "rendered folder edited"
+}
 export function slot(name: string, dir: string, rig: Doc, digest: string) {
   const src = join(skills, name),
     stock = read(join(src, "SKILL.md")),
     text = render(stock, rig),
     out = join(dir, name)
-  const m = mark(out),
-    owned = m.rendered === true && m.skill === name
   const growth = Buffer.byteLength(text) - Buffer.byteLength(stock),
-    source_digest = tree(src, "source")
-  const drift = !owned
-    ? "not rendered"
-    : m.source_digest !== source_digest
-      ? "skill source changed"
-      : m.rig_digest !== digest
-        ? "rig changed"
-        : m.rendered_digest !== tree(out)
-          ? "rendered folder edited"
-          : null
+    source_digest = tree(src, "source"),
+    drift = renderState(name, digest, dir, source_digest),
+    owned = drift !== "not rendered"
   return {
     name,
     out,
-    has_slot: slotPattern.test(stock),
+    has_slot: hasSlot(name, stock),
     text,
     growth,
     owned,
@@ -128,7 +138,9 @@ function stage(out: string, build: (dir: string) => void) {
     () => remove(tmp),
   )
 }
-export function renderSkill(s: ReturnType<typeof slot>, rig_digest: string) {
+export function renderSkill(name: string, rig: Doc, rig_digest: string, dir: string) {
+  ensure(available.includes(name), "unknown skill", 2)
+  const s = slot(name, dir, rig, rig_digest)
   ensure(!s.conflict && !s.over_cap, "render conflict or overlay over cap")
   stage(s.out, (tmp) => {
     atomic(join(tmp, "SKILL.md"), s.text, 0o644)

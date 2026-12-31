@@ -1,5 +1,6 @@
 {
   "name": "jstack",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.31.0",
