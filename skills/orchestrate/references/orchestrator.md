@@ -40,7 +40,9 @@ and recommendation). Honor narrower mode lists.
    protocols for [modeling](../../principles/references/protocol-modeling.md).
 2. Maintain one decision-ready plan in place. Use the authorized publisher
    and a rich HTML layout (design role when available), otherwise local.
-   Lead with simplest complete design, explicit exclusions, alternatives,
+   Prefer lightweight ~50-line outcome charters (goal, exit criteria,
+   anti-Goodhart checks, exclusions) over bloated upfront specs when casting
+   scout + build swarms; cover simplest complete design, alternatives,
    defaults, dependencies, costs, hazards, model bounds and acceptance gates.
    Follow [taste-loop](taste-loop.md) for UX. Bare epic stops here.
 3. File authorized tracking issues for requested, multi-day or cross-repo

@@ -3,16 +3,16 @@
   "caps": {
     "description_bytes": 250,
     "body_bytes": 6144,
-    "total_description_bytes": 1252,
-    "total_body_bytes": 27299,
-    "total_reference_bytes": 52229,
-    "rules_bytes": 1416
+    "total_description_bytes": 1311,
+    "total_body_bytes": 27942,
+    "total_reference_bytes": 52879,
+    "rules_bytes": 1413
   },
   "skill_markdown_bytes": {
     "evolve": 8822,
-    "investigate": 2448,
+    "investigate": 2687,
     "omarchy-dev": 8065,
-    "orchestrate": 26680,
+    "orchestrate": 27793,
     "principles": 11333,
     "project-goals": 8651,
     "ship": 15052

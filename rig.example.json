@@ -4,7 +4,8 @@
     "<harness>"
   ],
   "endpoints": {
-    "ollama": "http://127.0.0.1:<port>"
+    "ollama": "http://127.0.0.1:<port>",
+    "metered_snapshot": "https://quota.example/snapshot"
   },
   "lanes": {
     "web": [
@@ -44,6 +45,12 @@
       "provider": "<provider>",
       "model": "<model>",
       "variant": "<variant>"
+    },
+    "swarm": {
+      "provider": "opencode",
+      "model": "venice-gateway/swarm-deepseek-v4-1-flash-1214",
+      "variant": "low",
+      "max_concurrent": 40
     },
     "flash": {
       "provider": "<provider>",
@@ -95,6 +102,9 @@
     "design": "@lead",
     "fallback": "@local",
     "swarm_orchestrator": "@lead",
-    "swarm_worker": "@flash"
+    "swarm_worker": [
+      "@swarm",
+      "@flash"
+    ]
   }
 }

@@ -71,7 +71,7 @@ success and returns `continue: false` with a `stopReason` on denial.
 | On `restart-continuation` | judgment | Inspect live state and test history. |
 | Verify each PR head | `hooks/stop-proof-guard.mjs`, `bin/jstack.mjs` | Check full head and tracked tree. Missing proof blocks ahead branches. Partial and blocked are incomplete. |
 | Log local review | `bin/jstack.mjs` | ship review and pr-body check evidence, decisions and reasons. |
-| Route multi-repo | judgment | One orchestrator. Offline scenarios check trajectories. |
+| Proactively swarm | judgment | One orchestrator. Offline scenarios check trajectories. |
 | Lane A read-only scour | `bin/jstack.mjs`, `hooks/pre-tool-guard.mjs` | wave profiles, leases, gates and selection. Owner partitions scouts and separates the judge. |
 | Keep cohesive work in one PR | judgment | Group related edits and overlap independent work. |
 | For new repos or packages | judgment | Put review policy at its narrowest scope. |

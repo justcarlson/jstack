@@ -11,6 +11,11 @@ Check installed code, current upstream source and releases, prior decisions
 and live behavior before relying on summaries. Record version, date, scope,
 source permalink or file and line, command, result and uncertainty.
 
+For broad codebase, web or literature investigation, cast parallel read-only
+scouts (5–20+ DeepSeek scouts on disjoint angles), saving concise evidence
+cards with dead ends and verified links to local files before fresh lead
+synthesis.
+
 Start each disputed claim at `default_to_real: false`. Try to disprove it
 independently on the intended path. Compare reuse, deletion and new work under
 the same constraints. In disposable scratch build the smallest falsifying

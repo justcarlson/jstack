@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Route epic, ship epic, epic full auto, swarm, hill-climb and T3 worktree launches. Use for multi-repo work, 3+ parallel threads or 2+ waves. Preserve plan and handoff stops.
+description: Route epic, ship epic, epic full auto, swarm, hill-climb and T3 worktree launches. Use proactively for non-trivial research, audits, multi-track builds, multi-hypothesis debugging or multi-repo work. Preserve plan and handoff stops.
 ---
 
 # Coordinate one goal
@@ -19,8 +19,11 @@ Resolve `ship epic` before generic ship. Cost, effort and fan-out never expand g
 - Bare `swarm`, `/swarm`, swarm mode or run a swarm runs through synthesis,
   proof and handoff. `swarm plan` stops at `plan_ready` for approval.
 - `hill-climb` locks a measurable charter. See [climb](#hill-climb).
-- Without a keyword route multi-repo, 3+ parallel threads or 2+ waves here,
-  preserving the user's requested outcome. Council requires explicit request.
+- Without a keyword proactively route non-trivial research, multi-file audits,
+  multi-angle exploration, multi-track implementation, multi-hypothesis
+  debugging, hill-climbs, multi-repo work, 3+ parallel threads or 2+ waves into
+  swarms, preserving the user's requested outcome. Council requires explicit
+  request.
 
 ## Dispatch
 
@@ -55,10 +58,14 @@ settlement. Return evidence cards or patches, test logs and full head receipts.
 ## Orchestrator
 
 Follow [stages and wakes](references/orchestrator.md) and [wave gates](references/waves.md).
-Lane A read-only 50/50 flat-rate and metered. Lane B <=4 worktree writers,
-zero metered. Use separate merge judgment for competitors. For visible work
-run the [taste-loop](references/taste-loop.md). Apply [review readiness](../ship/SKILL.md#review-readiness)
-and [project goals](../project-goals/SKILL.md) on the integrated head.
+Lane A read-only scour defaults to metered DeepSeek scouts (<=40); Lane B <=12
+isolated worktree writers (metered DeepSeek primary, flat-rate `@helium`
+overflow). Burst on green pace (<=1.00x), throttle to 12 seats + spill to
+`@helium` on yellow (1.00–1.10x), and route to `@helium` on red (>1.10x) or
+daily cap. Use separate cross-family merge judgment for competitors. For visible
+work run the [taste-loop](references/taste-loop.md). Apply
+[review readiness](../ship/SKILL.md#review-readiness) and
+[project goals](../project-goals/SKILL.md) on the integrated head.
 
 Epic wakes only on plan_ready, taste_pick, needs_user, done or blocked.
 Swarm omits taste_pick. Relay decisions once. Unpin only Main you pinned on

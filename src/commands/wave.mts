@@ -227,9 +227,7 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
       if (active.some((l) => l.kind === "writer" && (core_solo || l.core_solo)))
         return { ok: false, reason: "core_solo writer requires exclusive admission", fenced }
       if (isolation !== "worktree") return { ok: false, reason: "writers require worktree isolation", fenced }
-      if (pool === "metered") return { ok: false, reason: "metered writers are disallowed", fenced }
       const cap = Math.min(
-        4,
         p.max_live_writers,
         preset && "max_writers" in preset ? Number(preset.max_writers) : Infinity,
       )

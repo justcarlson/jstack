@@ -27,6 +27,7 @@ import {
   type Options,
   type Doc,
 } from "../cli.mts"
+import { defaults } from "../wave-policy.mts"
 import { locked } from "../lock.mts"
 import { arg, evaluate, round } from "../sprt.mts"
 import { gate0, preflight } from "../climb-checks.mts"
@@ -410,7 +411,11 @@ function processRun(a: Options, d: string, cmd: string): Doc {
     .sort((x, y) => y.score - x.score || x.id.localeCompare(y.id))
   if (cmd === "select-parents") {
     const count = a.num("count", 3)
-    ensure(Number.isInteger(count) && count >= 1 && count <= 4, "writer cap is four", 2)
+    ensure(
+      Number.isInteger(count) && count >= 1 && count <= defaults.max_live_writers,
+      "writer cap is " + defaults.max_live_writers,
+      2,
+    )
     const stone =
       prog.stall_level === "L0"
         ? null

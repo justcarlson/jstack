@@ -9,6 +9,9 @@ export class Fraction {
     this.n = n
     this.d = d
   }
+  add(b: Fraction) {
+    return new Fraction(this.n * b.d + b.n * this.d, this.d * b.d)
+  }
   sub(b: Fraction) {
     return new Fraction(this.n * b.d - b.n * this.d, this.d * b.d)
   }
