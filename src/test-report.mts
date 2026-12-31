@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import type { TestEvent } from "node:test/reporters"
 import { parser } from "sax"
 import {
@@ -39,17 +39,21 @@ async function* fileResults(events: AsyncIterable<TestEvent>) {
 }
 
 const nodeTest = (argv: string[]) => /(^|\/)node(?:\.exe)?$/.test(argv[0] ?? "") && argv.includes("--test")
-export function runTests(argv: string[], run: (args: string[]) => ReturnType<typeof proc>) {
-  if (!nodeTest(argv)) return { ...run(argv), filePasses: 0 }
+export function runTests(argv: string[], run: (args: string[]) => ReturnType<typeof proc>, nodeOptions = "") {
+  if (!nodeTest(argv)) return { ...run(argv), filePasses: undefined }
   return temporary((dir) => {
     const path = join(dir, "file-passes")
     const reporter = "data:text/javascript," + encodeURIComponent("export default " + fileResults.toString())
     const flags = ["--test-reporter=" + reporter, "--test-reporter-destination=" + path]
-    // Preserve the user's reporters and destinations, including Node's implicit defaults.
-    if (!argv.some((x) => /^--test-reporter(?:=|$)/.test(x))) flags.push("--test-reporter=spec")
-    if (!argv.some((x) => /^--test-reporter-destination(?:=|$)/.test(x)))
-      flags.push("--test-reporter-destination=stdout")
-    const result = run([argv[0]!, ...flags, ...argv.slice(1)])
+    // Node pairs reporters with destinations by index, with NODE_OPTIONS first.
+    // Insert our pair after theirs but before any positional test files.
+    const options = [...nodeOptions.replaceAll('"', "").split(/\s+/), ...argv]
+    if (!options.some((x) => /^--test-reporter(?:=|$)/.test(x))) flags.unshift("--test-reporter=spec")
+    if (!options.some((x) => /^--test-reporter-destination(?:=|$)/.test(x)))
+      flags.unshift("--test-reporter-destination=stdout")
+    const last = argv.findLastIndex((x) => /^--test-reporter(?:-destination)?(?:=|$)/.test(x))
+    const at = last < 0 ? 1 : last + (argv[last]!.includes("=") ? 1 : 2)
+    const result = run(argv.toSpliced(at, 0, ...flags))
     return { ...result, filePasses: attempt(() => load<number>(path)) ?? null }
   })
 }
@@ -60,6 +64,8 @@ function junit(input: string, invalid: string) {
   const suites: { start: number; skipped: number; attributes: Record<string, string> }[] = []
   let count = 0,
     skipped = 0,
+    files = 0,
+    file = false,
     skip = false,
     complete = false
   xml.onerror = () => fail(invalid)
@@ -74,6 +80,12 @@ function junit(input: string, invalid: string) {
     if (name === "testcase") {
       ensure(parent === "testsuite" || parent === "testsuites", invalid)
       skip = ["skipped", "disabled", "notrun"].includes(attributes.status ?? "")
+      const title = attributes.name ?? ""
+      file =
+        parent === "testsuites" &&
+        attributes.classname === "test" &&
+        /\.[cm]?[jt]sx?$/i.test(title) &&
+        basename(attributes.file ?? "") === basename(title)
     }
     if (name === "skipped") {
       ensure(parent === "testcase", invalid)
@@ -84,6 +96,7 @@ function junit(input: string, invalid: string) {
     if (name === "testcase") {
       count++
       if (skip) skipped++
+      else if (file) files++
     }
     if (name === "testsuite" || name === "testsuites") {
       const suite = suites.pop()!
@@ -97,7 +110,7 @@ function junit(input: string, invalid: string) {
   }
   xml.write(input).close()
   ensure(complete, invalid)
-  return count - skipped
+  return { passed: count - skipped, files }
 }
 
 function events(input: string, go: boolean, invalid: string) {
@@ -148,7 +161,7 @@ function events(input: string, go: boolean, invalid: string) {
 
 // Parse whole reports before clipping human-readable logs. Missing terminal events
 // are incomplete work, even if an earlier test passed.
-export function executed(text: string, format = "auto", allowEmpty = false, filePasses = 0) {
+export function executed(text: string, format = "auto", allowEmpty = false, filePasses?: number) {
   const input = text.trim()
   const kind =
     format === "auto"
@@ -163,8 +176,10 @@ export function executed(text: string, format = "auto", allowEmpty = false, file
           : "tap"
       : format
   const invalid = "missing, failed, all-skipped or incomplete " + kind + " test report"
-  const checked = (reported: number) => {
-    const passes = reported - filePasses
+  // With wrappers, only the text survives. Discount ambiguous file results
+  // unless we observed an exact count (including zero) from the Node runner.
+  const checked = (reported: number, inferredFiles = 0) => {
+    const passes = reported - (filePasses ?? inferredFiles)
     ensure(Number.isSafeInteger(passes) && (passes > 0 || (allowEmpty && passes === 0)), invalid)
     return passes
   }
@@ -195,7 +210,10 @@ export function executed(text: string, format = "auto", allowEmpty = false, file
     )
     return checked(passes)
   }
-  if (kind === "junit" || kind === "pytest") return checked(junit(input, invalid))
+  if (kind === "junit" || kind === "pytest") {
+    const { passed, files } = junit(input, invalid)
+    return checked(passed, files)
+  }
   if (kind === "go" || kind === "cargo") return checked(events(input, kind === "go", invalid))
   ensure(["tap", "node", "node-test"].includes(kind), "unsupported test report " + kind)
   const lines = input.match(/^(?:not )?ok\b.*$/gm) ?? []
@@ -229,7 +247,8 @@ export function executed(text: string, format = "auto", allowEmpty = false, file
         (!tail || (spec && todo > 0 && tail.startsWith("✖ failing tests:"))),
       invalid,
     )
-    return checked(pass)
+    const files = input.match(/^(?:✔ |ok \d+ - )[^\r\n]*\.[cm]?[jt]sx?(?: \([\d.]+ms\))?\r?$/gim)
+    return checked(pass, files?.length)
   }
   // A Node suite can print a green parent for entirely skipped children.
   ensure(
@@ -244,10 +263,10 @@ export function checkTests(
   format?: string,
   required = false,
   allowEmpty = false,
-  filePasses: number | null = 0,
+  filePasses?: number | null,
 ) {
   ensure(
-    filePasses !== null && Number.isSafeInteger(filePasses) && filePasses >= 0,
+    filePasses === undefined || (filePasses !== null && Number.isSafeInteger(filePasses) && filePasses >= 0),
     "missing Node test summary",
   )
   if (format || required || nodeTest(argv)) return executed(stdout, format, allowEmpty, filePasses)

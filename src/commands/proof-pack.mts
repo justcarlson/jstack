@@ -232,7 +232,10 @@ function main() {
     const report = a.get("test-report", a.get("report"))
     const previous = report ? stat(resolve(cwd, report))?.mtimeMs : undefined
     const invoke = (args: string[]) => proc(args, cwd, { timeout })
-    const r = cmd === "run" ? runTests(command, invoke) : { ...invoke(command), filePasses: 0 },
+    const r =
+        cmd === "run"
+          ? runTests(command, invoke, process.env.NODE_OPTIONS)
+          : { ...invoke(command), filePasses: 0 },
       text = redact(r.stdout + r.stderr)
     const result =
       cmd === "run" && r.status === 0

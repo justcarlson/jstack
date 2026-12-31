@@ -567,6 +567,10 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   expect(proof("verify").status).toBe(1)
   atomic(d + "/empty.test.js", 'import "node:test"')
   expect(proof("run", "--label=check", "--", "node", "--test").status).toBe(1)
+  for (const options of ["", "--test-reporter=tap ", "--test-reporter=junit "]) {
+    ok(proof("run", "--label=check", "--", "sh", "-c", "node --test " + options + "empty.test.js"))
+    expect(proof("verify").stderr).toContain("zero executed tests")
+  }
   ok(proof("run", "--label", "check", "--", "echo", "passed"))
   const file = d + "/app.mts",
     before = read(file)
