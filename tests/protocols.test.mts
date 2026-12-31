@@ -19,6 +19,7 @@ import { defaults, profiles } from "../src/wave-policy.mts"
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
 const when = "2026-12-27T19:24:54Z"
+const waveFixture = fixture<Record<"manifest" | "scout" | "writer" | "first" | "interaction", Doc>>("wave")
 const ledger = ["--state=ledger", "--now=" + when]
 const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
 const admission = ["admit", ...ledger, ...task]
@@ -69,11 +70,7 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   ok(call("close", ...ledger, "--state=c", "--lease-id=" + id, "--error-class=429"))
   expect(route("review", "red", "--state=c")).toMatchObject({ pool: "local" })
   const first = parse<{ lease: { lease_id: string } }>(ok(admit("a", "0.49999998999")))
-  expect(first).toMatchObject({
-    pace_tier: "green",
-    seat_cap: 40,
-    lease: { cold_reserve_micro_cents: 49999999 },
-  })
+  expect(first).toMatchObject(waveFixture.first)
   const replay = parse(ok(admit("a", "0.49999998999")))
   expect(replay).toMatchObject({ idempotent_replay: true, lease: first.lease })
   expect(admit("a", "0.01").status).toBe(2)
@@ -88,20 +85,12 @@ test("twin wave rounds reserves, enforces pace tiers, and caps metered writers v
   expect(admit("d", "0.01").stdout).toMatch(/circuit|429/)
   expect(route("research", "snapshot")).toMatchObject({ pool: "local" })
   atomic(d + "/high", json({ max_live_writers: 16 }))
-  expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject({
-    pace_tier: "green",
-    seat_cap: 40,
-    lease: { max_requests: 24, cold_reserve_micro_cents: 5754000 },
-  })
+  expect(parse(ok(run("--state=scout --profile=epic-scout")))).toMatchObject(waveFixture.scout)
   const bare = run("--state=writers --kind=writer --isolation=worktree")
   expect(parse(bare.stdout)).toMatchObject({ ok: false, reason: "metered writers require a profile" })
   const writer = (i: number, file = "snapshot") =>
     run(`--state=writers --policy=high --profile=epic-code --task-id=t${i}`, file)
-  expect(parse(ok(writer(0, "yellow")))).toMatchObject({
-    pace_tier: "yellow",
-    seat_cap: 12,
-    lease: { max_requests: 40, cold_reserve_micro_cents: 9402000 },
-  })
+  expect(parse(ok(writer(0, "yellow")))).toMatchObject(waveFixture.writer)
   expect(parse(writer(99, "red").stdout)).toMatchObject({ ok: false, reason: "pace above yellow limit" })
   for (let i = 1; i < 12; i++) ok(writer(i))
   expect(parse(writer(12).stdout)).toMatchObject({ ok: false, reason: "max_live_writers reached" })
@@ -239,16 +228,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   atomic(file, "export const live = false\n")
   const patch = git(d, "diff") + "\n"
   atomic(file, before)
-  const manifest = {
-    schema: "jstack.wave-manifest/1",
-    run_id: "r",
-    task_id: "t",
-    base_sha,
-    path_allowlist: ["app.mts"],
-    gate_ids: ["ok"],
-    gates: { ok: { argv: ["grep", "false", "app.mts"] } },
-  }
-  atomic(d + "/manifest", json(manifest))
+  const manifest = { ...waveFixture.manifest, base_sha }
   atomic(d + "/candidate/patch.diff", patch)
   atomic(d + "/candidate/result.json", candidateResult("w", base_sha, "app.mts", patch))
   const gate = () =>
@@ -389,13 +369,7 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   ok(lock(...models))
   ok(lock(...backslashes))
   ok(lock("--spec-dir", "."))
-  for (const bad of [
-    ["--spec-dir", "../models"],
-    ["--spec-dir", "/models"],
-    ["--spec-dir", "///"],
-    ["--manifest", "../spec-lock.json"],
-    ["--manifest", "."],
-  ])
+  for (const bad of fixture<{ invalidArgs: string[][] }>("spec").invalidArgs)
     expect(lock(...bad).status).toBe(2)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\n")
   for (const dir of ["./models", ".\\models\\"])
@@ -500,27 +474,14 @@ test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate"
   }
   make("app.mts", "a")
   make("other.mts", "b")
-  const manifest = (argv: string[]) =>
-    atomic(
-      d + "/manifest",
-      json({
-        schema: "jstack.wave-manifest/1",
-        base_sha,
-        task_id: "t",
-        run_id: "r",
-        path_allowlist: ["*.mts"],
-        gate_ids: ["check"],
-        gates: { check: { argv } },
-      }),
-    )
+  const manifest = (argv: string[]) => {
+    const gates = { check: { argv } }
+    atomic(d + "/manifest", json({ ...waveFixture.manifest, base_sha, path_allowlist: ["*.mts"], gates }))
+  }
   manifest(["sh", "-c", "! test -f other.mts || grep -q true app.mts"])
   const flags = ["--manifest", "manifest"]
   const select = cli(d, wave, ["select", ...flags, "--candidates", "a", "b", "--disjoint"])
-  expect(parse(select.stdout)).toMatchObject({
-    action: "interaction_escalation",
-    passing_count: 2,
-    ok: false,
-  })
+  expect(parse(select.stdout)).toMatchObject(waveFixture.interaction)
   manifest(["sh", "-c", 'sed -i \'s/"fenced": false/"fenced": true/\' "$1"', "gate", d + "/ledger"])
   const late = cli(d, waveSource, ["gate", ...flags, ...ledger, "--candidate=a", "--lease-file", ticket])
   expect(late.stdout).toContain("lease not active in state ledger")
@@ -570,15 +531,10 @@ it("complete runner reports count real executions and reject truncation", () => 
   for (const report of reject.map(wire)) expect(() => executed(report)).toThrow()
 })
 it("twin climb never grants a loss by using the gain threshold or silently rejects at the cap", () => {
+  const flags = "--mode=stochastic --baseline=[1,1,1,1,1] --min-delta=1 --net-loc=-1 --max-pairs=5".split(" ")
   const test = (cand: string) =>
     evaluate(
-      args(
-        "mode baseline candidate min-delta net-loc max-pairs",
-        "",
-        `--mode=stochastic --baseline=[1,1,1,1,1] --candidate=${cand} --min-delta=1 --net-loc=-1 --max-pairs=5`.split(
-          " ",
-        ),
-      ),
+      args("mode baseline candidate min-delta net-loc max-pairs", "", [...flags, "--candidate=" + cand]),
     )
   expect(test("[0,0,1,1,1]")).toMatchObject({ ok: false })
   expect(test("[1,1,1,1,1]")).toMatchObject({ outcome: "keep_simplicity" })

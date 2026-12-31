@@ -10,17 +10,17 @@ CI does. Copy the Omarchy team's method; do not improvise.
 
 ## The upstream standard
 
-The target repository's `AGENTS.md` and *agents/skills/* win over this skill.
-[references/upstream-standard.md](references/upstream-standard.md) covers *omacom/omarchy* CI, `vm-boot`, `omarchy-iso-test`, the `stable` and `edge` images and the PR evidence rules.
+The target repository's `AGENTS.md` and `agents/skills/` win over this skill.
+[references/upstream-standard.md](references/upstream-standard.md) covers `omacom/omarchy` CI, `vm-boot`, `omarchy-iso-test`, the `stable` and `edge` images and the PR evidence rules.
 
 ## Contribute to Omarchy
 
-1. Fork *omacom/omarchy*. In a work folder, never `/usr/share/omarchy`, clone
-   it beside *omacom/omarchy-pkgs*. Branch from `quattro`.
+1. Fork `omacom/omarchy`. In a work folder, never `/usr/share/omarchy`, clone
+   it beside `omacom/omarchy-pkgs`. Branch from `quattro`.
 2. Read `AGENTS.md` and the guide for the area you change.
 3. Run the focused test first in a VM (`bash test/shell.d/<area>-test.sh`,
-   *./test/cli*). Run the full suite when you touch shared code or want CI's
-   verdict. PR CI runs *./test/all* on `stable`, in 4 VM shards. Match it from
+   `./test/cli`). Run the full suite when you touch shared code or want CI's
+   verdict. PR CI runs `./test/all` on `stable`, in 4 VM shards. Match it from
    the work folder:
 
    ```sh
@@ -28,7 +28,7 @@ The target repository's `AGENTS.md` and *agents/skills/* win over this skill.
    omarchy/test/ci-vm "$(omarchy-vm path stable)" . out
    ```
 
-   Read *out/run.log*. Before you blame your change, run it on unchanged
+   Read `out/run.log`. Before you blame your change, run it on unchanged
    `quattro`.
 4. Visual changes (shell, configs, themes, package lists): follow
    `visual-verification.md` in a VM. Start the branch's shell with
@@ -36,8 +36,8 @@ The target repository's `AGENTS.md` and *agents/skills/* win over this skill.
    `omarchy-vm run --copy omarchy` command, capture with `grim`, read the
    capture. The PR body needs before and after captures (a recording for
    motion) under `## Screenshots`, or `No visible change: <reason>`.
-5. Acceptance tests (*test/acceptance.d/*): `omarchy-iso`'s
-   *bin/omarchy-iso-test*; the flags for each kind of change are in the
+5. Acceptance tests (`test/acceptance.d/`): `omarchy-iso`'s
+   `bin/omarchy-iso-test`; the flags for each kind of change are in the
    reference. Add no `oligarchy-tests`: they are experimental.
 6. Commit and open the pull request as `AGENTS.md` says. Upstream CI gives the
    verdict.
@@ -97,10 +97,10 @@ keybindings through QMP (`omarchy-vm shell` prints the socket), not `wtype`.
 `templates/omarchy-vm.yml` adapts upstream's `test.yml` for any repository.
 It runs on `ubuntu-26.04` (GitHub-hosted, KVM)
 with `stable` and `edge` in a matrix, sizes the VM to the runner, runs QEMU in
-an Arch container, holds no secrets, pins action SHAs and uploads *out/*.
+an Arch container, holds no secrets, pins action SHAs and uploads `out/`.
 
-To adopt it, copy `scripts/omarchy-vm` to *test/omarchy-vm*, the template to
-*.github/workflows/omarchy-vm.yml*, and write a *test/all* that runs in the VM
+To adopt it, copy `scripts/omarchy-vm` to `test/omarchy-vm`, the template to
+`.github/workflows/omarchy-vm.yml`, and write a `test/all` that runs in the VM
 
 ## Rules
 

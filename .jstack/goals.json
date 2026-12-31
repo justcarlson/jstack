@@ -61,11 +61,35 @@
       "skills/project-goals/SKILL.md",
       "spec/README.md"
     ],
+    "markdown_external_paths": {
+      "AGENTS.md": [
+        "node_modules/effect/AGENTS.md"
+      ],
+      "NOTICE.md": [
+        ".github/workflows/test.yml"
+      ],
+      "skills/omarchy-dev/SKILL.md": [
+        "./test/cli",
+        "./test/all",
+        "bin/omarchy-iso-test",
+        ".github/workflows/omarchy-vm.yml"
+      ],
+      "skills/omarchy-dev/references/upstream-standard.md": [
+        "docs/testing.md",
+        ".github/workflows/test.yml",
+        "nightly.omarchy.org/stable/latest.json",
+        "./test/all",
+        ".github/workflows/visual-evidence.yml",
+        "bin/omarchy-iso-test",
+        "bin/omarchy-iso-make",
+        "./test/cli"
+      ]
+    },
     "ignore": [
       "scripts/oxlint-plugin-executor/rules/!(no-unlinked-comments).js"
     ],
     "max_legacy_comments": 0,
     "max_legacy_markdown_files": 0,
-    "max_markdown_bytes": 79165
+    "max_markdown_bytes": 79133
   }
 }

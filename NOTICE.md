@@ -37,8 +37,8 @@ Earlier versions applied these contributions to [t3dotgg/tstack](https://github.
 
 - Repositories: <https://github.com/omacom/omarchy>, <https://github.com/omacom/omarchy-iso>
 - License: MIT ([LICENSE-omarchy](LICENSE-omarchy))
-- Copyright: Copyright (c) David Heinemeier Hansson (*omacom/omarchy*); Copyright (c) 2026 Anton Hvornum (*omacom/omarchy-iso*)
-- Scope: `skills/omarchy-dev/scripts/omarchy-vm` and `skills/omarchy-dev/templates/omarchy-vm.yml` adapt upstream's *test/ci-vm*, *.github/workflows/test.yml*, and *test/vm-image/vm-boot*.
+- Copyright: Copyright (c) David Heinemeier Hansson (`omacom/omarchy`); Copyright (c) 2026 Anton Hvornum (`omacom/omarchy-iso`)
+- Scope: `skills/omarchy-dev/scripts/omarchy-vm` and `skills/omarchy-dev/templates/omarchy-vm.yml` adapt upstream's `test/ci-vm`, `.github/workflows/test.yml`, and `test/vm-image/vm-boot`.
 
 ### Executor
 

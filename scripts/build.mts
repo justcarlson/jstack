@@ -59,7 +59,7 @@ for (const input of inputs) {
     bundledPackages.add(parts.slice(0, parts[0]!.startsWith("@") ? 2 : 1).join("/"))
   }
   if (input === "bin/jstack-guard.mts")
-    for (const pkg of ["xstate", "@xstate/effect", "@babel/parser", "yaml", "smol-toml"])
+    for (const pkg of ["xstate", "@xstate/effect", "js-tokens", "yaml", "smol-toml"])
       assert(!bundledPackages.has(pkg), "guard imports " + pkg)
   assert.equal(
     bundledPackages.has("acorn"),

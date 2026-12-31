@@ -1,0 +1,30 @@
+{
+  "manifest": {
+    "schema": "jstack.wave-manifest/1",
+    "run_id": "r",
+    "task_id": "t",
+    "path_allowlist": ["app.mts"],
+    "gate_ids": ["check"],
+    "gates": { "check": { "argv": ["grep", "false", "app.mts"] } }
+  },
+  "first": {
+    "pace_tier": "green",
+    "seat_cap": 40,
+    "lease": { "cold_reserve_micro_cents": 49999999 }
+  },
+  "scout": {
+    "pace_tier": "green",
+    "seat_cap": 40,
+    "lease": { "max_requests": 24, "cold_reserve_micro_cents": 5754000 }
+  },
+  "writer": {
+    "pace_tier": "yellow",
+    "seat_cap": 12,
+    "lease": { "max_requests": 40, "cold_reserve_micro_cents": 9402000 }
+  },
+  "interaction": {
+    "action": "interaction_escalation",
+    "passing_count": 2,
+    "ok": false
+  }
+}

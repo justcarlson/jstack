@@ -1,4 +1,11 @@
 {
+  "invalidArgs": [
+    ["--spec-dir", "../models"],
+    ["--spec-dir", "/models"],
+    ["--spec-dir", "///"],
+    ["--manifest", "../spec-lock.json"],
+    ["--manifest", "."]
+  ],
   "manifest": {
     "safety": [{ "config": "spec/Test.cfg", "min_states": 2 }],
     "liveness": [{ "config": "spec/Live.cfg" }],

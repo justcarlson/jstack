@@ -10,7 +10,7 @@ node bin/jstack.mjs gate proof run --require-tests -- node --test
 node bin/jstack.mjs wave profiles
 ```
 
-A leading `--json` returns a *jstack.receipt/1* with capability, action, success and exit code. Without it, each command keeps its own output. Set `JSTACK_CAPTAIN=1` to wrap the receipt for submission or `JSTACK_EVENTS_FILE` to append a JSONEachRow event locally. Events omit arguments, output and paths. No endpoint is required. The metered snapshot provider reads the existing *jstack.rig/1* endpoint and owner-only token. Host plugin discovery reports optional executables in the bundle.
+A leading `--json` returns a `jstack.receipt/1` with capability, action, success and exit code. Without it, each command keeps its own output. Set `JSTACK_CAPTAIN=1` to wrap the receipt for submission or `JSTACK_EVENTS_FILE` to append a JSONEachRow event locally. Events omit arguments, output and paths. No endpoint is required. The metered snapshot provider reads the existing `jstack.rig/1` endpoint and owner-only token. Host plugin discovery reports optional executables in the bundle.
 
 ## Wave modes
 
@@ -42,7 +42,7 @@ The guard reads one JSON object on stdin. A child cannot settle threads or merge
 ## Gates
 
 - Put one row per suppression in a tracked [debt ledger](../debt.md). The UTC sunset is exclusive. Pass `--check-debt` to test-budget or proof verify to require it.
-- `gate prose` checks tracked source comments, Markdown limits and backticked paths. Set `prose` in `.jstack/goals.json` to enable it in proof verification, or pass `--check-prose`. Use `--base REF` for committed changes or `--staged` for the index. Both reject new violations within legacy limits. Run `--update-ceiling` after cleanup to lower the limits.
+- `gate prose` checks comments, Markdown limits and tracked paths. In `.jstack/goals.json`, `prose` enables proof checks and `markdown_external_paths` maps docs to exact upstream paths. Use `--base REF` from the merge base, `--staged` for the index or `--update-ceiling` to lower limits. Proof also accepts `--check-prose`.
 - Initialize a proof packet in the target checkout. Run steps there or pass an explicit `--cwd`. Each step records the full head and tracked tree digest. Refresh older packets with `init --force` and rerun the gates. Verification with `--check-spec-lock origin/main` requires a strict liveness report.
 - L1 and higher require at least one passing test across the latest runs for each label. Smoke commands can share the packet. Expected failures, replays, attachments and Node file-only passes earn no test credit. For a task without applicable tests, record `run --allow-empty --test-justification "reason" -- COMMAND`. Set both options on `init` for a packet-wide exception, or supply the reason with `note`. Verification prints the count or the exception.
 - Proof recognizes complete reports on stdout. Use `--require-tests` to require one on that step or `--test-report FILE` for a freshly written report. For example, run `gate proof run --test-report .proof/tests.json -- pnpm exec vitest run --reporter=json --outputFile=.proof/tests.json`. Formats for `--report-format` include Vitest JSON, Node TAP, pytest JUnit XML, Go JSON and Cargo JSON events (`vitest`, `tap`, `pytest`, `go`, `cargo`). The empty-run exception cannot excuse a broken required report. Wave gates can specify `require_tests` or `report_format` and always reject empty test reports.

@@ -11,7 +11,7 @@ node scripts/install.mjs check --json --client antigravity
 node scripts/install.mjs reconcile --json --client antigravity
 ```
 
-Pass either `--json-api OP` or `OP --json`. Stdout carries one UTF-8 JSON object. Default replies keep *jstack.install/1*. Pass `--schema jstack.install/2` for the same operations with absolute `runtime.cli` and `runtime.guard` paths. Match `schema` and `operation`, then read `code`. Allow new fields in this version. Never parse human-readable lines to infer ownership. Treat replies as local data because they can include home paths, the validated rig and rendered instructions.
+Pass either `--json-api OP` or `OP --json`. Stdout carries one UTF-8 JSON object. Default replies keep `jstack.install/1`. Pass `--schema jstack.install/2` for the same operations with absolute `runtime.cli` and `runtime.guard` paths. Match `schema` and `operation`, then read `code`. Allow new fields in this version. Never parse human-readable lines to infer ownership. Treat replies as local data because they can include home paths, the validated rig and rendered instructions.
 
 | Operation | Effect |
 | --- | --- |
@@ -28,7 +28,7 @@ Exit 0 means the requested operation succeeded. Exit 1 means drift, refusal or a
 
 - `--home DIR` fixes the client and configuration roots for that home. Without it the process uses the current home, XDG directories and `CODEX_HOME`. All explicit paths resolve against the caller's working directory.
 - `--client all|codex|opencode|claude|antigravity` defaults to all detected clients. An explicit client also works in a new home. `--only name,name` selects skills and adds transitive dependencies unless `--no-deps` is present. Native clients install the entire plugin and skip a selective `--only` operation.
-- `--mode symlink|copy` selects the Codex and OpenCode installation mode. `--rig FILE` requires a valid *jstack.rig/1* file. If omitted, an absent default rig means stock content.
+- `--mode symlink|copy` selects the Codex and OpenCode installation mode. `--rig FILE` requires a valid `jstack.rig/1` file. If omitted, an absent default rig means stock content.
 - `--render-dir DIR` and `--bundle-dir DIR` override the paths returned as `render_root` and `bundle`. The latter names the plugin pointer itself. `--claude-bin FILE` selects the Claude executable. `--hooks-dir DIR` overrides the Git hook directory.
 - `--inspect PATH` adds `inspection` for one entry before the operation. Use with `meta` for a read-only ownership query.
 

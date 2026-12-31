@@ -27,6 +27,9 @@ const ceiling = Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualT
 const decodePolicy = Schema.decodeUnknownSync(
   Schema.Struct({
     markdown_allowlist: globs,
+    markdown_external_paths: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Array(Schema.NonEmptyString)),
+    ),
     strict_paths: globs,
     ignore: globs,
     max_legacy_comments: ceiling,
@@ -48,14 +51,17 @@ type Snapshot =
 function entries(root: string, ref?: string) {
   const rows = exec(ref ? ["git", "ls-tree", "-rz", ref] : ["git", "ls-files", "--stage", "-z"], root)
   const files = new Map<string, string>()
+  const tracked = new Set<string>()
   for (const row of rows.split("\0").filter(Boolean)) {
     const tab = row.indexOf("\t")
     const fields = row.slice(0, tab).split(" ")
     const [mode, oid, stage] = ref ? [fields[0], fields[2], "0"] : fields
     ensure(stage === "0" && oid, "unmerged index")
-    if (mode !== "160000") files.set(row.slice(tab + 1), oid)
+    const name = row.slice(tab + 1)
+    tracked.add(name)
+    if (mode?.startsWith("100")) files.set(name, oid)
   }
-  return files
+  return { files, tracked }
 }
 
 function* blobs(root: string, files: Map<string, string>, names: string[], working: boolean) {
@@ -88,7 +94,16 @@ function* blobs(root: string, files: Map<string, string>, names: string[], worki
   }
 }
 
-function changedLines(root: string, from: string, to: string) {
+type Violation = ReturnType<typeof lex>["violations"][number]
+function previousViolations(root: string, base: Map<string, string>, name: string, to: string) {
+  const from = base.get(name)!
+  const raw = blobs(root, base, [name], false).next().value!.toString()
+  const ext = extname(name).toLowerCase()
+  const before = generatedBundle(ext, raw) ? [] : lex(raw, ext).violations
+  if (!before.length) return () => false
+  const key = (x: Violation, shift = 0) => [x.line + shift, x.type, x.value].join(":")
+  const counts = new Map<string, number>()
+  for (const x of before) counts.set(key(x), (counts.get(key(x)) ?? 0) + 1)
   const patch = exec(
     [
       "git",
@@ -104,15 +119,53 @@ function changedLines(root: string, from: string, to: string) {
     ],
     root,
   )
-  return [...patch.matchAll(/^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@/gm)]
-    .map(([, start, count]) => ({
-      first: Number(start),
-      last: Number(start) + Number(count ?? 1) - 1,
-    }))
-    .filter((x) => x.last >= x.first)
+  const hunks = [...patch.matchAll(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(
+    ([, removed, start, added]) => {
+      const size = Number(added ?? 1)
+      const first = Number(start) + Number(!size)
+      return { first, end: first + size, shift: Number(removed ?? 1) - size }
+    },
+  )
+  let i = 0,
+    shift = 0
+  return (x: Violation) => {
+    while (i < hunks.length && hunks[i]!.end <= x.line) shift += hunks[i++]!.shift
+    if (i < hunks.length && hunks[i]!.first <= x.last) return false
+    const id = key(x, shift)
+    const count = counts.get(id) ?? 0
+    if (count) counts.set(id, count - 1)
+    return count > 0
+  }
 }
 
-function deadPaths(name: string, text: string, tracked: Set<string>) {
+const repoExtensions = new Set([
+  ...source,
+  ".json",
+  ".jsonc",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".md",
+  ".tla",
+  ".cfg",
+  ".sql",
+  ".css",
+  ".html",
+])
+function repoPath(path: string, tracked: Set<string>) {
+  if (path.includes("...") || path.includes("//")) return false
+  if (path.startsWith("./") || path.startsWith("../")) return true
+  if (
+    /^(?:origin|upstream|refs)\/|^(?:application|audio|font|image|message|model|multipart|text|video)\/[^/]+$|^[\w.-]+\/\d+(?:\.\d+)*$/.test(
+      path,
+    )
+  )
+    return false
+  return (
+    tracked.has(path.slice(0, path.indexOf("/"))) || repoExtensions.has(posix.extname(path).toLowerCase())
+  )
+}
+function deadPaths(name: string, text: string, tracked: Set<string>, external: readonly string[] = []) {
   const errors: string[] = []
   let fence = ""
   for (const [i, line] of text.split(/\r?\n/).entries()) {
@@ -126,7 +179,7 @@ function deadPaths(name: string, text: string, tracked: Set<string>) {
       continue
     }
     for (const [, p] of line.matchAll(/`([.\w-]+\/[.\w/-]*)`/gu)) {
-      if (!p || p.includes("...") || p.includes("//")) continue
+      if (!p || !repoPath(p, tracked) || external.includes(p)) continue
       const normalized = posix.normalize(p).replace(/\/$/, "")
       if (!tracked.has(normalized) && !tracked.has(posix.join(dirname(name), normalized)))
         errors.push(name + ":" + (i + 1) + " dead path " + p)
@@ -135,10 +188,16 @@ function deadPaths(name: string, text: string, tracked: Set<string>) {
   return errors
 }
 
-function baseEntries(root: string, view: Snapshot) {
+function baseEntries(root: string, view: Snapshot, head: string | undefined) {
   if (view.kind === "worktree") return
   const ref = proc(["git", "rev-parse", "--verify", "--end-of-options", view.base + "^{commit}"], root)
-  if (ref.status === 0) return entries(root, ref.stdout.trim())
+  if (ref.status === 0) {
+    const tip = ref.stdout.trim()
+    if (view.base === "HEAD") return entries(root, tip).files
+    const common = proc(["git", "merge-base", tip, head ?? "HEAD"], root)
+    ensure(common.status === 0 || common.status === 1, "cannot resolve merge base")
+    return entries(root, common.status === 0 ? common.stdout.trim() : tip).files
+  }
   ensure(
     view.kind === "index" &&
       view.base === "HEAD" &&
@@ -152,10 +211,10 @@ function scan(root: string, view: Snapshot) {
   const working = view.kind === "worktree"
   const update = working && view.action === "update"
   const head = view.kind === "head" ? exec(["git", "rev-parse", "--verify", "HEAD"], root) : undefined
-  const files = entries(root, head)
+  const { files, tracked } = entries(root, head)
   const file = join(root, goalsPath)
   const hasGoals = working ? !!stat(file) : files.has(goalsPath)
-  ensure(hasGoals || !files.has(goalsPath), "missing tracked " + goalsPath)
+  ensure(hasGoals || !tracked.has(goalsPath), "missing tracked " + goalsPath)
   const goals: Doc = hasGoals
     ? decodeGoals(parse(blobs(root, files, [goalsPath], working).next().value!.toString()))
     : {}
@@ -171,13 +230,15 @@ function scan(root: string, view: Snapshot) {
   const listed = patterns(allowlist)
   const maxComments = policy.max_legacy_comments ?? 0,
     maxFiles = policy.max_legacy_markdown_files ?? 0
-  const base = baseEntries(root, view)
-  const tracked = new Set(files.keys())
-  for (const name of files.keys())
+  const base = baseEntries(root, view, head)
+  for (const name of tracked)
     for (let i = name.indexOf("/"); i >= 0; i = name.indexOf("/", i + 1)) tracked.add(name.slice(0, i))
   const names = [...files.keys()].filter((name) => {
     const ext = extname(name).toLowerCase()
-    return !ignored(name) && (ext === ".md" || source.has(ext))
+    if (ignored(name) || (ext !== ".md" && !source.has(ext))) return false
+    if (!working) return true
+    const entry = stat(join(root, name))
+    return entry !== undefined && !entry.isSymbolicLink()
   })
   const problems: string[] = [],
     comments: { issue: string; mandatory: boolean }[] = [],
@@ -192,7 +253,8 @@ function scan(root: string, view: Snapshot) {
     if (ext === ".md") {
       markdown_bytes += bytes.length
       markdown_files++
-      if (listed(name)) problems.push(...deadPaths(name, raw, tracked))
+      if (listed(name))
+        problems.push(...deadPaths(name, raw, tracked, policy.markdown_external_paths?.[name]))
       else unlisted.push(name)
       continue
     }
@@ -201,11 +263,14 @@ function scan(root: string, view: Snapshot) {
     if (!violations.length) continue
     const old = base?.get(name),
       current = files.get(name)!
-    const changed = old && old !== current && maxComments ? changedLines(root, old, current) : []
     const noLegacy = strict(name) || (base !== undefined && !old)
-    for (const { line, last } of violations) {
-      const mandatory = noLegacy || changed.some((x) => x.first <= last && x.last >= line)
-      comments.push({ issue: name + ":" + line + " " + message, mandatory })
+    const previous =
+      !noLegacy && base && old !== current && maxComments
+        ? previousViolations(root, base, name, current)
+        : undefined
+    for (const violation of violations) {
+      const mandatory = noLegacy || (previous !== undefined && !previous(violation))
+      comments.push({ issue: name + ":" + violation.line + " " + message, mandatory })
     }
   }
   for (const { issue, mandatory } of comments)

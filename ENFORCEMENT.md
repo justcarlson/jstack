@@ -89,7 +89,7 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Liveness `checked` requires completed nonempty search | `bin/jstack.mjs` | script | gate spec requires queue exhaustion and positive distinct states. |
 | Unlinked prose comments and unlisted Markdown are banned | `bin/jstack.mjs`, `scripts/oxlint-plugin-executor.js` | script | gate prose and executor/no-unlinked-comments. |
 | Distill cuts must not grow `slop_signals` | `bin/jstack.mjs` | script | gate distill compare --fail-on-shell-game. |
-| Keep `.climb` and `holdout.pin_files` untracked | `bin/jstack.mjs` | script | wave climb preflight rejects tracked state or holdout. |
+| Keep `.climb/` and `holdout.pin_files` untracked | `bin/jstack.mjs` | script | wave climb preflight rejects tracked state or holdout. |
 | No secrets in `~/.config/hindsight/sources.json` | `bin/jstack.mjs` | script | eval discover rejects secret-like config. |
 | No secrets or dangling aliases in `rig.json` | `bin/jstack.mjs` | script | rig write and check validate references and sensitive values. |
 | Metered workers require snapshot endpoint and private auth | `bin/jstack.mjs` | script | rig check --strict checks owner-only auth. Admission checks snapshot freshness under lock. |

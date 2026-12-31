@@ -31,7 +31,7 @@ export const invariants = [
     "scripts/oxlint-plugin-executor.js",
   ],
   ["Distill cuts must not grow `slop_signals`", "bin/jstack.mjs"],
-  ["Keep `.climb` and `holdout.pin_files` untracked", "bin/jstack.mjs"],
+  ["Keep `.climb/` and `holdout.pin_files` untracked", "bin/jstack.mjs"],
   ["No secrets in `~/.config/hindsight/sources.json`", "bin/jstack.mjs"],
   ["No secrets or dangling aliases in `rig.json`", "bin/jstack.mjs"],
   ["Metered workers require snapshot endpoint and private auth", "bin/jstack.mjs"],

@@ -1,5 +1,6 @@
 import { expect } from "@effect/vitest"
-import { atomic, json, load, parse, proc, read } from "../src/cli.mts"
+import { symlinkSync } from "node:fs"
+import { atomic, json, load, parse, proc, read, remove } from "../src/cli.mts"
 import { cli, fixture, git, ok, repo, root, test } from "./helpers.mts"
 
 const gate = (d: string, ...args: string[]) => cli(d, "bin/jstack.mjs gate prose", args)
@@ -28,11 +29,52 @@ test("oxlint and the installed gate agree on every planted comment and literal",
   const { diagnostics } = parse<{ diagnostics: { filename: string; message: string }[] }>(result.stdout)
   const hits = diagnostics.filter((x) => x.message.startsWith("Unlinked prose comment forbidden"))
   expect(new Set(hits.map((x) => x.filename))).toEqual(new Set(Object.keys(bad)))
-  plant({ ...native, "NOTES.md": "stray", "README.md": "`src/does-not-exist.mts`" })
+  const dead = ["src/does-not-exist.mts", "lib/missing", "./other/file"]
+  plant({ ...native, "NOTES.md": "stray", "README.md": dead.map((x) => "`" + x + "`").join(" ") })
   const denied = gate(d)
   expect(denied.status).toBe(1)
-  for (const path of [...Object.keys({ ...bad, ...native }), "NOTES.md", "src/does-not-exist.mts"])
+  for (const path of [...Object.keys({ ...bad, ...native }), "NOTES.md", ...dead])
     expect(denied.stderr).toContain(path)
+})
+test("a deleted citation creates a violation even with legacy headroom and a divergent base", (d) => {
+  repo(d)
+  const file = d + "/app.mts"
+  atomic(d + goals, json({ prose: { max_legacy_comments: 5 } }))
+  const reason = "// legacy\n\n// reason\n"
+  const cited = reason + "// https://github.com/oxc-project/oxc\n"
+  atomic(file, cited)
+  atomic(d + "/old.ts", "// legacy")
+  git(d, "add", ".")
+  git(d, "commit", "-m", "legacy and cited")
+  git(d, "switch", "-c", "main")
+  atomic(d + "/old.ts", "")
+  git(d, "commit", "-am", "upstream cleanup")
+  git(d, "switch", "feature")
+  atomic(file, "const n = 1\n" + cited)
+  git(d, "commit", "-am", "unrelated work")
+  ok(gate(d, "--base", "main"))
+  atomic(file, "const n = 1\n" + reason)
+  git(d, "add", ".")
+  expect(gate(d, "--staged").status).toBe(1)
+  git(d, "commit", "-m", "remove citation")
+  expect(gate(d, "--base", "main").stderr).toContain("app.mts:4")
+})
+test("Flow syntax, tracked links and unstaged deletions survive scanning and proof", (d) => {
+  repo(d)
+  atomic(d + "/flow.js", "function f(a: ?string) {}")
+  atomic(d + "/AGENTS.md", "ok")
+  symlinkSync("AGENTS.md", d + "/CLAUDE.md")
+  git(d, "add", ".")
+  git(d, "commit", "-m", "aliases")
+  ok(cli(d, "bin/jstack.mjs gate distill", ["baseline"]))
+  remove(d + "/app.mts")
+  ok(gate(d, "--update-ceiling"))
+  expect(load(d + goals).prose).toMatchObject({ max_markdown_bytes: 2 })
+  expect(parse(ok(gate(d, "--staged", "--json")))).toMatchObject({ markdown_bytes: 2 })
+  const proof = (...a: string[]) => cli(d, "bin/jstack.mjs gate proof", a)
+  ok(proof("init", "--task=aliases", "--level=L0", "--visibility=public"))
+  ok(proof("run", "--level=L0", "--", "echo", "live"))
+  ok(proof("verify"))
 })
 test("legacy allowances never cover new lines, staged files, strict paths or a ceiling increase", (d) => {
   repo(d)
