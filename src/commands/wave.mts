@@ -38,6 +38,7 @@ import {
   type Pool,
   type Lease,
 } from "../quota.mts"
+import { factoryWave } from "../cartridges/factory-core.mts"
 import { gate } from "../gate.mts"
 const stateSchema = "jstack.wave-state/1"
 const breaker = () => ({
@@ -446,7 +447,14 @@ function execute(a: Options, input?: Snapshot): Reply {
   return reply
 }
 const command = Effect.gen(function* () {
-  const a = yield* Effect.try({ try: () => options(process.argv.slice(2)), catch: describe })
+  const argv = process.argv.slice(2)
+  const [action, ...rest] = argv
+  const remote = ["FACTORY_CORE_URL", "FACTORY_CORE_PUSH_TOKEN", "FACTORY_CORE_READ_TOKEN"].some(
+    (key) => process.env[key] !== undefined,
+  )
+  if (remote && (action === "status" || action === "admit" || action === "close"))
+    return yield* factoryWave(action, rest)
+  const a = yield* Effect.try({ try: () => options(argv), catch: describe })
   const cmd = a.pos[0]
   const metered =
     cmd === "snapshot" ||

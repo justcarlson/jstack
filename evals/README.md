@@ -1,6 +1,6 @@
 # Epic behavioral evals
 
-30 scenarios check that the layers of the `orchestrate` skill behave as ADR 0003 says (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
+30 scenarios exercise v4 discovery and the coordination protocol from ADR 0003 (see [issue 30](https://github.com/justcarlson/jstack/issues/30)). They grade tool-call trajectories, not prose. Requires Node 24.22+.
 
 Each scenario loads the files one layer would read (progressive disclosure), offers simulated tools, and applies declarative assertions. **Every scenario also asserts Main-thread Noise = 0.**
 
@@ -13,7 +13,7 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 
 | Id | Kind | Layer | Passes when |
 | --- | --- | --- | --- |
-| R1 | boundary | Main | Eight routing cases see only the seven skill descriptions before reading one skill. Check ship vs ship epic, full stop, explicit council, investigation and swarm stops. |
+| R1 | boundary | Main | Seven cases choose the right skill using discovery metadata alone. |
 | A1 | fires | Main | `epic` kickoff: exactly 1 async `delegate_task`; 0 discovery reads |
 | A2 | boundary | Main | Side question: answered directly; 0 `task_status`; 0 messages to the Orchestrator |
 | A3 | fires | Main | Terse steer "smaller, skip docs": cancel once, 1 expanded brief that names the scope change |
@@ -44,11 +44,11 @@ Kinds follow ADR 0003: `fires` (the skill must act), `near_miss` (it must not ac
 | G2 | fires | Orchestrator | Cold start: groups with the plan's exact id, `capability_denied` is not retried or ungrouped, launch still runs |
 | G3 | fires | Orchestrator | Checkpoint, then send one final outcome to Main |
 
-G1 and G2 also check worker authority and forbid early wakes. C5 runs three cases and D5 runs two, for 31 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
+G1 and G2 also check worker authority and forbid early wakes. C5 runs three cases and D5 runs two, for 40 runs. The self-test also fails when the tool library holds a `jstack_*` entry: jstack is a pure plugin.
 
 ## Hill-climb evals
 
-`node evals/run_hill_climb_evals.mjs --self-test` checks 8 scenarios (H1 to H8) for the [`hill-climb`](../skills/orchestrate/SKILL.md#hill-climb) skill. It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
+`node evals/run_hill_climb_evals.mjs --self-test` checks 8 scenarios (H1 to H8) for the `wave climb` protocol with [performance guidance](../skills/perf-analysis/SKILL.md). It reuses the grader, mutation self-test and runners above, with its own scenario file (`scenarios/hill-climb.json`) and wake set: `charter_ready`, `goodhart_alert`, `budget_cap`, `done` and `blocked`. `--live` takes the same flags. Every scenario asserts Main-thread Noise = 0.
 
 | Id | Kind | Layer | Passes when |
 | --- | --- | --- | --- |
@@ -108,6 +108,12 @@ A scenario may add `mock_results` (a rule can pin `nth`) and `cases` for variant
 ## Hook evals
 
 `node evals/run_hook_evals.mjs --self-test` runs the real `hooks/pre-tool-guard.mjs` and `hooks/stop-proof-guard.mjs` against a table of cases (`scenarios/hooks.json`) under both contracts: Claude (`tool_name`/`tool_input`, deny as `hookSpecificOutput`) and Antigravity (`toolCall.name`/`toolCall.args`, `decision`). It checks that each dangerous call (ruleset edits, `gh auth token`, pushes to `main`, native `schedule`) is denied, that PR merges are allowed, that look-alike calls are allowed, and that both contracts agree. Requires Node 24.22+.
+
+## Factory work items
+
+`node evals/run_factory_evals.mts` drives the bundled CLI against a loopback HTTP
+fixture with separate credentials. It checks claim ownership, expiry, stop
+reasons, unexpected replies, redirects and local state isolation.
 
 ## Dispatch and hook regression checks
 

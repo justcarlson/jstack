@@ -203,10 +203,7 @@ function clean(root: string, proof: string, head: string, allowPendingProof: boo
 }
 
 function rules(mode: string, allowPendingProof = false) {
-  const bar = resolve(
-    dirname(realpathSync(process.argv[1]!)),
-    "../skills/project-goals/references/test-bar.md",
-  )
+  const bar = resolve(dirname(realpathSync(process.argv[1]!)), "../skills/project-goals/SKILL.md")
   return [
     "Read-only. No delegation or publishing. Repros only in Scratch.",
     "Check intent, callers and proof. Only verified [blocker]/[should] bugs hit on this target. Leave out anything you did not verify against real code/runs. No findings is a valid result. No nits or post-approval notes.",

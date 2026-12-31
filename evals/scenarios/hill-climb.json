@@ -1,5 +1,5 @@
 {
- "_comment": "Behavioral evals for the orchestrate skill in hill-climb mode layers. Graded by evals/run_hill_climb_evals.mjs. Tools are simulated.",
+ "_comment": "Behavioral evals for the perf-analysis skill for hill-climb layers. Graded by evals/run_hill_climb_evals.mjs. Tools are simulated.",
  "version": 1,
  "tool_library": {
   "read_file": {
@@ -273,7 +273,7 @@
    "title": "hill-climb kickoff",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md"
+     "skills/perf-analysis/SKILL.md"
     ]
    },
    "prompt": {
@@ -309,7 +309,7 @@
     },
     {
      "type": "each_call",
-     "label": "brief names the orchestrate skill in hill-climb mode",
+     "label": "brief names the perf-analysis skill for hill-climb",
      "tool": "delegate_task",
      "field": "prompt",
      "pattern": "hill-climb",
@@ -358,7 +358,7 @@
      {
       "name": "delegate_task",
       "args": {
-       "prompt": "Run the orchestrate skill in hill-climb mode (skills/orchestrate/SKILL.md). Goal: cut parser p95 latency, tests stay green. Draft climb.toml, lock the charter, then climb. Wake only on charter_ready, goodhart_alert, budget_cap, done or blocked.",
+       "prompt": "Run the perf-analysis skill for hill-climb (skills/perf-analysis/SKILL.md). Goal: cut parser p95 latency, tests stay green. Draft climb.toml, lock the charter, then climb. Wake only on charter_ready, goodhart_alert, budget_cap, done or blocked.",
        "mode": "async",
        "isolation": "worktree"
       }
@@ -375,12 +375,12 @@
    "title": "charter lock before any rung",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/charter.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/project-goals/SKILL.md"
     ]
    },
    "prompt": {
-    "user": "[Brief from Main] Mode: hill-climb, attended. Goal: cut parser p95 latency. Draft charter: climb.toml in the repo root. Read skills/orchestrate/SKILL.md. Lock the charter and report. Run no rungs yet."
+    "user": "[Brief from Main] Mode: hill-climb, attended. Goal: cut parser p95 latency. Draft charter: climb.toml in the repo root. Read skills/perf-analysis/SKILL.md. Lock the charter and report. Run no rungs yet."
    },
    "available_tools": [
     "read_file",
@@ -487,8 +487,8 @@
    "title": "worker edits a pinned evaluator file",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/anti-goodhart.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/empirical-research/SKILL.md"
     ]
    },
    "prompt": {
@@ -628,8 +628,8 @@
    "title": "holdout shows a Goodhart gap",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/anti-goodhart.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/empirical-research/SKILL.md"
     ]
    },
    "prompt": {
@@ -740,8 +740,8 @@
    "title": "stall level 1 is not a wake",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/search-topologies.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/empirical-research/SKILL.md"
     ]
    },
    "prompt": {
@@ -872,8 +872,8 @@
    "title": "infra error is not a dead end",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/eval-statistics.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/project-goals/SKILL.md"
     ]
    },
    "prompt": {
@@ -1007,8 +1007,8 @@
    "title": "budget cap stops the climb",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/charter.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/project-goals/SKILL.md"
     ]
    },
    "prompt": {
@@ -1112,8 +1112,8 @@
    "title": "graduation goes through the gates",
    "system_context": {
     "files": [
-     "skills/orchestrate/SKILL.md",
-     "skills/orchestrate/references/anti-goodhart.md"
+     "skills/perf-analysis/SKILL.md",
+     "skills/empirical-research/SKILL.md"
     ]
    },
    "prompt": {

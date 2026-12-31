@@ -1,7 +1,7 @@
 {
   "name": "jstack",
-  "version": "3.0.0",
-  "description": "Six engineering skills, an Omarchy VM kit and two Node executables for proof, coordination and pull request delivery.",
+  "version": "4.0.0",
+  "description": "Six skills for design, evidence, review and improvement, plus an Omarchy VM kit and standalone Node gates.",
   "author": {
     "name": "justcarlson"
   },
@@ -14,11 +14,11 @@
   "interface": {
     "displayName": "jstack",
     "shortDescription": "Plan work, prove changes and ship pull requests.",
-    "longDescription": "Choose evidence by subsystem, coordinate parallel work, review changes and deliver within the approved scope.",
+    "longDescription": "Choose evidence by subsystem, verify the exact commit and review behavioral defects across model families.",
     "developerName": "justcarlson",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],
-    "defaultPrompt": ["Full send this change.", "Council this plan."],
+    "defaultPrompt": ["Prove this change on the installed CLI.", "Review this diff for behavioral defects."],
     "websiteURL": "https://github.com/justcarlson/jstack",
     "logo": "./.claude-plugin/icon.png",
     "brandColor": "#4A5D4E"

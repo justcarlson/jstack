@@ -1,6 +1,6 @@
 # Canonical PR-body lint. Copy to .github/workflows/pr-body.yml in each repo,
 # and copy bin/jstack.mjs to .github/scripts/jstack.mjs.
-# No `edited` trigger: ship runs the same script before the body is posted.
+# No `edited` trigger: jstack runs the same script before the body is posted.
 name: pr-body
 
 on:
@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: "24.22.0"
           package-manager-cache: false
-      - name: Check the body follows the ship skill
+      - name: Validate PR body
         env:
           BASE_REF: ${{ github.base_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}

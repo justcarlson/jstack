@@ -12,6 +12,25 @@ node bin/jstack.mjs wave profiles
 
 A leading `--json` returns a `jstack.receipt/1` with capability, action, success and exit code. Without it, each command keeps its own output. Set `JSTACK_CAPTAIN=1` to wrap the receipt for submission or `JSTACK_EVENTS_FILE` to append a JSONEachRow event locally. Events omit arguments, output and paths. No endpoint is required. The metered snapshot provider reads the existing `jstack.rig/1` endpoint and owner-only token. Host plugin discovery reports optional executables in the bundle.
 
+## Wave modes
+
+`status`, `admit` and `close` use the factory work-item API when configured.
+Use an HTTPS origin or loopback HTTP for local development. Incomplete configuration,
+redirects, invalid receipts and HTTP failures stop the command. After a lost
+response check status before retrying. A new claim by the same actor renews its TTL.
+
+| Command | HTTP operation | Inputs |
+| --- | --- | --- |
+| `wave status` | GET `/api/work-items` or `/api/work-items/:id` | Optional `--task-id`. Use the read credential. |
+| `wave admit` | POST `/api/work-items/:id/claim` | `--task-id`, agent identity and `--ttl-seconds` (1–86400, default 900). |
+| `wave close` | POST `/api/work-items/:id/stop` | `--lease-id` from admission, agent identity and an explicit `--reason`. |
+
+Agent identity comes from `--coordinator-id` or `T3CODE_THREAD_ID`. The server owns
+scope, claim conflicts and transitions. A stop ends the work item. It cannot attest
+to a successful build or release a local metered reservation. Use local mode to
+settle previously issued local leases. Routing, snapshots, gates and selection
+remain local. Never give a factory claim to a hook expecting a local nonce.
+
 ## Client hooks
 
 - Claude Code loads PreToolUse, PostCompact and Stop from `hooks/hooks.json`. Codex 0.180.0 uses the same file through the Codex plugin manifest. Trust the plugin hooks in the client. Both resolve `CLAUDE_PLUGIN_ROOT` inside the plugin cache.

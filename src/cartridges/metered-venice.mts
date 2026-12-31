@@ -16,7 +16,7 @@ import {
   using,
   type Options,
 } from "../cli.mts"
-import { loadRig, validMeteredUrl } from "../rig.mts"
+import { loadRig, validServiceUrl } from "../rig.mts"
 import type { SnapshotProvider } from "./ports.mts"
 const configFile = (name: string) =>
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "jstack", name)
@@ -70,7 +70,7 @@ function snapshotUrl(a: Options) {
 }
 async function fetchSnapshot(a: Options) {
   const url = snapshotUrl(a)
-  ensure(validMeteredUrl(url), "metered snapshot URL requires https or loopback http")
+  ensure(validServiceUrl(url), "metered snapshot URL requires https or loopback http")
   const file = a.get("metered-auth-file", process.env.JSTACK_METERED_AUTH_FILE)
   const token =
     !file && process.env.JSTACK_METERED_AUTH_TOKEN !== undefined

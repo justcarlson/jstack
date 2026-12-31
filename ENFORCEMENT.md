@@ -62,19 +62,12 @@ success and returns `continue: false` with a `stopReason` on denial.
 
 | Rule | Enforcer | Note |
 | --- | --- | --- |
-| Build the full target directly | judgment | Assess production and explicit gates. |
-| Follow `ship` authority | `scripts/validate-skills.mjs` | Checks authority and readiness links. Owner interprets grants. |
-| In owned repos merge | `bin/jstack.mjs` | ship status, pr-body, review, wait and proof contribute evidence. Owner confirms authority and current head. |
-| Use T3 `schedule_task` | `hooks/pre-tool-guard.mjs` | Block native schedule. Owner selects the wait. |
-| Never settle or archive your active thread | `hooks/pre-tool-guard.mjs` | Deny self and child settlement. Owner verifies launch and live state. |
-| Never loop `t3_thread_wait` | judgment | Requires the preceding tool result. |
-| On `restart-continuation` | judgment | Inspect live state and test history. |
-| Verify each PR head | `hooks/stop-proof-guard.mjs`, `bin/jstack.mjs` | Check full head and tracked tree. Missing proof blocks ahead branches. Partial and blocked are incomplete. |
-| Log local review | `bin/jstack.mjs` | ship review and pr-body check evidence, decisions and reasons. |
-| Proactively swarm | judgment | One orchestrator. Offline scenarios check trajectories. |
-| Lane A read-only scour | `bin/jstack.mjs`, `hooks/pre-tool-guard.mjs` | wave profiles, leases, gates and selection. Owner partitions scouts and separates the judge. |
-| Keep cohesive work in one PR | judgment | Group related edits and overlap independent work. |
-| For new repos or packages | judgment | Put review policy at its narrowest scope. |
+| Honor the full request | `hooks/pre-tool-guard.mjs` | Hooks deny protected actions. The owner checks the scope of the grant. |
+| Decide with | judgment | Rank outcomes and test assumptions on the intended target. |
+| Ship with | `bin/jstack.mjs` | Bench checks paired samples and caps. The coordinator checks independence and comparable work. |
+| Verify the exact head | `hooks/stop-proof-guard.mjs`, `bin/jstack.mjs` | Proof verifies the head, inputs, test count and any explicit exception. |
+| Keep one writer | `bin/jstack.mjs`, `bin/jstack-guard.mjs` | Local tickets bind workers. Remote claims use factory-core, whose Lander owns the writer. |
+| Evolve with | `bin/jstack.mjs`, `scripts/validate-skills.mjs` | Paired scoring and byte limits are deterministic. The author supplies blinded observations. |
 
 ## Skill enforcers
 
@@ -84,15 +77,15 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Never edit GitHub rulesets or branch protection | `hooks/pre-tool-guard.mjs` | hook | Reject protection changes. Verified pre- and post-compaction on all 4 clients. |
 | Never run `gh auth token` or `--show-token` | `hooks/pre-tool-guard.mjs` | hook | Deny token disclosure. Verified pre- and post-compaction on all 4 clients. |
 | Never commit or push with `--no-verify` / `git commit -n` | `hooks/pre-tool-guard.mjs` | hook | Require Git verification hooks on commit and push. Verified pre- and post-compaction on all 4 clients. |
-| Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook + prose | Reject bypasses and child merges. |
-| Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook + prose | Deny remove, move and ungroup. |
-| Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook + prose | Use ship wait. |
-| Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.mjs` | hook + prose | Reject missing or blank refs. Verify the target independently. |
-| Codex non-OpenAI delegation and shell model bypasses | `bin/jstack-guard.mjs` | hook + prose | Inspect direct, nested and shell targets. Require final-hop controls. |
-| Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.mjs` | hook + prose | Check supported write tools. |
-| Wave admission, lease binding, and deterministic gate | `bin/jstack.mjs`, `bin/jstack-guard.mjs` | hook + prose | Profiles, quota windows, solo globs, locked reservations, live nonces and manifest gates. No council exception. |
-| Worker tool and compaction limits | `bin/jstack-guard.mjs`, `bin/jstack.mjs` | hook + prose | Count observed child events and check reported totals with wave worker. |
-| Single canonical owner and reference byte ratchet | `scripts/validate-skills.mjs`, `size-budget.json` | validator | Check names, links, slots, policy, cards, per-skill and total bytes. |
+| Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook | Reject bypasses and child merges. |
+| Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook | Deny remove, move and ungroup. |
+| Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook | Deny child watchers. |
+| Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.mjs` | hook | Reject missing or blank refs. Verify the target independently. |
+| Codex non-OpenAI delegation and shell model bypasses | `bin/jstack-guard.mjs` | hook | Inspect direct, nested and shell targets. Require final-hop controls. |
+| Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.mjs` | hook | Check supported write tools. |
+| Wave admission, lease binding, and deterministic gate | `bin/jstack.mjs`, `bin/jstack-guard.mjs` | hook + prose | Profiles, quota windows, solo globs, locked reservations, live nonces and manifest gates. |
+| Worker tool and compaction limits | `bin/jstack-guard.mjs`, `bin/jstack.mjs` | hook | Count observed child events and check reported totals with wave worker. |
+| Single canonical owner and reference byte ratchet | `scripts/validate-skills.mjs`, `size-budget.json` | validator | Check names, links, slots, policy, per-skill and total bytes. |
 | Liveness `checked` requires completed nonempty search | `bin/jstack.mjs` | script | gate spec requires queue exhaustion and positive distinct states. |
 | Distill cuts must not grow `slop_signals` | `bin/jstack.mjs` | script | gate distill compare --fail-on-shell-game. |
 | Keep `.climb/` and `holdout.pin_files` untracked | `bin/jstack.mjs` | script | wave climb preflight rejects tracked state or holdout. |
@@ -109,5 +102,5 @@ success and returns `continue: false` with a `stopReason` on denial.
 
 CI extracts the legacy spec checker when present on the base, otherwise
 that base's `bin/jstack.mjs` and runs gate spec. Both check the base manifest
-and all six models with strict liveness. See
-[the reusable gate](skills/principles/templates/spec-gate.yml).
+and all eight models with strict liveness. See
+[the reusable gate](skills/design-principles/templates/spec-gate.yml).
