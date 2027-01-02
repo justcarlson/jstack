@@ -16,6 +16,7 @@ import { locked } from "../src/lock.mts"
 import { dec } from "../src/money.mts"
 import { reserve } from "../src/quota.mts"
 import { defaults, profiles } from "../src/wave-policy.mts"
+import specFixture from "./fixtures/spec.json" with { type: "json" }
 import waveFixture from "./fixtures/wave.json" with { type: "json" }
 const wave = "bin/jstack.mjs wave",
   waveSource = "bin/jstack.mts wave"
@@ -322,10 +323,7 @@ test("gate0 counts a full deletion against the replacement's line budget", (d) =
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
   const tool = "bin/jstack.mjs gate spec"
-  const { manifest, report } = fixture<{
-    manifest: Doc
-    report: { safety: Doc[]; liveness: Doc[]; flips: Doc[] }
-  }>("spec")
+  const { manifest, report } = specFixture
   const config = "spec/Test.cfg"
   atomic(d + "/spec/spec-lock.json", json(manifest))
   atomic(d + "/" + config, "SPECIFICATION Spec\nINVARIANT Owned\n")
@@ -368,8 +366,7 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   ok(lock(...models))
   ok(lock(...backslashes))
   ok(lock("--spec-dir", "."))
-  for (const bad of fixture<{ invalidArgs: string[][] }>("spec").invalidArgs)
-    expect(lock(...bad).status).toBe(2)
+  for (const bad of specFixture.invalidArgs) expect(lock(...bad).status).toBe(2)
   atomic(d + "/" + cfg, "SPECIFICATION Spec\n")
   for (const dir of ["./models", ".\\models\\"])
     rejected("models/Test.cfg dropped INVARIANT Owned", "--spec-dir", dir)
@@ -384,25 +381,18 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
   rejected("Root.cfg dropped INVARIANT Alive", "--spec-dir", ".")
 })
 
-test("twin ship reconciles lost acknowledgments and honors revocation before send", (d) => {
+test("twin ship reconciles lost acknowledgments and rechecks delegated authority before send", (d) => {
+  repo(d)
   const store = d + "/intent",
-    head = "a".repeat(40),
+    head = git(d, "rev-parse", "HEAD"),
+    tree = git(d, "rev-parse", "HEAD^{tree}"),
     pr = "example/project#1"
-  const view: Observation = {
-    pr,
-    head,
-    tree: head,
-    checks: true,
-    review: "APPROVE",
-    unresolved: 0,
-    full_stop: false,
-    state: "open",
-  }
-  const grant = { pr, head, tree: head, merge: true, full_stop: false }
-  const authorize = (v: Observation) => readiness(v, grant, true)
+  const target = { pr, head, tree, full_stop: false }
+  const grant = { ...target, merge: true }
+  const view: Observation = { ...target, checks: true, review: "APPROVE", unresolved: 0, state: "open" }
   const port = {
     observe: () => view,
-    authorize,
+    authorize: (v: Observation) => readiness(v, grant, true),
     send: () => {
       atomic(d + "/effect", json(load(store)))
       git(d, "invalid-command")
@@ -417,25 +407,34 @@ test("twin ship reconciles lost acknowledgments and honors revocation before sen
     const observe = () => (stat(file) ? { ...view, ...change } : view)
     expect(reconcile(file, pr, { ...port, observe }, true)).toMatchObject({ state: "pending" })
   }
-  expect(readiness(view, grant, true, true).ready).toBe(false)
+  expect(readiness(view, { ...grant, merge: false }, true).ready).toBe(false)
   const next = { ...view, head: "b".repeat(40), tree: "c".repeat(40) }
   const sent: string[] = []
-  reconcile(
-    store + "head",
-    pr,
-    {
-      observe: (key) => ({ ...next, absent_key: key! }),
-      authorize: (v) => readiness(v, { ...grant, head: next.head, tree: next.tree }, true),
-      send: (intent) => sent.push(intent.head),
-    },
-    true,
-  )
+  const retry = {
+    observe: (key?: string) => ({ ...next, absent_key: key! }),
+    authorize: (v: Observation) => readiness(v, { ...grant, head: next.head, tree: next.tree }, true),
+    send: (intent: { head: string }) => sent.push(intent.head),
+  }
+  reconcile(store + "head", pr, retry, true)
   expect(sent).toEqual([next.head])
   atomic(d + "/grant", json(grant))
   atomic(d + "/view", json(view))
-  const status = cli(d, "bin/jstack.mjs", ["ship", "status", "--pr", pr, "--grant=grant", "--snapshot=view"])
+  const child = { T3CODE_THREAD_ID: "thread:delegated-task:ship" }
+  const ship = (action: string, ...flags: string[]) =>
+    cli(d, "bin/jstack.mjs ship", [action, "--pr", pr, "--grant=grant", ...flags], "", child)
+  const status = ship("status", "--snapshot=view")
   expect(status.status).toBe(1)
   expect(parse(status.stdout)).toEqual({ ready: false, reasons: ["proof"] })
+  const proof = (...args: string[]) => ok(cli(d, "bin/jstack.mjs gate proof", args))
+  proof("init", "--task=ship", "--level=L1")
+  proof("run", "--require-tests", "--", "node", "-e", 'require("node:test")("load",()=>import("./app.mts"))')
+  proof("verify")
+  atomic(d + "/merged", json(merged()))
+  atomic(d + "/driver", '#!/bin/sh\nif [ "$1" = merge ]; then mv merged view; else cat view; fi\n', 0o755)
+  const driver = "--driver=./driver"
+  expect(parse(ok(ship("status", driver)))).toEqual({ ready: true, reasons: [] })
+  expect(ship("merge", driver, "--snapshot=view").status).not.toBe(0)
+  expect(parse(ok(ship("merge", driver)))).toMatchObject({ pr, head, tree, state: "merged" })
 })
 test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate", (d) => {
   repo(d)

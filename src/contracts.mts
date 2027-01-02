@@ -19,7 +19,7 @@ export const invariants = [
   ["Keep installed host apps intact", "hooks/pre-tool-guard.mjs"],
   ["Never merge with `--admin`", "hooks/pre-tool-guard.mjs"],
   ["Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.mjs"],
-  ["Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.mjs"],
+  ["Delegated children cannot settle or archive threads", "hooks/pre-tool-guard.mjs"],
   [
     "Only user threads launch top-level threads (`t3_thread_launch`, `create_threads`)",
     "hooks/pre-tool-guard.mjs",

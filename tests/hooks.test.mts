@@ -1,20 +1,13 @@
 import compliance from "./fixtures/compliance.json" with { type: "json" }
+import guards from "./fixtures/guards.json" with { type: "json" }
 import { expect } from "@effect/vitest"
 import { mkdirSync, symlinkSync } from "node:fs"
-import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
+import { env, git, repo, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
-const { main, block, allow, threadCalls, calls, lease, invalidLeases, inputs } = fixture<{
-  lease: { coordinator_id: string; target: Doc }
-  invalidLeases: Doc[]
-  inputs: [boolean, unknown][]
-  main: string[]
-  block: string[]
-  allow: string[]
-  threadCalls: ["deny" | "allow", string, Doc, string?, NodeJS.ProcessEnv?][]
-  calls: Record<string, [string, Doc | "INPUT"]>
-}>("guards")
+type Call = ["deny" | "allow", string, Doc, string?, NodeJS.ProcessEnv?]
+const { main, block, allow, childCalls, threadCalls, calls, lease, invalidLeases, inputs } = guards
 function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
   const name = tool === "Bash" ? "run_command" : tool
   const ps = [
@@ -32,7 +25,7 @@ test("four clients recognize shell wrappers, input files and the actual branch",
   both(true, env(d), "execute", { code: 'fetch("/user/repos",{method:"POST"})' })
   for (const command of block) both(true, env(d), "Bash", { command })
   for (const command of allow) both(false, env(d), "Bash", { command })
-  for (const [deny, value] of inputs) {
+  for (const [deny, value] of inputs as [boolean, unknown][]) {
     atomic(d + "/in", json(value))
     for (const flag of ["--input-file", "--file"])
       for (const sep of ["=", " "])
@@ -43,8 +36,16 @@ test("four clients recognize shell wrappers, input files and the actual branch",
   git(d, "checkout", "-b", "main")
   for (const command of main) both(true, env(d), "Bash", { command })
 })
+test("delegated PR merges and watches preserve branch and thread protections", (d) => {
+  for (const T3CODE_THREAD_ID of ["thread:delegated-task:c", "thread:subagent:s"]) {
+    for (const [decision, tool, args] of childCalls as Call[])
+      both(decision === "deny", env(d, { T3CODE_THREAD_ID }), tool, args)
+    const wait = cli(d, "bin/jstack.mjs ship wait", ["1"], "", { T3CODE_THREAD_ID })
+    expect(parse(ok(wait))).toEqual({ pr: "1", tool: "watch_pull_request" })
+  }
+})
 test("all four clients enforce thread ownership and top-level launch rules across wrappers", (d) => {
-  for (const [decision, method, args, T3CODE_THREAD_ID, vars] of threadCalls) {
+  for (const [decision, method, args, T3CODE_THREAD_ID, vars] of threadCalls as Call[]) {
     const e = env(d, { T3CODE_THREAD_ID, ...vars })
     function fill(x: unknown): unknown {
       if (x === "INPUT") return args

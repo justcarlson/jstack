@@ -16,7 +16,6 @@ const CHILD_SETTLE_REASON = "Delegated children cannot settle or archive threads
 const ADMIN_MERGE_REASON =
   "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
 const UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
-const CHILD_WATCH_REASON = "Delegated children may not call watch_pull_request; use jstack ship wait instead."
 const CHILD_LAUNCH_REASON =
   "Delegated children cannot launch top-level threads (t3_thread_launch or create_threads). Do the scoped work directly and report back."
 const LAUNCHED_FANOUT_REASON =
@@ -37,9 +36,7 @@ import { parseShell, readShellFile, shellPath, type ShellInput } from "./shell.m
 import { parse as program } from "acorn"
 import { Predicate } from "effect"
 const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
-const childMerge = "Delegated children cannot merge pull requests."
-const privileged =
-  /(?:t3thread(?:organize|launch|group)|createthreads|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
+const privileged = /(?:t3thread(?:organize|launch|group)|createthreads|delegatetask)$/
 const launchedPrefix = /^mcp:launch:/i
 export const isChild = (id: string) => /^thread:(delegated-task|subagent):/i.test(decoded(id))
 export const isLaunched = (id: string) => launchedPrefix.test(decoded(id))
@@ -63,8 +60,7 @@ import { isMeteredSwarmModel } from "./wave-policy.mts"
 
 type Reason = string | undefined
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
-const knownMcp =
-  /^mcp_.+_(t3_?thread_?(?:organize|launch|group)|create_?threads|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request)$/
+const knownMcp = /^mcp_.+_(t3_?thread_?(?:organize|launch|group)|create_?threads|delegate_?task)$/
 const tail = (s: string) =>
   norm(
     s
@@ -261,13 +257,11 @@ const createsRepository = (text: string) =>
 function github(
   name: string,
   args: string[],
-  child: boolean,
   cwd: string,
   env: NodeJS.ProcessEnv,
   stdin: ShellInput,
 ): Reason {
   const joined = args.join(" ")
-  if (child && /\/merge(?:[/?#\s]|$)|\bmergePullRequest\b/i.test(joined)) return childMerge
   let write = false,
     method = ""
   if (name === "gh") {
@@ -294,7 +288,6 @@ function github(
       flags.some((f) => /^--admin($|=)/.test(f) && f.toLowerCase() !== "--admin=false")
     )
       return ADMIN_MERGE_REASON
-    if (child && group === "pr" && verb === "merge") return childMerge
     if (group === "repo" && verb && has(verb, "create new")) return createRepo(flags, cwd, env)
     if (group !== "api") return
   }
@@ -403,7 +396,6 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     const key = tail(id),
       v = flat(params),
       action = str(v.action).trim().toLowerCase()
-    if (child && (key.endsWith("pullrequestmerge") || key.endsWith("mergepullrequest"))) return childMerge
     if (key === "t3threadlaunch" || key === "createthreads") {
       if (child) return CHILD_LAUNCH_REASON
       if (launched) return LAUNCHED_FANOUT_REASON
@@ -426,7 +418,6 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       !/^(get|list|read|view|check|fetch|search|describe|show)/.test(key)
     )
       return RULESET_REASON
-    if (key === "watchpullrequest" && child) return CHILD_WATCH_REASON
     if (key === "t3threadgroup" && has(action, "ungroup remove move")) return UNGROUP_REASON
     if (key === "t3threadorganize" && has(action, "settle archive")) {
       if (child) return CHILD_SETTLE_REASON
@@ -499,11 +490,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
         if (why) return why
       }
     }
-    if (
-      /t3_?thread|create_?threads|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request|\btools\s*(?:\?\.|\[|\.)/i.test(
-        text,
-      )
-    ) {
+    if (/t3_?thread|create_?threads|delegate_?task|\btools\s*(?:\?\.|\[|\.)/i.test(text)) {
       const ast = attempt(() =>
         program(text, {
           ecmaVersion: "latest",
@@ -644,7 +631,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       return unknownTarget
     if (mutatesHostApp(cmd, args, stdin, (file) => protectedPath(file, base))) return hostAppReason
     if (cmd === "git") return gitCommand(args, base, cwd, env)
-    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child, base, env, input)
+    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, base, env, input)
     if (has(cmd, "node nodejs bun deno tsx")) {
       if (stdin.length) {
         const why = code(stdin.join("\n"))

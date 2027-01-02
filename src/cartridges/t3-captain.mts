@@ -5,9 +5,6 @@ export const captain = {
   }),
   wait: (pr, env) => ({
     pr,
-    tool:
-      env.T3CODE_THREAD_ID && !/^thread:(delegated-task|subagent):/.test(env.T3CODE_THREAD_ID)
-        ? "watch_pull_request"
-        : "pr-wait",
+    tool: env.T3CODE_THREAD_ID ? "watch_pull_request" : "pr-wait",
   }),
 } satisfies Cartridges
