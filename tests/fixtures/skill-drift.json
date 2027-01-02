@@ -1,0 +1,25 @@
+{
+  "links": {
+    "../code-review/SKILL.md": "leaves skills/empirical-research/",
+    "/abs": "is absolute",
+    "gone.md": "does not resolve",
+    "%2e%2e/code-review/SKILL.md": "leaves skills",
+    "file:///abs": "invalid link"
+  },
+  "budgets": [
+    ["body_bytes", 99999, "must be 5400"],
+    ["total_description_bytes", 100, "> ratchet"],
+    ["total_description_bytes", 99999, "shrank"],
+    ["rules_bytes", 10, "rules_bytes"],
+    ["total_body_bytes", 100, "total_body_bytes"],
+    ["total_markdown_bytes", 18000, "shrank"],
+    ["markdown_files", 9, "shrank"]
+  ],
+  "manifests": [
+    "package.json",
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".agents/plugins/marketplace.json"
+  ]
+}

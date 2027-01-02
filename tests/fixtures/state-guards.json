@@ -1,0 +1,24 @@
+{
+  "reject": {
+    "array.ts": "['A','B'].includes(x.state)",
+    "set.ts": "new Set(['A','B']).has(x.state)",
+    "assertions.ts": "(['A','B'] as const).includes((x['state']! as 'A'))",
+    "branches.ts": "if (x.state === 'A') a(); else if (x.state === 'B') b(); else if (x.state === 'C') c()",
+    "mixed.ts": "if (x.state === 'A' || x.state === 'B') a(); else if ((x as Job).state === 'C') c()",
+    "or.ts": "x.state === 'A' || x.state === 'B' || x.state === 'C'",
+    "and.ts": "'A' != x.state && x.state !== 'B' && x.state !== 'C' && x.state !== 'D'",
+    "ternary.ts": "job.item.state == 'A' ? a() : job . item.state === 'B' ? b() : job.item['state'] === 'C' ? c() : d()"
+  },
+  "accept": {
+    "response.ts": "if (res.status === 200) ok(); ['A','B'].includes(res.status)",
+    "boundary.ts": "if (!config) stop(); if (x.state !== undefined) run()",
+    "effect.ts": "Predicate.isTagged(x, 'A'); Match.valueTags(x, handlers)",
+    "snapshot.ts": "pr.state === 'MERGED' || pr.state === 'CLOSED'; view.state === 'open'",
+    "dynamic.ts": "['A','B'].includes(x[state]); new Set(['A']).has(x.state)",
+    "distinct.ts": "x.state === 'A' || x.state === 'B' || x.state === 'A' || y.state === 'C'",
+    "separate.ts": "if (x.state === 'A') a(); if (x.state === 'B') b(); if (x.state === 'C') c()",
+    "nested.ts": "x.state === 'A' || x.state === 'B' || (x.state === 'C' ? c() : d())",
+    "keys.ts": "x['a b'].state === 'A' || x['ab'].state === 'B' || x['ab'].state === 'C'",
+    "types.d.ts": "declare const active: boolean = ['A','B'].includes(x.state)"
+  }
+}

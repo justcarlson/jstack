@@ -7,26 +7,27 @@ description: Review a diff blind across independent model families. Identify blo
 
 ## Blind review
 
-Freeze the intended outcome, base and head SHAs, scoped diff and
-[proof](../project-goals/SKILL.md). Strip authorship, commit messages,
-model names and prior verdicts. Give each reviewer the same packet and a
-clean environment. Keep credentials with the coordinator.
+Freeze the goal, base and head SHAs, scoped diff, repo `AGENTS.md`
+`## Code Review Rules` and [proof](../project-goals/SKILL.md). Strip
+authorship, commit messages, model names and prior verdicts. Give each
+reviewer only this blinded packet and a clean environment. Only the
+coordinator holds credentials.
 
-Never review your own work. Use independent reviewer families distinct from
-each other and every builder. For factory-core, assign two builder families
-and two reviewer families. Share only the blinded packet. Collect both
-verdicts before comparing them.
+Never review your own work. Use reviewer families independent of each
+other and all builders. For factory-core, use two builder and two
+reviewer families. Compare only after both verdicts arrive.
 
 ## Blocking evidence
 
-Block only on a live reproduction, a violated invariant or a behavioral
-defect reachable on the target. Give the location, input, expected and actual
-result, and a command or concrete trace. [Test competing explanations](../empirical-research/SKILL.md).
+Block only on live reproductions, violated invariants (including
+`## Code Review Rules`) or behavioral defects reachable on the target.
+Give location, input, expected and actual results and a command or concrete
+trace. [Test competing explanations](../empirical-research/SKILL.md).
 Omit preferences, speculative failures and style changes.
 
-Stop after one clean round. For a demonstrated defect, fix the cause and
-submit the new head to one fresh blind round. Stop unresolved after round
-two. The factory-core Lander verifies the assembled candidate before landing.
+Stop after a clean round. For a proven defect, fix the cause and submit
+the new head to one fresh blind round. Stop unresolved after round two.
+The factory-core Lander verifies the assembled candidate before landing.
 
 <!-- jstack:slot:review-roles -->
 <!-- /jstack:slot:review-roles -->
