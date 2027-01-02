@@ -323,7 +323,7 @@ function github(
     const file =
       args[i - 1] === "--input"
         ? arg
-        : /^(?:--input=|(?:query=|--[\w-]+=|-[a-zA-Z]*[dF])?@)(.+)$/.exec(arg)?.[1]
+        : /^(?:--input=|(?:--[\w-]+=|-[a-zA-Z]*[dfF])?(?:[\w.-]+=)?@)(.+)$/.exec(arg)?.[1]
     if (!file) continue
     const body = file === "-" ? payload : readShellFile(shellPath(cwd, file, env))
     if (body === undefined) return unknownTarget
