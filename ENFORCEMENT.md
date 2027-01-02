@@ -80,7 +80,8 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook | Reject bypasses and child merges. |
 | Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook | Deny remove, move and ungroup. |
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook | Deny child watchers. |
-| Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.mjs` | hook | Reject missing or blank refs. Verify the target independently. |
+| Only user threads launch top-level threads (`t3_thread_launch`, `create_threads`) | `hooks/pre-tool-guard.mjs` | hook | Nest via `delegate_task`. |
+| Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.mjs` | hook | Require a nonblank ref. Verify the target. |
 | Codex non-OpenAI delegation and shell model bypasses | `bin/jstack-guard.mjs` | hook | Inspect direct, nested and shell targets. Require final-hop controls. |
 | Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`) | `hooks/pre-tool-guard.mjs` | hook | Check supported write tools. |
 | Wave admission, lease binding, and deterministic gate | `bin/jstack.mjs`, `bin/jstack-guard.mjs` | hook + prose | Profiles, quota windows, solo globs, locked reservations, live nonces and manifest gates. |

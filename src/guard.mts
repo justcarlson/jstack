@@ -14,6 +14,10 @@ const ADMIN_MERGE_REASON =
   "Merging with --admin bypasses branch protection and is blocked by the jstack guard."
 const UNGROUP_REASON = "Ungrouping or moving a thread out of its group is blocked by the jstack guard."
 const CHILD_WATCH_REASON = "Delegated children may not call watch_pull_request; use jstack ship wait instead."
+const CHILD_LAUNCH_REASON =
+  "Delegated children cannot launch top-level threads (t3_thread_launch or create_threads). Do the scoped work directly and report back."
+const LAUNCHED_FANOUT_REASON =
+  'Agent-launched threads (mcp:launch:*) cannot spawn more top-level threads (t3_thread_launch or create_threads). Use nested delegate_task instead (target.projectId for local repos, target.environmentId for linked hosts, isolation: "worktree" for concurrent edits).'
 const WORKTREE_BASE_REF_REASON = "Worktree t3_thread_launch requires a non-empty workspaceStrategy.baseRef."
 const CODEX_MODEL_REASON =
   "Codex may target only OpenAI models (gpt-*, o1*, o3*, o4*, codex-*). Non-OpenAI models on codex bypass metered routing guards."
@@ -32,8 +36,10 @@ import { Predicate } from "effect"
 const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
 const childMerge = "Delegated children cannot merge pull requests."
 const privileged =
-  /(?:t3thread(?:organize|launch|group)|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
-export const isChild = (id: string) => /^thread:(delegated-task|subagent):/.test(decoded(id))
+  /(?:t3thread(?:organize|launch|group)|createthreads|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
+const launchedPrefix = /^mcp:launch:/i
+export const isChild = (id: string) => /^thread:(delegated-task|subagent):/i.test(decoded(id))
+export const isLaunched = (id: string) => launchedPrefix.test(decoded(id))
 import {
   attempt,
   ensure,
@@ -54,12 +60,15 @@ import { isMeteredSwarmModel } from "./wave-policy.mts"
 
 type Reason = string | undefined
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
+const knownMcp =
+  /^mcp_.+_(t3_?thread_?(?:organize|launch|group)|create_?threads|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request)$/
 const tail = (s: string) =>
   norm(
     s
       .toLowerCase()
       .split(/[.:/]|__/)
       .at(-1)!
+      .replace(knownMcp, "$1")
       .replace(/^mcp_[a-z0-9-]+_/, ""),
   )
 const object = (v: unknown) => record(typeof v === "string" ? attempt(() => parse(v)) : v)
@@ -304,13 +313,18 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
   const self = decoded(env.T3CODE_THREAD_ID),
     isAg = client(p) === "antigravity",
     agConv = isAg ? decoded(p.conversationId) || decoded(p.conversation_id) : "",
-    child = isChild(self)
+    child = isChild(self),
+    launched = isLaunched(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
   function tool(id: string, params: unknown): Reason {
     const key = tail(id),
       v = flat(params),
       action = str(v.action).trim().toLowerCase()
     if (child && (key.endsWith("pullrequestmerge") || key.endsWith("mergepullrequest"))) return childMerge
+    if (key === "t3threadlaunch" || key === "createthreads") {
+      if (child) return CHILD_LAUNCH_REASON
+      if (launched) return LAUNCHED_FANOUT_REASON
+    }
     if (
       privileged.test(key) &&
       !Predicate.isObject(typeof params === "string" ? attempt(() => parse(params)) : params)
@@ -394,7 +408,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       }
     }
     if (
-      /t3_?thread|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request|\btools\s*(?:\?\.|\[|\.)/i.test(
+      /t3_?thread|create_?threads|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request|\btools\s*(?:\?\.|\[|\.)/i.test(
         text,
       )
     ) {
