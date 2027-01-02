@@ -8,7 +8,7 @@ const Claim = Schema.Struct({
   actorId: Schema.NonEmptyString,
   expiresAt: Schema.Int,
 })
-const Reason = Schema.Literals(["expected_behavior", "cannot_reproduce", "too_risky"])
+const Reason = Schema.Literals(["expected_behavior", "cannot_reproduce", "too_risky", "remediated"])
 const isReason = Schema.is(Reason)
 const Item = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -74,7 +74,7 @@ function request(action: Action, argv: string[]) {
     )
   if (action === "close") {
     const reason = a.need("reason")
-    ensure(isReason(reason), "expected --reason expected_behavior, cannot_reproduce or too_risky")
+    ensure(isReason(reason), "expected --reason expected_behavior, cannot_reproduce, too_risky or remediated")
     return { action, id, reason, http: post("stop", { actor, reason }) }
   }
   const ttl = a.num("ttl-seconds", 900)
