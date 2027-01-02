@@ -27,6 +27,7 @@ for (const input of inputs) {
   const bundle = await rolldown({
     input,
     platform: "node",
+    resolve: { alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" } },
     onLog(level, log, handler) {
       handler(level === "warn" ? "error" : level, log)
     },
@@ -68,7 +69,9 @@ for (const input of inputs) {
   )
   for (const name of [...bundledPackages].sort()) {
     const path = join("node_modules", name, "LICENSE")
-    const license = readFileSync(existsSync(path) ? path : path + ".md", "utf8").trimEnd()
+    const license = readFileSync(existsSync(path) ? path : path + ".md", "utf8")
+      .replaceAll("\r\n", "\n")
+      .trimEnd()
     assert(!license.includes("*/"))
     appendFileSync(file, "\n/*! " + name + "\n" + license + "\n*/\n")
   }

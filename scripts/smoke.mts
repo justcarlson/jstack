@@ -46,6 +46,25 @@ globalThis.fetch = denied
   check([main, "gate", "proof", "self-test"])
   check([main, "wave", "self-test"])
   check([main, "gate", "prose", "--root", root])
+  check([main, "gate", "guardrails", "repo-compliance", "--root", root])
+  const pre = [join(cache, "hooks/pre-tool-guard.mjs")]
+  for (const [command, reason] of [
+    ["gh repo create sample", "--template <owner/repo>"],
+    ["gh repo create sample --source .", ""],
+    ["rm /opt/t3code/main.js", "installed host application"],
+    ["cat /opt/t3code/main.js", ""],
+  ] as const) {
+    const args = { command }
+    for (const event of [
+      { tool_name: "Bash", tool_input: args },
+      { toolCall: { name: "run_command", args } },
+      { turn_id: "t", tool_name: "Bash", tool_input: args },
+      { client: "opencode", tool: "bash", args },
+    ]) {
+      const reply = check(pre, json({ ...event, cwd: root })).trim()
+      ensure(reason ? reply.includes(reason) : !reply || reply === '{"decision":"allow"}', command)
+    }
+  }
   check([main, "eval", "scenarios", "--self-test"])
   check([join(cache, "bin/jstack-guard.mjs"), "self-test"])
   check([

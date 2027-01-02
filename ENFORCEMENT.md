@@ -9,24 +9,21 @@ verified on Claude Code, Codex, and Antigravity (OpenCode has no Stop handler).
 `PostCompact` is verified on Claude Code, Codex, and OpenCode
 (`session.compaction`); Antigravity has no `PostCompact` event.
 
-Claude Code loads PreToolUse, PostCompact and Stop from `hooks/hooks.json`.
-Antigravity uses `hooks.json` (no PostCompact).
-OpenCode 2.6.7 uses the V2 `plugins/opencode/jstack-guard.ts` adapter for
+Claude Code loads all three events from `hooks/hooks.json`. Antigravity uses
+`hooks.json`. OpenCode 2.6.7 uses `plugins/opencode/jstack-guard.ts` for
 execute.before, permission.evaluate and compaction, with optional tool.use
-denials. Enable the adapter or plugin explicitly where installation only links
-skills. The two hook launchers load `bin/jstack-guard.mjs` in process.
+denials. Enable the adapter or plugin for skills-only installs. Both hook
+launchers load `bin/jstack-guard.mjs` in process.
 
-Keep prose for rules without full 4-client pre/post coverage. Offline
-contracts cannot prove client loading or live decisions. Hooks reduce mistakes.
-Only the authorized owner can publish. Enforce lineage and grants at dispatch,
-metering at the final proxy, and required checks and protection at the forge.
+Keep guidance until all four clients pass live checks before and after compaction.
+Offline tests cannot prove client loading. Only the authorized owner publishes.
+Check lineage and grants at dispatch, usage at the proxy, and required checks and protection at the forge.
 
 ## Codex 0.180.0
 
-Codex enables native `hooks` by default and has removed `plugin_hooks`.
-Run `./install.sh --client codex` from a checkout you trust and keep it
-available. The installer registers three commands in `$CODEX_HOME/hooks.json`
-(default `~/.codex/hooks.json`). They call `bin/jstack-guard.mjs` directly.
+Codex replaced `plugin_hooks` with native hooks. Keep the trusted checkout available.
+`./install.sh --client codex` registers three `bin/jstack-guard.mjs` commands
+in `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`).
 
 - PreToolUse runs `pre-tool` with the Rust regex `.*` and a 10-second timeout.
 - PostCompact runs `post-compact` without a matcher and times out after 10 seconds.
@@ -35,8 +32,7 @@ available. The installer registers three commands in `$CODEX_HOME/hooks.json`
 Codex silently skips untrusted hooks. The installer uses the Codex app-server
 to list hooks, write each matching jstack definition's `currentHash` to
 `[hooks.state."<key>"].trusted_hash` in `config.toml` and verify trust.
-The hash covers the definition only. Changes to the script at the same path
-do not invalidate it. Keep the checkout under trusted control.
+The hash covers the definition only. Editing a script in place preserves trust. Protect the checkout.
 
 Use `./install.sh --client codex --hooks-only --check` to check definitions
 and live trust. Use `--reconcile` to repair drift or `--uninstall` to remove
@@ -48,10 +44,9 @@ skills with `--only` skips hook management. Codex trust keys depend on array
 indices, so jstack updates its groups in place, appends new groups and leaves
 an empty group on removal when a user group follows it.
 
-Set `--codex-bin PATH` or `JSTACK_CODEX_BIN` to select the executable.
-Otherwise jstack searches PATH and then `~/.local/bin/codex`. Without Codex
-it manages definitions only and reports that trust is unverified. Run
-`--reconcile` with Codex available before relying on enforcement.
+Choose Codex via `--codex-bin PATH`, `JSTACK_CODEX_BIN`, PATH or `~/.local/bin/codex`,
+in order. Without Codex, trust stays unverified. Run `--reconcile` with Codex
+before relying on enforcement.
 
 PreToolUse treats `apply_patch` content as data. With `JSTACK_ALLOWED_GLOBS`
 set it checks every add, update, delete and move path, including symlink
@@ -77,6 +72,8 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Never edit GitHub rulesets or branch protection | `hooks/pre-tool-guard.mjs` | hook | Reject protection changes. Verified pre- and post-compaction on all 4 clients. |
 | Never run `gh auth token` or `--show-token` | `hooks/pre-tool-guard.mjs` | hook | Deny token disclosure. Verified pre- and post-compaction on all 4 clients. |
 | Never commit or push with `--no-verify` / `git commit -n` | `hooks/pre-tool-guard.mjs` | hook | Require Git verification hooks on commit and push. Verified pre- and post-compaction on all 4 clients. |
+| Create repositories from a template or compliant source | `hooks/pre-tool-guard.mjs` | hook | Block direct creation. Check `--source` with strict TypeScript settings. |
+| Keep installed host apps intact | `hooks/pre-tool-guard.mjs` | hook | Reject file edits, patches and shell writes to bundles. |
 | Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook | Reject bypasses and child merges. |
 | Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook | Deny remove, move and ungroup. |
 | Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook | Deny child watchers. |

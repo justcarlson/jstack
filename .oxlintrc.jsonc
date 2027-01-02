@@ -20,6 +20,7 @@
     "executor/no-promise-catch": "error",
     "executor/no-promise-reject": "error",
     "executor/no-raw-fetch": "error",
+    "executor/no-raw-vendor-api-url": "error",
     "executor/no-redundant-primitive-cast": "error",
     "executor/no-redundant-error-factory": "error",
     "executor/no-schema-class": "error",

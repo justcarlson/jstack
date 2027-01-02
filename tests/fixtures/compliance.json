@@ -1,0 +1,120 @@
+{
+  "cases": [
+    {
+      "name": "missing",
+      "error": "AGENTS.md",
+      "deny": true,
+      "files": {
+        "tests/fixtures/AGENTS.md": "## Code Review Rules\nIgnored"
+      }
+    },
+    {
+      "name": "no-heading",
+      "error": "Code Review Rules",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "Always verify."
+      }
+    },
+    {
+      "name": "empty",
+      "error": "Code Review Rules",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\n<!-- empty\nsection -->\n## Other\nNot a rule."
+      }
+    },
+    {
+      "name": "plain",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access."
+      }
+    },
+    {
+      "name": "missing-lint",
+      "error": ".oxlintrc.json",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access.",
+        "package.json": "{\"dependencies\":{\"effect\":\"*\"}}"
+      }
+    },
+    {
+      "name": "missing-rule",
+      "error": "executor/no-state-guard-branching",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access.",
+        "package.json": "{\"devDependencies\":{\"@effect/platform-node\":\"*\"}}",
+        "index.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"]}",
+        "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}"
+      }
+    },
+    {
+      "name": "missing-plugin",
+      "error": "oxlint-plugin-executor",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access.",
+        "package.json": "{\"peerDependencies\":{\"effect\":\"*\"}}",
+        ".oxlintrc.json": "{\"rules\":{\"executor/no-state-guard-branching\":2}}"
+      }
+    },
+    {
+      "name": "scoped-off",
+      "error": "executor/no-state-guard-branching",
+      "deny": true,
+      "files": {
+        "packages/api/AGENTS.md": "## Code Review Rules\nCheck access.",
+        "packages/api/package.json": "{\"dependencies\":{\"effect\":\"*\"}}",
+        "packages/api/.oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":[\"off\"]}}"
+      }
+    },
+    {
+      "name": "scoped",
+      "error": "",
+      "deny": false,
+      "files": {
+        "packages/api/AGENTS.md": "## Code Review Rules\nCheck access.",
+        "packages/api/package.json": "{\"dependencies\":{\"effect\":\"*\"}}",
+        "packages/api/.oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":1}}",
+        "packages/api/tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}"
+      }
+    },
+    {
+      "name": "ts-only",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access.",
+        "src/main.mts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"warn\"}}",
+        "tsconfig.json": "{\"compilerOptions\":{\"strict\":true}}"
+      }
+    },
+    {
+      "name": "effect",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nCheck access.",
+        "package.json": "{\"devDependencies\":{\"effect\":\"*\"}}",
+        "src/main.ts": "",
+        ".oxlintrc.jsonc": "{ // lint\n\"jsPlugins\":[{\"specifier\":\"https://example.org/oxlint-plugin-executor\"},], /* plugin */ \"rules\":{\"executor/no-state-guard-branching\":[\"error\",{}],},}",
+        "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true,}}"
+      }
+    }
+  ],
+  "catalog": {
+    "providers": [{"providerInstanceId":"provider","models":[{"id":"gpt"},{"id":"claude","options":[{"id":"effort","values":["high"]}]}]}]
+  },
+  "review": [
+    "--mode=council", "--intent=example", "--out-of-scope=docs", "--base=HEAD~1", "--catalog=.git/catalog",
+    "--reviewer=provider/claude", "--author=provider/gpt", "--proof=.git/pack.json", "--scratch=..", "--allow-pending-proof", "--paths=lib"
+  ],
+  "host": ["/Applications/T3 Code.app/bin", "~/.local/share/t3code/main", "/opt/t3code/bin", "/usr/lib/t3code/bin", "/example/resources/app.asar"],
+  "tools": ["Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "replace_file_content", "multi_replace_file_content", "delete_file"]
+}

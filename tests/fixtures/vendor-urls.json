@@ -1,0 +1,18 @@
+{
+  "reject": {
+    "cloud.ts": "const url = 'https://api.cloudflare.com/client/v4'",
+    "network.js": "const url = `https://api.tailscale.com/api/v2/${id}`",
+    "repo.mts": "const url = 'https://api.github.com/repos'",
+    "vm.ts": "const url = `https://${host}/api2/json/nodes`",
+    "wifi.ts": "const url = '/proxy/network/integration/v1'"
+  },
+  "accept": {
+    "test/client.ts": "const url = 'https://api.cloudflare.com'",
+    "tests/host.js": "const url = 'https://api.github.com'",
+    "__fixtures__/vm.ts": "const url = '/api2/json'",
+    "client.test.ts": "const url = 'https://api.tailscale.com'",
+    "client.spec.js": "const url = '/proxy/network/integration/v1'",
+    "client.d.ts": "declare const url: 'https://api.github.com'",
+    "other.ts": "const url = 'https://api.github.com.example.org/api2/jsonp'"
+  }
+}

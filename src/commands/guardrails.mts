@@ -1,3 +1,4 @@
+import { checkRepoCompliance } from "../repo-compliance.mts"
 import { basename, dirname, extname, join } from "node:path"
 import { args, atomic, attempt, ensure, read, report, run, stat } from "../cli.mts"
 import { walk, skip, safe, source, rustLoc } from "../metrics.mts"
@@ -24,7 +25,7 @@ run(() => {
   const cmd = a.pos[0],
     root = a.get("root", "."),
     problems: string[] = [],
-    paths = ["file-size", "folder-shape", "private-strings", "all"]
+    paths = ["file-size", "folder-shape", "private-strings", "repo-compliance", "all"]
   if (a.has("help")) {
     console.log(paths.join(" | "))
     return
@@ -39,6 +40,8 @@ run(() => {
     return
   }
   ensure(cmd && paths.includes(cmd) && stat(root)?.isDirectory(), "expected command and directory", 2)
+  if (cmd === "repo-compliance" || cmd === "all") problems.push(...checkRepoCompliance(root).problems)
+  if (cmd === "repo-compliance") return finish()
   const files = walk(root, skip),
     hard = a.num("hard", 1500),
     soft = a.num("soft", 800)
@@ -109,9 +112,12 @@ run(() => {
       }
       for (const [k, n] of families) if (n >= 3 || (n >= 2 && names.includes(k))) warn(label + k + " family")
     }
-  return report(
-    problems.length
-      ? { _tag: "Refuse", problems: problems.map((s) => "error: " + s) }
-      : { _tag: "Pass", message: "ok: " + cmd },
-  )
+  return finish()
+  function finish() {
+    return report(
+      problems.length
+        ? { _tag: "Refuse", problems: problems.map((s) => "error: " + s) }
+        : { _tag: "Pass", message: "ok: " + cmd },
+    )
+  }
 })

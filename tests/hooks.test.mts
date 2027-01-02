@@ -1,3 +1,4 @@
+import compliance from "./fixtures/compliance.json" with { type: "json" }
 import { expect } from "@effect/vitest"
 import { mkdirSync, symlinkSync } from "node:fs"
 import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
@@ -204,4 +205,41 @@ test("competing hook processes spend the final worker reservation once", (d) => 
   const replies = [1, 2, 3, 4].map((i) => read(d + "/out" + i))
   expect(replies.filter((s) => s.includes("Worker limit reached"))).toHaveLength(3)
   expect(read(path)).toBe("T".repeat(300))
+})
+const { catalog, review, host, tools } = compliance
+for (const { name, error, deny, files } of compliance.cases)
+  test("repository compliance and creation: " + name, (d) => {
+    for (const [path, value] of Object.entries(files)) atomic(d + "/" + name + "/" + path, value)
+    const gate = cli(d, "bin/jstack.mjs gate guardrails repo-compliance", ["--root", name])
+    expect(gate.status, gate.stderr).toBe(error ? 1 : 0)
+    expect(gate.stderr).toContain(error)
+    for (const flag of ["--source ", "--source=", "-s ", "-s="])
+      both(deny, env(d), "Bash", { command: "gh repo create my-repo " + flag + name })
+  })
+test("all clients protect installed apps and give actionable creation hints", (d) => {
+  const e = env(d, { JSTACK_REPO_TEMPLATE: " acme/my-template " })
+  for (const path of [...host, "src/main.ts"]) {
+    const deny = host.includes(path)
+    for (const tool of tools) both(deny, e, tool, { file_path: path })
+    both(deny, e, "apply_patch", { command: "*** Begin Patch\n*** Delete File: " + path + "\n*** End Patch" })
+    both(deny, e, "Bash", { command: "rm '" + path + "'" })
+    both(false, e, "Bash", { command: "cat '" + path + "'" })
+  }
+  const input = json({ tool_name: "Bash", tool_input: { command: "gh repo create --source ." } })
+  expect(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, e))).toMatch(
+    /--template acme\/my-template.*Add an AGENTS/,
+  )
+})
+test("review injects only rules above the filtered changes", (d) => {
+  for (const dir of ["", "lib/", "other/"])
+    atomic(d + "/" + dir + "AGENTS.md", "## Code Review Rules\nKeep " + dir + "safe\n# Next\nOmitted")
+  repo(d)
+  for (const dir of ["lib", "other"]) atomic(d + "/" + dir + "/src/index.ts", "export {}")
+  git(d, "add", ".")
+  git(d, "commit", "-m", "change both")
+  atomic(d + "/.git/catalog", json(catalog))
+  atomic(d + "/.git/pack.json", "{}")
+  const { task } = parse<{ task: string }>(ok(cli(d, "bin/jstack.mjs ship review", review)))
+  expect(task).toMatch(/## Code Review Rules invariants block approval.*Keep safe.*Keep lib\/safe/s)
+  expect(task).not.toMatch(/Keep other|Omitted/)
 })

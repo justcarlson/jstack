@@ -18,6 +18,7 @@ import noPromiseClientSurface from "./oxlint-plugin-executor/rules/no-promise-cl
 import noPromiseReject from "./oxlint-plugin-executor/rules/no-promise-reject.js";
 import noRawDurableObjectId from "./oxlint-plugin-executor/rules/no-raw-durable-object-id.js";
 import noRawFetch from "./oxlint-plugin-executor/rules/no-raw-fetch.js";
+import noRawVendorApiUrl from "./oxlint-plugin-executor/rules/no-raw-vendor-api-url.js";
 import noRawErrorThrow from "./oxlint-plugin-executor/rules/no-raw-error-throw.js";
 import noRedundantPrimitiveCast from "./oxlint-plugin-executor/rules/no-redundant-primitive-cast.js";
 import noRedundantErrorFactory from "./oxlint-plugin-executor/rules/no-redundant-error-factory.js";
@@ -65,6 +66,7 @@ export default {
     "no-promise-reject": noPromiseReject,
     "no-raw-durable-object-id": noRawDurableObjectId,
     "no-raw-fetch": noRawFetch,
+    "no-raw-vendor-api-url": noRawVendorApiUrl,
     "no-raw-error-throw": noRawErrorThrow,
     "no-redundant-primitive-cast": noRedundantPrimitiveCast,
     "no-redundant-error-factory": noRedundantErrorFactory,
