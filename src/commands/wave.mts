@@ -350,15 +350,136 @@ function update(a: Options, state: State, now: bigint, action: Action, input?: S
     Match.exhaustive,
   )
 }
-function options(argv: string[]) {
-  const a = args(
-    "state policy profile pool role skill exclude-family snapshot kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out",
-    "allow-claude deny-claude disjoint help",
-    argv,
+const waveValueFlags =
+  "state policy profile pool role skill exclude-family snapshot kind isolation run-id wave-id seat-id coordinator-id conversation-id task-id provider model options max-requests ttl-seconds cold-reserve-usd uncertainty-usd metered-snapshot metered-snapshot-url metered-auth-file rig antigravity-cache idempotency-key ticket-out now lease-id measured-usd status error-class repo manifest candidate candidates lease-file lease-dir seed seen-trees path glob key-out"
+const waveBoolFlags = "allow-claude deny-claude disjoint help"
+const valueFlagSet = new Set([...waveValueFlags.split(" "), "reason"])
+const boolFlagSet = new Set(waveBoolFlags.split(" "))
+type WaveAction = "status" | "admit" | "close"
+type WaveBackend =
+  | { readonly _tag: "Local"; readonly argv: string[] }
+  | { readonly _tag: "FactoryCore"; readonly action: WaveAction; readonly argv: string[] }
+const localOnlyFlags: Record<WaveAction, ReadonlySet<string>> = {
+  status: new Set(["state", "now", "policy"]),
+  admit: new Set([
+    "pool",
+    "profile",
+    "provider",
+    "model",
+    "options",
+    "run-id",
+    "wave-id",
+    "seat-id",
+    "conversation-id",
+    "kind",
+    "isolation",
+    "max-requests",
+    "cold-reserve-usd",
+    "uncertainty-usd",
+    "metered-snapshot",
+    "metered-snapshot-url",
+    "metered-auth-file",
+    "rig",
+    "antigravity-cache",
+    "idempotency-key",
+    "ticket-out",
+    "state",
+    "policy",
+    "now",
+    "repo",
+    "path",
+    "glob",
+    "allow-claude",
+    "deny-claude",
+  ]),
+  close: new Set(["state", "status", "measured-usd", "error-class", "now"]),
+}
+const factoryOnlyFlags: Record<WaveAction, ReadonlySet<string>> = {
+  status: new Set(["task-id"]),
+  admit: new Set(),
+  close: new Set(["reason"]),
+}
+const localLeaseId = /^lease-[0-9a-f]{16}$/
+const isWaveAction = (action: string | undefined): action is WaveAction =>
+  action === "status" || action === "admit" || action === "close"
+function resolveBackend(argv: string[]): WaveBackend {
+  const [action, ...rest] = argv
+  if (!isWaveAction(action)) return { _tag: "Local", argv }
+  const forwarded: string[] = []
+  let explicit: "local" | "factory-core" | undefined
+  let hasLocalFlag = false
+  let hasFactoryFlag = false
+  let leaseId = ""
+  const localFlags = localOnlyFlags[action]
+  const factoryFlags = factoryOnlyFlags[action]
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i]!
+    const normalized = token === "-h" ? "--help" : token
+    if (normalized === "--") {
+      forwarded.push(...rest.slice(i))
+      break
+    }
+    if (!normalized.startsWith("--")) {
+      forwarded.push(token)
+      continue
+    }
+    const eq = normalized.indexOf("=")
+    const key = eq >= 0 ? normalized.slice(2, eq) : normalized.slice(2)
+    if (key === "backend") {
+      ensure(explicit === undefined, "duplicate --backend", 2)
+      const value = eq >= 0 ? normalized.slice(eq + 1) : rest[++i]
+      ensure(
+        value === "local" || value === "factory-core",
+        "invalid --backend (expected local or factory-core)",
+        2,
+      )
+      explicit = value
+      continue
+    }
+    forwarded.push(token)
+    if (localFlags.has(key)) hasLocalFlag = true
+    if (factoryFlags.has(key)) hasFactoryFlag = true
+    if (boolFlagSet.has(key)) continue
+    if (valueFlagSet.has(key) && eq < 0 && i + 1 < rest.length) {
+      const value = rest[++i]!
+      forwarded.push(value)
+      if (key === "lease-id") leaseId = value
+      continue
+    }
+    if (key === "lease-id" && eq >= 0) leaseId = normalized.slice(eq + 1)
+  }
+  const toLocal = (): WaveBackend => ({ _tag: "Local", argv: [action, ...forwarded] })
+  const toFactoryCore = (): WaveBackend => ({ _tag: "FactoryCore", action, argv: forwarded })
+  if (explicit === "local") return toLocal()
+  if (explicit === "factory-core") return toFactoryCore()
+  const remote = ["FACTORY_CORE_URL", "FACTORY_CORE_PUSH_TOKEN", "FACTORY_CORE_READ_TOKEN"].some(
+    (key) => process.env[key] !== undefined,
   )
+  if (!remote) return toLocal()
+  ensure(
+    !(hasLocalFlag && hasFactoryFlag),
+    "conflicting local and factory-core options; pass --backend local or --backend factory-core",
+    2,
+  )
+  return Match.value(action).pipe(
+    Match.when("status", () => (hasLocalFlag ? toLocal() : toFactoryCore())),
+    Match.when("admit", () => (hasLocalFlag ? toLocal() : toFactoryCore())),
+    Match.when("close", () =>
+      hasFactoryFlag
+        ? toFactoryCore()
+        : hasLocalFlag || localLeaseId.test(leaseId)
+          ? toLocal()
+          : toFactoryCore(),
+    ),
+    Match.exhaustive,
+  )
+}
+function options(argv: string[]) {
+  const a = args(waveValueFlags, waveBoolFlags, argv)
   for (const key of ["metered-snapshot", "metered-snapshot-url", "metered-auth-file", "rig"])
     if (a.has(key)) a.need(key)
   if (a.has("help")) return { ...a, plan: undefined }
+  if (a.pos[0] === "status") ensure(!a.has("task-id"), "unknown option --task-id", 2)
   if (a.pos[0] === "route") {
     if (a.has("snapshot")) a.need("snapshot")
     if (a.has("run-id")) a.need("run-id")
@@ -468,14 +589,7 @@ function execute(a: ReturnType<typeof options>, input?: Snapshot): Reply {
   })
   return reply
 }
-const command = Effect.gen(function* () {
-  const argv = process.argv.slice(2)
-  const [action, ...rest] = argv
-  const remote = ["FACTORY_CORE_URL", "FACTORY_CORE_PUSH_TOKEN", "FACTORY_CORE_READ_TOKEN"].some(
-    (key) => process.env[key] !== undefined,
-  )
-  if (remote && (action === "status" || action === "admit" || action === "close"))
-    return yield* factoryWave(action, rest)
+const localWave = Effect.fnUntraced(function* (argv: string[]) {
   const a = yield* Effect.try({ try: () => options(argv), catch: describe })
   const cmd = a.pos[0]
   const metered =
@@ -484,6 +598,14 @@ const command = Effect.gen(function* () {
     (cmd === "admit" && a.get("pool") === "metered")
   const input = metered && !a.has("help") ? yield* resolveSnapshot(a) : undefined
   return yield* Effect.try({ try: () => execute(a, input), catch: describe })
+})
+const command = Effect.gen(function* () {
+  const backend = yield* Effect.try({ try: () => resolveBackend(process.argv.slice(2)), catch: describe })
+  return yield* Match.value(backend).pipe(
+    Match.tag("FactoryCore", ({ action, argv }) => factoryWave(action, argv)),
+    Match.tag("Local", ({ argv }) => localWave(argv)),
+    Match.exhaustive,
+  )
 })
 const result = await Effect.runPromise(Effect.result(command))
 const reply: Reply = Result.isSuccess(result) ? result.success : { ok: false, code: 2, error: result.failure }

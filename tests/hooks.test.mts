@@ -2,7 +2,7 @@ import compliance from "./fixtures/compliance.json" with { type: "json" }
 import guards from "./fixtures/guards.json" with { type: "json" }
 import { expect } from "@effect/vitest"
 import { mkdirSync, symlinkSync } from "node:fs"
-import { env, git, repo, cli, ok, test, root } from "./helpers.mts"
+import { env, fc, git, snap, repo, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
@@ -108,6 +108,13 @@ test("only an active, private, coordinator-bound lease with matching target can 
   write({})
   expect(agCall("conv-1", { T3CODE_THREAD_ID: id })).toMatchObject({ decision: "deny" })
   expect(agCall(id)).toEqual({ decision: "allow" })
+  const [now, m] = [new Date().toISOString(), "venice-gateway/swarm-deepseek-v4-1-flash-1214"]
+  remove(path)
+  atomic(d + "/snap", json(snap(now)))
+  const admit = `admit --pool=metered --profile=epic-scout --provider=opencode --model=${m} --options={"variant":"low"} --coordinator-id=${id} --task-id=t --run-id=r --wave-id=w --metered-snapshot=snap --now=${now}`
+  ok(cli(d, "bin/jstack.mjs wave", admit.split(" "), "", { XDG_STATE_HOME: d, ...fc }))
+  const ds = { task: "x", target: { providerInstanceId: "opencode", model: m, options: { variant: "low" } } }
+  both(false, env(d, { XDG_STATE_HOME: d, ...fc, T3CODE_THREAD_ID: id }), "mcp__t3-code__delegate_task", ds)
 })
 test("patch targets use the effective directory and share workspace scope and link checks with writes", (d) => {
   repo(d)
