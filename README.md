@@ -86,8 +86,8 @@ jstack wave close --lease-id "$item" --coordinator-id "$actor" --reason cannot_r
 ```
 
 Use a formalized work item. A claim is a factory lease, never a local worker
-ticket. Close only to stop work for `expected_behavior`, `cannot_reproduce` or
-`too_risky`. Successful work proceeds through blinded review and the factory-core
+ticket. Close only to stop work for `expected_behavior`, `cannot_reproduce`,
+`too_risky` or `remediated`. Successful work proceeds through blinded review and the factory-core
 Lander. Errors never fall back to a local claim. See [wave modes](docs/runtime.md#wave-modes).
 
 ## Runtime and development

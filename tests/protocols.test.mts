@@ -18,17 +18,14 @@ import { reserve } from "../src/quota.mts"
 import { defaults, profiles } from "../src/wave-policy.mts"
 import specFixture from "./fixtures/spec.json" with { type: "json" }
 import waveFixture from "./fixtures/wave.json" with { type: "json" }
-const wave = "bin/jstack.mjs wave",
-  waveSource = "bin/jstack.mts wave"
+const [wave, waveSource] = ["bin/jstack.mjs wave", "bin/jstack.mts wave"]
 const ledger = ["--state=ledger", "--now=" + waveFixture.snapshot.observed_at]
 const task = "--coordinator-id=a --task-id=t --run-id=r --wave-id=w --provider=p --model=m".split(" ")
-const admission = ["admit", ...ledger, ...task]
-const sol = fixture<Doc>("solution")
+const [admission, sol] = [["admit", ...ledger, ...task], fixture<Doc>("solution")]
 const candidateResult = (id: string, base_sha: string, file: string, patch: string) =>
   json({ ...sol, id, base_sha, changed_paths: [file], artifact_digest: sha("patch\0" + patch) })
 it("metered anomaly profiles fund full concurrency under cache-aware reserves", () => {
-  const { metered: m } = defaults
-  const runCap = dec(m.run_cap_usd).ceil()
+  const [{ metered: m }, runCap] = [defaults, dec(defaults.metered.run_cap_usd).ceil()]
   expect(runCap).toBeLessThanOrEqual(dec(m.daily_cap_usd).ceil())
   for (const [name, p] of Object.entries(profiles)) {
     expect(p.allowed_pools, name).toContain("metered")
@@ -113,41 +110,39 @@ test("wave admit binds optional conversation_id from env or flag without alterin
   expect(run("s2", ["--idempotency-key=k2", "--conversation-id=c2"]).status).toBe(2)
   expect(lease("s3", ["--conversation-id=c2"], conversation).conversation_id).toBe("c2")
 })
+const runWave = (cwd: string, a: string[], x: NodeJS.ProcessEnv = {}) =>
+  new Promise<{ status: number | string; stdout: string; stderr: string }>((d) => {
+    const argv = [root + "/bin/jstack.mjs", "wave", ...a]
+    execFile(process.execPath, argv, { cwd, env: env(cwd, x) }, (e, stdout, stderr) =>
+      d({ status: e?.code ?? 0, stdout, stderr }),
+    )
+  })
+const serve = async (done: (f: () => void) => void, fn: Parameters<typeof createServer>[1]) => {
+  const s = createServer(fn).listen(0, "127.0.0.1")
+  done(() => s.close())
+  await once(s, "listening")
+  return "http://127.0.0.1:" + (s.address() as AddressInfo).port
+}
 it(
   "live metered probes and admissions authenticate before locking and fail closed without leaking",
   { timeout: 10000 },
   async ({ onTestFinished }) => {
-    const d = mkdtempSync(tmpdir() + "/metered-"),
-      dir = d + "/.config/jstack/",
-      auth = dir + "metered-auth.token"
-    const token = "local-fixture-only",
-      snap = waveFixture.live
-    let status = 200,
-      body = json({ ...snap, extra: token }),
-      requests = 0
-    const server = createServer((req, res) => {
+    const [d, token, snap] = [mkdtempSync(tmpdir() + "/metered-"), "local-fixture-only", waveFixture.live]
+    const [dir, auth] = [d + "/.config/jstack/", d + "/.config/jstack/metered-auth.token"]
+    let [status, body, requests] = [200, json({ ...snap, extra: token }), 0]
+    const metered_snapshot = await serve(onTestFinished, (req, res) => {
       requests++
       const valid = req.headers.authorization === "Bearer " + token && !stat(d + "/ledger.lock")
       res.writeHead(valid && req.url === "/" ? status : 400, { location: "/redirect" }).end(body)
     })
-    onTestFinished(() => (server.close(), remove(d)))
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    const metered_snapshot = "http://127.0.0.1:" + (server.address() as AddressInfo).port
+    onTestFinished(() => remove(d))
     atomic(dir + "rig.json", json({ schema: "jstack.rig/1", endpoints: { metered_snapshot } }))
     atomic(auth, token + "\n")
     const call = async (args: string[], code = 3, x: NodeJS.ProcessEnv = {}) => {
-      const go = (done: (v: { status: number | string; stdout: string; stderr: string }) => void) =>
-        execFile(
-          process.execPath,
-          [root + "/bin/jstack.mjs", "wave", ...args],
-          { cwd: d, env: env(d, x) },
-          (e, stdout, stderr) => done({ status: e?.code ?? 0, stdout, stderr }),
-        )
-      const r = await new Promise<{ status: number | string; stdout: string; stderr: string }>(go)
-      expect(r.stdout + r.stderr).not.toContain(token)
-      expect(r.status).toBe(code)
-      return parse<Doc>(r.stdout)
+      const r = await runWave(d, args, x)
+      return (
+        expect(r.stdout + r.stderr).not.toContain(token), expect(r.status).toBe(code), parse<Doc>(r.stdout)
+      )
     }
     const probe = ["snapshot", ...ledger],
       admit = [...admission, "--pool", "metered"]
@@ -161,8 +156,7 @@ it(
     expect(await call(admit, 0)).toMatchObject(okLease)
     for (status of [401, 502, 302])
       await denied(status === 302 ? "metered snapshot fetch failed" : "metered snapshot http " + status)
-    status = 200
-    body = json({ ...snap, observed_at: "2026-12-27T19:23:53Z" })
+    ;[status, body] = [200, json({ ...snap, observed_at: "2026-12-27T19:23:53Z" })]
     await denied("metered snapshot stale")
     body = json({ ...snap, access_permitted: false })
     await denied("metered access denied")
@@ -187,8 +181,7 @@ it(
   },
 )
 test("competing writers share one lease and recover only the dead owner's ticket", (d) => {
-  const lock = d + "/ledger.lock",
-    ticket = lock + ".d/old"
+  const [lock, ticket] = [d + "/ledger.lock", d + "/ledger.lock.d/old"]
   atomic(ticket, json({ nonce: "old", host: hostname(), pid: 2147483647, startedAt: Date.now() }))
   atomic(lock, "")
   utimesSync(lock, 0, 0)
@@ -212,9 +205,8 @@ test("competing writers share one lease and recover only the dead owner's ticket
 })
 test("the trusted gate tests a detached tree once and keeps the caller checkout intact", (d) => {
   repo(d)
-  const base_sha = git(d, "rev-parse", "HEAD"),
-    file = d + "/app.mts",
-    before = read(file)
+  const [base_sha, file] = [git(d, "rev-parse", "HEAD"), d + "/app.mts"]
+  const before = read(file)
   atomic(file, "export const live = false\n")
   const patch = git(d, "diff") + "\n"
   atomic(file, before)
@@ -227,8 +219,7 @@ test("the trusted gate tests a detached tree once and keeps the caller checkout 
   expect(gate().status).not.toBe(0)
   atomic(d + "/manifest", json(manifest))
   ok(gate())
-  expect(gate().stdout).toContain("duplicate_tree")
-  expect(read(file)).toBe(before)
+  expect([gate().stdout.includes("duplicate_tree"), read(file)]).toEqual([true, before])
   atomic(d + "/candidate/patch.diff", "corrupt")
   expect(gate().status).not.toBe(0)
 })
@@ -268,14 +259,12 @@ test("twin climb advances the ledger and budget together and rejects duplicate r
   expect(cli(d, "bin/jstack.mts wave climb", [...record, "--dir", "state", "--json"], "", cut).status).toBe(
     86,
   )
-  expect(load(path + "state.json").rungs).toBe(0)
-  expect(read(path + "ledger.jsonl")).toBe("")
+  expect([load(path + "state.json").rungs, read(path + "ledger.jsonl")]).toEqual([0, ""])
   expect(call(...record, "--wave-gate", "fail").status).not.toBe(0)
   expect(readlinkSync(path + ".current")).toBe(before)
   expect(parse(ok(call(...record)))).toMatchObject({ budget_exceeded: true, holdout_due: true })
   expect(readlinkSync(path + ".current")).not.toBe(before)
-  expect(call(...record).status).not.toBe(0)
-  expect(load(path + "state.json").rungs).toBe(1)
+  expect([call(...record).status !== 0, load(path + "state.json").rungs]).toEqual([true, 1])
   expect(parse(read(path + "ledger.jsonl"))).toMatchObject({ rung_id: "winner" })
   expect(call("holdout", "--dev-delta", "1", "--holdout-delta", "0").stdout).toContain("goodhart_alert")
   expect(parse(ok(call("status")))).toMatchObject({ rungs: 1, holdout_checks: 1, goodhart_alerts: 1 })
@@ -301,9 +290,7 @@ test("gate0 counts a full deletion against the replacement's line budget", (d) =
 })
 test("the spec lock rejects missing guards, altered counterexamples and incomplete liveness", (d) => {
   repo(d)
-  const tool = "bin/jstack.mjs gate spec"
-  const { manifest, report } = specFixture
-  const config = "spec/Test.cfg"
+  const [tool, config, { manifest, report }] = ["bin/jstack.mjs gate spec", "spec/Test.cfg", specFixture]
   atomic(d + "/spec/spec-lock.json", json(manifest))
   atomic(d + "/" + config, "SPECIFICATION Spec\nINVARIANT Owned\n")
   git(d, "add", "spec")
@@ -362,10 +349,8 @@ test("the spec lock normalizes relative, trailing, backslash and root prefixes",
 
 test("twin ship reconciles lost acknowledgments and rechecks delegated authority before send", (d) => {
   repo(d)
-  const store = d + "/intent",
-    pr = "example/project#1"
-  const head = git(d, "rev-parse", "HEAD"),
-    tree = git(d, "rev-parse", "HEAD^{tree}")
+  const [store, pr] = [d + "/intent", "example/project#1"]
+  const [head, tree] = [git(d, "rev-parse", "HEAD"), git(d, "rev-parse", "HEAD^{tree}")]
   const t = { pr, head, tree, full_stop: false },
     grant = { ...t, merge: true }
   const view: Observation = { ...t, checks: true, review: "APPROVE", unresolved: 0, state: "open" }
@@ -384,8 +369,7 @@ test("twin ship reconciles lost acknowledgments and rechecks delegated authority
     expect(reconcile(file, pr, { ...port, observe }, true)).toMatchObject({ state: "pending" })
   }
   expect(readiness(view, { ...grant, merge: false }, true).ready).toBe(false)
-  const next = { ...view, head: "b".repeat(40), tree: "c".repeat(40) }
-  const sent: string[] = []
+  const [next, sent] = [{ ...view, head: "b".repeat(40), tree: "c".repeat(40) }, [] as string[]]
   const retry = {
     observe: (key?: string) => ({ ...next, absent_key: key! }),
     authorize: (v: Observation) => readiness(v, { ...grant, head: next.head, tree: next.tree }, true),
@@ -414,8 +398,7 @@ test("twin ship reconciles lost acknowledgments and rechecks delegated authority
 })
 test("twin wave recovers a lost ticket and rejects a nonce fenced during a gate", (d) => {
   repo(d)
-  const ticket = d + "/ticket"
-  const goals = d + "/.jstack/goals.json"
+  const [ticket, goals] = [d + "/ticket", d + "/.jstack/goals.json"]
   atomic(goals, json({ core_solo: ["**/auth.ts"] }))
   const writer = [...admission, "--profile=epic-code", "--pool=xai"]
   const claim = (glob: string, state = "writers") =>
@@ -485,9 +468,7 @@ test("twin proof binds dirty inputs and rejects zero tests and invalid mutants",
   atomic(dep, "intact")
   const interrupt = 'echo changed >node_modules/dep; grep -q true app.mts || kill -KILL "$PPID"'
   const killed = mutate("false", "sh", "-c", interrupt)
-  expect(read(dep)).toBe("intact")
-  expect(killed.signal).toBe("SIGKILL")
-  expect(read(file)).toBe(before)
+  expect([read(dep), killed.signal, read(file)]).toEqual(["intact", "SIGKILL", before])
 })
 it("complete runner reports count real executions and reject truncation", () => {
   const { pass, reject } = fixture<{ pass: unknown[]; reject: unknown[] }>("reports")
@@ -571,4 +552,20 @@ test("wave backend dispatch keeps local leases working alongside FACTORY_CORE en
   const bads =
     "status --state ledger --task-id work|close --lease-id work --state ledger --reason cannot_reproduce|status --backend|status --backend=|status --backend bogus|status --backend local --backend=factory-core|status --backend local --task-id work|route --backend local --role=research"
   for (const bad of bads.split("|")) expect(run(bad).status, bad).toBe(2)
+})
+it("factory wave close accepts remediated and rejects invalid reasons", async ({ onTestFinished }) => {
+  const [seen, item] = [[] as unknown[], { id: "work", state: "Stopped", stopReason: "remediated" }]
+  const url = await serve(onTestFinished, async (req, res) => {
+    let b = ""
+    for await (const c of req) b += c
+    seen.push([req.method, req.url, parse(b)])
+    res.writeHead(200, { "content-type": "application/json" }).end(json(item))
+  })
+  const [v, f] = [{ ...fc, FACTORY_CORE_URL: url }, ["close", "--lease-id=work", "--coordinator-id=a"]]
+  const call = (reason: string) => runWave(root, [...f, "--reason", reason], v)
+  expect(parse((await call("remediated")).stdout)).toMatchObject({ ok: true, item })
+  const r = { actor: { actorType: "agent", actorId: "a" }, reason: "remediated" }
+  expect(seen).toEqual([["POST", "/api/work-items/work/stop", r]])
+  const bad = await call("invalid")
+  expect([bad.status, /remediated/.test(bad.stdout + bad.stderr), seen.length]).toEqual([2, true, 1])
 })

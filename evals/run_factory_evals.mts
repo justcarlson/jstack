@@ -38,6 +38,10 @@ const server = createServer(async (req, res) => {
     item = { ...item, state: "Claimed" }
     return respond(200, { ...item, claim, payload: push })
   }
+  if (req.url === root + "/fix/stop") {
+    assert.deepEqual(parse(body), { actor, reason: "remediated" })
+    return respond(200, { id: "fix", state: "Stopped", stopReason: "remediated" })
+  }
   if (req.url === task + "/stop" && item.state === "Claimed") {
     assert.deepEqual(parse(body), { actor, reason })
     item = { ...item, state: "Stopped" }
@@ -90,6 +94,8 @@ const check = Effect.gen(function* () {
   yield* run(admit, 3)
   yield* run("close --lease-id work", 2)
   yield* run("close --lease-id work --reason " + reason)
+  yield* run("close --lease-id fix --reason bogus", 2)
+  yield* run("close --lease-id fix --reason remediated")
   yield* run("status --backend factory-core --task-id work", 0)
   yield* run("status --backend=factory-core --task-id work", 0)
   yield* run("admit --backend factory-core --task-id work", 2, { FACTORY_CORE_PUSH_TOKEN: undefined })
