@@ -1,5 +1,7 @@
+import * as fs from "node:fs"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
+import { attempt, stat, using } from "./cli.mts"
 
 export const shellPath = (base: string, path: string, env: NodeJS.ProcessEnv) =>
   resolve(
@@ -7,7 +9,27 @@ export const shellPath = (base: string, path: string, env: NodeJS.ProcessEnv) =>
     path.replace(/^~(?=\/|$)/, () => env.HOME || homedir()),
   )
 
-type Segment = { separator: string; words: string[]; outputs: string[]; stdin: string[] }
+export type ShellInput = (string | undefined)[]
+export function readShellFile(path: string) {
+  return attempt(() => {
+    const file = fs.realpathSync(path)
+    if (file === "/dev/null") return ""
+    if (!stat(file)?.isFile()) return
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    return using(
+      () => {
+        const info = fs.fstatSync(fd)
+        if (!info.isFile() || info.size > 1_000_000) return
+        const buffer = Buffer.alloc(info.size)
+        if (fs.readSync(fd, buffer) === buffer.length) return buffer.toString("utf8")
+      },
+      () => fs.closeSync(fd),
+    )
+  })
+}
+
+type Input = string | { file: string }
+type Segment = { separator: string; words: string[]; outputs: string[]; stdin: Input[] }
 export function parseShell(
   text: string,
   inspect: (nested: string) => string | undefined,
@@ -64,16 +86,16 @@ export function parseShell(
 
   const segment = (separator: string): Segment => ({ separator, words: [], outputs: [], stdin: [] })
   const segments = [segment("")]
-  const groups: string[][] = []
+  const groups: Input[][] = []
   let redirect = ""
   const tokens =
     source.match(
-      /(?:\d*>>?[&|]?|&>>?|<<<)|(?:[^\s\\"'();|&#>]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|&&|\|[|&]|[();|&\n]/g,
+      /(?:\d*>>?[&|]?|&>>?|<<<|0?<)|(?:[^\s\\"'();|&#<>]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|&&|\|[|&]|[();|&\n]/g,
     ) ?? []
   for (const token of tokens) {
     if (token.startsWith("#")) continue
     const current = segments.at(-1)!
-    if (/^(?:\d*>|&>|<<<)/.test(token)) {
+    if (/^(?:\d*>|&>|0?<)/.test(token)) {
       redirect = token
       continue
     }
@@ -102,6 +124,7 @@ export function parseShell(
     )
     if (token.startsWith("\u0002")) current.stdin.push(bodies[Number(token.slice(1)) - 1] ?? "")
     else if (redirect === "<<<") current.stdin.push(word)
+    else if (redirect === "<" || redirect === "0<") current.stdin.push({ file: word })
     else if (redirect) {
       if (!redirect.endsWith("&") || !/^(?:\d+|-)$/.test(word)) current.outputs.push(word)
     } else current.words.push(word)

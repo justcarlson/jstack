@@ -5,10 +5,11 @@ import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
-const { block, allow, threadCalls, calls, lease, invalidLeases, inputs } = fixture<{
+const { main, block, allow, threadCalls, calls, lease, invalidLeases, inputs } = fixture<{
   lease: { coordinator_id: string; target: Doc }
   invalidLeases: Doc[]
   inputs: [boolean, unknown][]
+  main: string[]
   block: string[]
   allow: string[]
   threadCalls: ["deny" | "allow", string, Doc, string?, NodeJS.ProcessEnv?][]
@@ -40,7 +41,7 @@ test("four clients recognize shell wrappers, input files and the actual branch",
   repo(d)
   both(false, env(d), "Bash", { command: "git push" })
   git(d, "checkout", "-b", "main")
-  both(true, env(d), "Bash", { command: "git push" })
+  for (const command of main) both(true, env(d), "Bash", { command })
 })
 test("all four clients enforce thread ownership and top-level launch rules across wrappers", (d) => {
   for (const [decision, method, args, T3CODE_THREAD_ID, vars] of threadCalls) {

@@ -33,7 +33,7 @@ const SCOPE_REASON =
 
 import * as fs from "node:fs"
 import { basename, dirname, join, resolve, relative } from "node:path"
-import { parseShell, shellPath } from "./shell.mts"
+import { parseShell, readShellFile, shellPath, type ShellInput } from "./shell.mts"
 import { parse as program } from "acorn"
 import { Predicate } from "effect"
 const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
@@ -264,7 +264,7 @@ function github(
   child: boolean,
   cwd: string,
   env: NodeJS.ProcessEnv,
-  stdin: string[],
+  stdin: ShellInput,
 ): Reason {
   const joined = args.join(" ")
   if (child && /\/merge(?:[/?#\s]|$)|\bmergePullRequest\b/i.test(joined)) return childMerge
@@ -318,25 +318,27 @@ function github(
   if (writing && args.some((arg) => creationEndpoint.test(decoded(arg)))) return creationReason(env)
   if (createsRepository(joined)) return creationReason(env)
   if (!/\bgraphql\b/i.test(joined)) return
+  const payload = stdin.includes(undefined) ? undefined : stdin.join(" ")
   for (const [i, arg] of args.entries()) {
     const file =
       args[i - 1] === "--input"
         ? arg
         : /^(?:--input=|(?:query=|--[\w-]+=|-[a-zA-Z]*[dF])?@)(.+)$/.exec(arg)?.[1]
     if (!file) continue
-    const path = shellPath(cwd, file, env)
-    const body =
-      file === "-" ? stdin.join(" ") : attempt(() => (fs.statSync(path).isFile() ? read(path) : ""))
-    if (body && /\bcreateRepository\b/.test(body)) return creationReason(env)
+    const body = file === "-" ? payload : readShellFile(shellPath(cwd, file, env))
+    if (body === undefined) return unknownTarget
+    if (/\bcreateRepository\b/.test(body)) return creationReason(env)
   }
 }
-function gitCommand(argv: string[], base: string, env: NodeJS.ProcessEnv): Reason {
+function gitCommand(argv: string[], base: string, cwd: string, env: NodeJS.ProcessEnv): Reason {
   const args = [...argv]
   while (args[0]?.startsWith("-")) {
     const x = args.shift()!
-    if (x === "-C") base = shellPath(base, args.shift() ?? ".", env)
-    else if (x.startsWith("-C")) base = shellPath(base, x.slice(2), env)
-    else if (has(x, "-c --git-dir --work-tree --namespace")) args.shift()
+    if (x.startsWith("-C")) {
+      const dir = x.slice(2) || args.shift() || "."
+      base = shellPath(base, dir, env)
+      cwd = shellPath(cwd, dir, env)
+    } else if (has(x, "-c --git-dir --work-tree --namespace")) args.shift()
   }
   const operation = args.shift()
   if (
@@ -369,7 +371,10 @@ function gitCommand(argv: string[], base: string, env: NodeJS.ProcessEnv): Reaso
     const dest = name.split(":").at(-1)!
     if (
       name === ":" ||
-      (dest === "HEAD" && defaults.includes(proc(["git", "branch", "--show-current"], base).stdout.trim()))
+      (dest === "HEAD" &&
+        [...new Set([base, cwd])].some((dir) =>
+          defaults.includes(proc(["git", "branch", "--show-current"], dir).stdout.trim()),
+        ))
     )
       return PUSH_REASON
     const re = glob(dest.startsWith("refs/") ? dest : "refs/heads/" + dest)
@@ -538,21 +543,27 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (!parsed.segments) return parsed.denial
     let prevDir = env.OLDPWD || base
     const stack: [string, string][] = []
-    for (const { separator, words, outputs, stdin } of parsed.segments) {
+    for (const [i, { separator, words, outputs, stdin }] of parsed.segments.entries()) {
       if (separator === "(") stack.push([base, prevDir])
       if (separator === ")" && stack.length) [base, prevDir] = stack.pop()!
       if (outputs.some((file) => protectedPath(file, base))) return hostAppReason
-      const why = command(words, depth, stdin, base)
+      const input = stdin.map((item) =>
+        typeof item === "string" ? item : readShellFile(shellPath(base, item.file, env)),
+      )
+      const why = command(words, depth, input, base)
       if (why) return why
       if (words[0] === "cd") {
         const dest = words[1] ? words.at(-1)! : "~"
         const next = dest === "-" ? prevDir : shellPath(base, dest, env)
+        const after = parsed.segments[i + 1]?.separator
+        if (after !== "&&" && !protectedPath(next) && !attempt(() => fs.statSync(next).isDirectory()))
+          continue
         prevDir = base
         base = next
       }
     }
   }
-  function command(words: string[], depth: number, stdin: string[], base: string): Reason {
+  function command(words: string[], depth: number, input: ShellInput, base: string): Reason {
     if (depth > 12) return unknownTarget
     let cmd = basename(words[0] ?? ""),
       args = words.slice(1)
@@ -562,14 +573,22 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       has(words[0]!, "if then elif else fi do done while until { } ! function coproc")
     ) {
       if (cmd === "function" || (cmd === "coproc" && args[1] === "{")) args.shift()
-      return command(args, depth, stdin, base)
+      return command(args, depth, input, base)
     }
     if (words[0]?.includes("\u0001")) return unknownTarget
+    function changeDirectory(flag: string) {
+      const match = /^(?:-C(.*)|--(?:chdir|cd)(?:=(.*))?)$/.exec(flag)
+      if (!match) return false
+      base = shellPath(base, match[1] || match[2] || args.shift() || ".", env)
+      return true
+    }
     if (has(cmd, "env command exec sudo nohup time nice builtin doas timeout stdbuf xargs")) {
       while (args.length && /^(-|[a-z_]\w*=)/i.test(args[0]!)) {
+        const flag = args.shift()!
+        if (cmd === "env" && changeDirectory(flag)) continue
         if (
           has(
-            args.shift()!,
+            flag,
             cmd === "xargs"
               ? "-I -J -L -n -P -d -E -s -a -R -S --max-args --max-procs --max-lines --delimiter --arg-file --max-chars --process-slot-var"
               : "-u --unset -C --chdir -g -n -p -s -k",
@@ -578,20 +597,27 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
           args.shift()
       }
       if (cmd === "timeout") args.shift()
-      return command(args, depth, stdin, base)
+      return command(args, depth, input, base)
     }
     if (cmd === "mise") {
-      while (args[0]?.startsWith("-"))
-        if (has(args.shift()!, "-C --cd -E --env --profile -j --jobs")) args.shift()
-      if (!has(args.shift() ?? "", "exec x")) return
-      for (const [i, v] of args.entries()) {
-        if (v === "--") return command(args.slice(i + 1), depth, stdin, base)
-        if (has(v, "-c --command") || v.startsWith("--command="))
-          return shell(v.split("=")[1] ?? args[i + 1] ?? "", depth + 1, base)
+      while (args[0]?.startsWith("-")) {
+        const flag = args.shift()!
+        if (!changeDirectory(flag) && has(flag, "-E --env --profile -j --jobs")) args.shift()
       }
-      while (args[0]?.includes("@") || args[0]?.startsWith("-")) args.shift()
-      return command(args, depth, stdin, base)
+      if (!has(args.shift() ?? "", "exec x")) return
+      const delimited = args.some((v) => has(v, "-- -c --command") || v.startsWith("--command="))
+      while (args.length) {
+        const v = args[0]!
+        if (v === "--") return command(args.slice(1), depth, input, base)
+        if (!v.startsWith("-") && !v.includes("@") && !delimited) break
+        args.shift()
+        if (changeDirectory(v)) continue
+        if (has(v, "-c --command") || v.startsWith("--command="))
+          return shell(v.startsWith("--command=") ? v.slice(10) : (args[0] ?? ""), depth + 1, base)
+      }
+      return command(args, depth, input, base)
     }
+    const stdin = input.filter(Predicate.isNotUndefined)
     if (cmd === "apply_patch") {
       const files = patchHeaderTargets([...args, ...stdin].join("\n"))
       if (!files) return "Cannot verify apply_patch targets."
@@ -610,15 +636,15 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       for (const [i, v] of args.entries()) {
         const why =
           (v.includes(" ") ? shell(v, depth + 1, base) : undefined) ||
-          command(args.slice(i), depth + 1, stdin, base)
+          command(args.slice(i), depth + 1, input, base)
         if (why) return why
       }
     }
     if (has(cmd, "git gh curl wget http https xh") && args.some((x) => x.includes("\u0001")))
       return unknownTarget
     if (mutatesHostApp(cmd, args, stdin, (file) => protectedPath(file, base))) return hostAppReason
-    if (cmd === "git") return gitCommand(args, base, env)
-    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child, base, env, stdin)
+    if (cmd === "git") return gitCommand(args, base, cwd, env)
+    if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child, base, env, input)
     if (has(cmd, "node nodejs bun deno tsx")) {
       if (stdin.length) {
         const why = code(stdin.join("\n"))

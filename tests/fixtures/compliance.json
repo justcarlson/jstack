@@ -298,6 +298,8 @@
     "gh repo create x -s {name}",
     "gh repo create x -s={name}",
     "gh repo create x --source ~/{name}",
+    "env -C ~/{name} gh repo create x --source .",
+    "mise --cd ~/{name} exec -- gh repo create x --source .",
     "cd ~/{name} && gh repo create x --source ."
   ],
   "catalog": {
