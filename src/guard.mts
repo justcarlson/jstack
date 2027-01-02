@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { hostAppPath, hostAppReason, mutatesHostApp } from "./host-app.mts"
 import { checkRepoCompliance } from "./repo-compliance.mts"
 import { client, envelope } from "./envelope.mts"
@@ -32,7 +33,7 @@ const SCOPE_REASON =
 
 import * as fs from "node:fs"
 import { basename, dirname, join, resolve, relative } from "node:path"
-import { homedir } from "node:os"
+import { parseShell, shellPath } from "./shell.mts"
 import { parse as program } from "acorn"
 import { Predicate } from "effect"
 const unknownTarget = "Cannot verify a privileged tool target. Use literal arguments."
@@ -114,7 +115,7 @@ function currentTarget(path: string) {
   return attempt(() => follow(path, 0))
 }
 function patchHeaderTargets(command: unknown) {
-  const lines = str(command).trimEnd().split(/\r?\n/)
+  const lines = str(command).trim().split(/\r?\n/)
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return
   const files: string[] = []
   let canMove = false
@@ -250,11 +251,13 @@ function createRepo(flags: string[], cwd: string, env: NodeJS.ProcessEnv): Reaso
   }
   if (template) return
   if (!source) return creationReason(env)
-  const result = checkRepoCompliance(resolve(cwd, source), { strictTs: true })
+  const result = checkRepoCompliance(shellPath(cwd, source, env), { strictTs: true })
   if (!result.ok) return creationReason(env, result.problems)
 }
 const creationEndpoint =
-  /^(?:--url=)?(?:(?:https?:\/\/)?api\.github\.com\/|\/?)(?:user|orgs\/[^/?#\s]+)\/repos\/?(?:[?#]|$)/i
+  /^(?:--url=)?(?:(?:https?:\/\/)?(?:[^/?#\s]*@)?api\.github\.com(?::\d+)?\/|\/?)(?:user|orgs\/[^/?#\s]+)\/repos\/?(?:[?#]|$)/i
+const createsRepository = (text: string) =>
+  /\bcreateRepository\b/.test(text) && /\b(?:graphql|mutation)\b/i.test(text)
 function github(
   name: string,
   args: string[],
@@ -299,13 +302,13 @@ function github(
   for (const [i, x] of args.entries()) {
     if (httpie && /^(get|head|post|put|patch|delete)$/i.test(x)) method = x
     if (httpie && /^[\w.-]+(?::?=(?!=)|@)/.test(x)) write = true
-    const request = /^(?:-[sLSkfi]*X|--method|--request)=?(.*)$/.exec(x)
+    const request = /^(?:-[046sLSkfiv]*X|--method|--request)=?(.*)$/.exec(x)
     if (request) method = request[1] || args[i + 1] || ""
     if (!method && name === "curl" && has(x, "-G --get")) method = "GET"
     if (
       (name === "gh"
         ? /^(-[fF]|--(field|raw-field|input)($|=))/
-        : /^(-[dF]|--(data(-raw|-binary|-ascii|-urlencode)?|form(-string)?|json|post-(data|file)|body-(data|file))($|=))/
+        : /^(-[046sSLkfiv]*[dF]|--(data(-raw|-binary|-ascii|-urlencode)?|form(-string)?|json|post-(data|file)|body-(data|file))($|=))/
       ).test(x)
     )
       write = true
@@ -313,26 +316,33 @@ function github(
   const writing = method ? !/^(get|head)$/i.test(method) : write
   if (mutation.test(joined) || (endpoint.test(joined) && writing)) return RULESET_REASON
   if (writing && args.some((arg) => creationEndpoint.test(decoded(arg)))) return creationReason(env)
-  const creates = /\bcreateRepository\b/
-  if (creates.test(joined) && /\b(?:graphql|mutation)\b/i.test(joined)) return creationReason(env)
+  if (createsRepository(joined)) return creationReason(env)
   if (!/\bgraphql\b/i.test(joined)) return
   for (const [i, arg] of args.entries()) {
     const file =
       args[i - 1] === "--input" ? arg : /^(?:--input=|(?:query=|--[\w-]+=|-d)?@)(.+)$/.exec(arg)?.[1]
     if (!file) continue
-    const path = resolve(cwd, file)
-    const body = file === "-" ? stdin.join(" ") : attempt(() => (stat(path)?.isFile() ? read(path) : ""))
-    if (body && creates.test(body)) return creationReason(env)
+    const path = shellPath(cwd, file, env)
+    const body =
+      file === "-" ? stdin.join(" ") : attempt(() => (fs.statSync(path).isFile() ? read(path) : ""))
+    if (body && /\bcreateRepository\b/.test(body)) return creationReason(env)
   }
 }
-function push(argv: string[], base: string): Reason {
+function gitCommand(argv: string[], base: string, env: NodeJS.ProcessEnv): Reason {
   const args = [...argv]
   while (args[0]?.startsWith("-")) {
     const x = args.shift()!
-    if (x === "-C") base = resolve(base, args.shift() ?? ".")
+    if (x === "-C") base = shellPath(base, args.shift() ?? ".", env)
+    else if (x.startsWith("-C")) base = shellPath(base, x.slice(2), env)
     else if (has(x, "-c --git-dir --work-tree --namespace")) args.shift()
   }
   const operation = args.shift()
+  if (
+    operation === "apply" &&
+    (!args.includes("--check") || args.includes("--apply")) &&
+    (hostAppPath(base) || hostAppPath(currentTarget(base) ?? ""))
+  )
+    return hostAppReason
   if (operation !== "push" && operation !== "commit") return
   const flags = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length)
   if (flags.some((f) => /^--no-verify($|=)/.test(f) || (operation === "commit" && /^-[avqes]*n/.test(f))))
@@ -379,7 +389,7 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     launched = isLaunched(self)
   if (env.JSTACK_HUMAN_BREAK_GLASS === "1") return
   function protectedPath(file: string, base = cwd) {
-    const path = resolve(base, file.replace(/^~\//, (env.HOME || homedir()) + "/"))
+    const path = shellPath(base, file, env)
     return hostAppPath(file) || hostAppPath(path) || hostAppPath(currentTarget(path) ?? "")
   }
   function tool(id: string, params: unknown): Reason {
@@ -441,12 +451,19 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
   }
   function code(text: string): Reason {
+    const writing = /\b(POST|PUT|PATCH|DELETE)\b/i.test(text)
+    if (
+      createsRepository(text) ||
+      (writing &&
+        [...text.matchAll(/(["'`])([^"'\n`]+)\1/g)].some((match) => creationEndpoint.test(decoded(match[2]))))
+    )
+      return creationReason(env)
     if (
       /\btools[\w.\-[\]"'\s]*?(?:create|update|delete|set|put|edit)_?\w*?(?:ruleset|branch_?protection)/i.test(
         text,
       ) ||
       mutation.test(text) ||
-      (endpoint.test(text) && /\b(POST|PUT|PATCH|DELETE)\b/i.test(text))
+      (endpoint.test(text) && writing)
     )
       return RULESET_REASON
     function visit(node: unknown): Reason {
@@ -512,90 +529,22 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
   function shell(text: string, depth = 0, base = cwd): Reason {
     if (depth > 12) return unknownTarget
     if (text.includes("JSTACK_HUMAN_BREAK_GLASS")) return BREAK_GLASS_REASON
-    const stdin: string[] = []
-    const raw = text.replace(
-      /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$/gms,
-      (all, _quote, _name, head, body) => {
-        if (/\b(?:ba|z|da|k)?sh\b/.test(head)) return all
-        stdin.push(body)
-        return head
-      },
-    )
-    const substitutionPlaceholder = "\u0001"
-    let source = "",
-      quote = ""
-    for (let i = 0; i < raw.length; i++) {
-      const ch = raw[i]!
-      if (ch === "\\" && quote !== "'") {
-        source += raw.slice(i, i + 2)
-        i++
-        continue
-      }
-      if (quote !== "'" && (ch === "\x60" || raw.startsWith("$(", i))) {
-        const tick = ch === "\x60",
-          start = i + (tick ? 1 : 2)
-        let level = 1,
-          q = ""
-        for (i = start; i < raw.length; i++) {
-          const c = raw[i]!
-          if (c === "\\" && q !== "'") {
-            i++
-            continue
-          }
-          if (q) {
-            if (c === q) q = ""
-            continue
-          }
-          if (c === "'" || c === '"') {
-            q = c
-            continue
-          }
-          if (tick && c === "\x60") break
-          if (!tick && c === "(") level++
-          if (!tick && c === ")" && --level === 0) break
-        }
-        if (i >= raw.length) return unknownTarget
-        const why = shell(raw.slice(start, i), depth + 1)
-        if (why) return why
-        source += substitutionPlaceholder
-        continue
-      }
-      if (ch === quote) quote = ""
-      else if (!quote && (ch === "'" || ch === '"')) quote = ch
-      source += ch
-    }
-    const segments: { words: string[]; outputs: string[] }[] = [{ words: [], outputs: [] }]
-    let redirect = false
-    const tokens =
-      source.match(/(?:[^\s\\"'();|&#>]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|>>?\|?|[();|&\n]+/g) ?? []
-    for (const token of tokens) {
-      if (token.startsWith("#")) continue
-      if (token.startsWith(">")) {
-        redirect = true
-        continue
-      }
-      if (/^[();|&\n]+$/.test(token)) {
-        redirect = false
-        segments.push({ words: [], outputs: [] })
-        continue
-      }
-      const word = token.replace(
-        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
-        (_, a, b, c) => a ?? b?.replace(/\\(["\\])/g, "$1") ?? c,
-      )
-      if (redirect) {
-        segments.at(-1)!.outputs.push(word)
-        redirect = false
-        continue
-      }
-      segments.at(-1)!.words.push(word)
-      stdin.push(word)
-    }
-    for (const { words, outputs } of segments) {
+    const parsed = parseShell(text, (nested) => shell(nested, depth + 1, base), unknownTarget)
+    if (!parsed.segments) return parsed.denial
+    let prevDir = env.OLDPWD || base
+    const stack: [string, string][] = []
+    for (const { separator, words, outputs, stdin } of parsed.segments) {
+      if (separator === "(") stack.push([base, prevDir])
+      if (separator === ")" && stack.length) [base, prevDir] = stack.pop()!
       if (outputs.some((file) => protectedPath(file, base))) return hostAppReason
       const why = command(words, depth, stdin, base)
       if (why) return why
-      if (words[0] === "cd" && words.length > 1) base = resolve(base, words.at(-1)!)
+      if (words[0] === "cd") {
+        const dest = words[1] ? words.at(-1)! : "~"
+        const next = dest === "-" ? prevDir : shellPath(base, dest, env)
+        prevDir = base
+        base = next
+      }
     }
   }
   function command(words: string[], depth: number, stdin: string[], base: string): Reason {
@@ -638,6 +587,15 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       while (args[0]?.includes("@") || args[0]?.startsWith("-")) args.shift()
       return command(args, depth, stdin, base)
     }
+    if (cmd === "apply_patch") {
+      const files = patchHeaderTargets([...args, ...stdin].join("\n"))
+      if (!files) return "Cannot verify apply_patch targets."
+      if (files.some((file) => protectedPath(file, base))) return hostAppReason
+    }
+    if (stdin.length && has(cmd, "sh bash zsh dash ksh")) {
+      const why = shell(stdin.join("\n"), depth + 1, base)
+      if (why) return why
+    }
     if (has(cmd, "sh bash zsh dash ksh eval ssh su sc-remote mosh")) {
       for (const [i, v] of args.entries()) {
         const why =
@@ -648,10 +606,11 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
     if (has(cmd, "git gh curl wget http https xh") && args.some((x) => x.includes("\u0001")))
       return unknownTarget
-    if (mutatesHostApp(cmd, args, (file) => protectedPath(file, base))) return hostAppReason
-    if (cmd === "git") return push(args, cwd)
+    if (mutatesHostApp(cmd, args, stdin, (file) => protectedPath(file, base))) return hostAppReason
+    if (cmd === "git") return gitCommand(args, base, env)
     if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child, base, env, stdin)
     if (has(cmd, "node nodejs bun deno tsx")) {
+      if (stdin.length && (!args.length || args.includes("-"))) return code(stdin.join("\n"))
       for (const [i, x] of args.entries()) {
         if (has(x, "-e --eval -p --print")) return code(args[i + 1] ?? "")
         if (x.startsWith("--eval=")) return code(x.slice(7))
@@ -752,9 +711,8 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       proc(["git", "rev-parse", "--show-toplevel"], workspaceAnchor, { timeout: 5000 }).stdout.trim() ||
       workspaceAnchor
     for (const file of paths) {
-      const path = file.replace(/^~\//, homedir() + "/")
-      const target = currentTarget(resolve(base, path))
-      if (!target) return SCOPE_REASON.replace("{path}", path)
+      const target = currentTarget(shellPath(base, file, env))
+      if (!target) return SCOPE_REASON.replace("{path}", file)
       const rel = relative(root, target)
       if (/^\.\.(\/|$)/.test(rel) || (!/^\.proof(\/|$)/.test(rel) && !globs.some((g) => g.test(rel))))
         return SCOPE_REASON.replace("{path}", rel)

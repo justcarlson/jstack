@@ -81,7 +81,8 @@
         "packages/api/AGENTS.md": "## Code Review Rules\nCheck access.",
         "packages/api/package.json": "{\"dependencies\":{\"effect\":\"*\"}}",
         "packages/api/.oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":1}}",
-        "packages/api/tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}"
+        "packages/api/tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+        "packages/api/src/a.ts": ""
       }
     },
     {
@@ -106,14 +107,159 @@
         ".oxlintrc.jsonc": "{ // lint\n\"jsPlugins\":[{\"specifier\":\"https://example.org/oxlint-plugin-executor\"},], /* plugin */ \"rules\":{\"executor/no-state-guard-branching\":[\"error\",{}],},}",
         "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true,}}"
       }
+    },
+    {
+      "name": "nested-effect",
+      "error": "pkg/.oxlintrc.json",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "package.json": "{}",
+        "pkg/package.json": "{\"dependencies\":{\"@effect/platform-node\":\"*\"}}"
+      }
+    },
+    {
+      "name": "shared",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "package.json": "{}",
+        "pkg/package.json": "{\"dependencies\":{\"@effect/platform-node\":\"*\"}}",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+        "pkg/index.tsx": ""
+      }
+    },
+    {
+      "name": "inherited",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "package.json": "{}",
+        "pkg/package.json": "{\"dependencies\":{\"@effect/platform-node\":\"*\"}}",
+        "pkg/.oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "pkg/tsconfig.json": "{\"extends\":\"../configs/strict\",\"compilerOptions\":{\"exactOptionalPropertyTypes\":true}}",
+        "configs/strict.json": "{\"extends\":\"./base.json\"}",
+        "configs/base.json": "{\"compilerOptions\":{\"strict\":true}}",
+        "pkg/src/ui.tsx": ""
+      }
+    },
+    {
+      "name": "source-cts",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/index.cts": ""
+      }
+    },
+    {
+      "name": "source-tsx",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/index.tsx": ""
+      }
+    },
+    {
+      "name": "source-mtsx",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/index.mtsx": ""
+      }
+    },
+    {
+      "name": "source-ctsx",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/index.ctsx": ""
+      }
+    },
+    {
+      "name": "source-TS",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/index.TS": ""
+      }
+    },
+    {
+      "name": "cycle",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/ui.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "base.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+        "tsconfig.json": "{\"extends\":\"./tsconfig.json\"}"
+      }
+    },
+    {
+      "name": "outside",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/ui.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "base.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+        "tsconfig.json": "{\"extends\":\"../external.json\"}"
+      }
+    },
+    {
+      "name": "override",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "src/ui.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "base.json": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+        "tsconfig.json": "{\"extends\":\"./base.json\",\"compilerOptions\":{\"strict\":false}}"
+      }
+    },
+    {
+      "name": "internal-link",
+      "error": "",
+      "deny": false,
+      "files": {
+        "policy.md": "## Code Review Rules\nKeep access checks.",
+        "AGENTS.md": "link:policy.md"
+      }
+    },
+    {
+      "name": "external-link",
+      "error": "AGENTS.md",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "link:../rules.md"
+      }
     }
+  ],
+  "strict": "{\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}",
+  "sourceCommands": [
+    "gh repo create x --source {name}",
+    "gh repo create x --source={name}",
+    "gh repo create x -s {name}",
+    "gh repo create x -s={name}",
+    "gh repo create x --source ~/{name}",
+    "cd ~/{name} && gh repo create x --source ."
   ],
   "catalog": {
     "providers": [{"providerInstanceId":"provider","models":[{"id":"gpt"},{"id":"claude","options":[{"id":"effort","values":["high"]}]}]}]
   },
   "review": [
     "--mode=council", "--intent=example", "--out-of-scope=docs", "--base=HEAD~1", "--catalog=.git/catalog",
-    "--reviewer=provider/claude", "--author=provider/gpt", "--proof=.git/pack.json", "--scratch=..", "--allow-pending-proof", "--paths=lib"
+    "--reviewer=provider/claude", "--author=provider/gpt", "--proof=.git/pack.json", "--scratch=..", "--allow-pending-proof", "--paths=lib", "--paths=old"
   ],
   "host": ["/Applications/T3 Code.app/bin", "~/.local/share/t3code/main", "/opt/t3code/bin", "/usr/lib/t3code/bin", "/example/resources/app.asar"],
   "tools": ["Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "replace_file_content", "multi_replace_file_content", "delete_file"]

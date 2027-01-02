@@ -571,7 +571,17 @@ function execute(args: string[], stdinText?: string) {
   const scope = cachedCommitSummary(previous, head, paths)
   if (!scope.files) fail("Review scope contains no changes.")
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
-  const changed = git("--literal-pathspecs", "diff", "--name-only", "-z", previous, head, "--", ...paths)
+  const changed = git(
+    "--literal-pathspecs",
+    "diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    previous,
+    head,
+    "--",
+    ...paths,
+  )
   const declared = findAncestorAgentsRules(root, changed.split("\0").filter(Boolean))
   const task = [
     ...rules(v.mode, allowPendingProof),

@@ -5,7 +5,10 @@ import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
-const { block, allow, threadCalls, calls } = fixture<{
+const { block, allow, threadCalls, calls, lease, invalidLeases, inputs } = fixture<{
+  lease: { coordinator_id: string; target: Doc }
+  invalidLeases: Doc[]
+  inputs: [boolean, unknown][]
   block: string[]
   allow: string[]
   threadCalls: ["deny" | "allow", string, Doc, string?, NodeJS.ProcessEnv?][]
@@ -23,12 +26,12 @@ function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
   expect(got, json([e.T3CODE_THREAD_ID, tool, args])).toEqual([deny, deny, deny, deny])
 }
 test("four clients recognize shell wrappers, input files and the actual branch", (d) => {
+  atomic(d + "/request", "mutation { createRepository(input:{}) {id} }")
+  symlinkSync("request", d + "/request-link")
+  both(true, env(d), "execute", { code: 'fetch("/user/repos",{method:"POST"})' })
   for (const command of block) both(true, env(d), "Bash", { command })
   for (const command of allow) both(false, env(d), "Bash", { command })
-  for (const [deny, value] of [
-    [true, [{ path: "github.update_repository_ruleset", input: {} }]],
-    [false, { body: "gh api -X POST rulesets" }],
-  ] as const) {
+  for (const [deny, value] of inputs) {
     atomic(d + "/in", json(value))
     for (const flag of ["--input-file", "--file"])
       for (const sep of ["=", " "])
@@ -64,28 +67,15 @@ test("all four clients enforce thread ownership and top-level launch rules acros
   both(false, e, "Bash", { command: "echo acp-mcp-call t3_thread_organize '" + content + "'" })
 })
 test("only an active, private, coordinator-bound lease with matching target can authorize delegation", (d) => {
-  const id = "coordinator",
-    model = "venice-gateway/swarm-fast"
-  const target = { providerInstanceId: "opencode", model, options: { variant: "low" } }
+  const { coordinator_id: id, target } = lease
   const path = d + "/jstack/wave/state.json",
     vars = { JSTACK_WAVE_STATE: path, T3CODE_THREAD_ID: id }
   const check = (deny = true, extra: NodeJS.ProcessEnv = {}) =>
     both(deny, env(d, { ...vars, ...extra }), "mcp__t3-code__delegate_task", { task: "x", target })
-  const ids = { lease_id: "l1", run_id: "r1", wave_id: "w1", seat_id: "s1", task_id: "t1", nonce: "n1" }
-  const lease = { ...ids, schema: "jstack.wave-lease/1", coordinator_id: id, target }
-  const write = (mods: Doc, mode = 0o600) => {
-    const l1 = { ...lease, status: "active", fenced: false, expires_at: "2099-01-01T00:00:00Z", ...mods }
-    atomic(path, json({ schema: "jstack.wave-state/1", leases: { l1 } }), mode)
-  }
+  const write = (mods: Doc, mode = 0o600) =>
+    atomic(path, json({ schema: "jstack.wave-state/1", leases: { l1: { ...lease, ...mods } } }), mode)
   check()
-  for (const change of [
-    { fenced: true },
-    { status: "closed" },
-    { coordinator_id: "other" },
-    { expires_at: "2020-01-01T00:00:00Z" },
-    { target: { ...target, model: "other" } },
-    { target: { ...target, options: { variant: "high" } } },
-  ]) {
+  for (const change of invalidLeases) {
     write(change)
     check()
   }
@@ -122,7 +112,7 @@ test("patch targets use the effective directory and share workspace scope and li
   for (const dir of ["src", "docs"]) mkdirSync(d + "/" + dir)
   const e = { JSTACK_ALLOWED_GLOBS: "src/**" }
   const patch = (cwd: string, path: string) => {
-    const command = "*** Begin Patch\n*** Add File: " + path + "\n+ok\n*** End Patch"
+    const command = "\n  *** Begin Patch\n*** Add File: " + path + "\n+ok\n*** End Patch"
     const p = { turn_id: "1", workspace_cwd: d, cwd, tool_name: "apply_patch" }
     return response({ ...p, tool_input: { command } }, e)
   }
@@ -209,12 +199,19 @@ test("competing hook processes spend the final worker reservation once", (d) => 
 const { catalog, review, host, tools } = compliance
 for (const { name, error, deny, files } of compliance.cases)
   test("repository compliance and creation: " + name, (d) => {
-    for (const [path, value] of Object.entries(files)) atomic(d + "/" + name + "/" + path, value)
+    const base = d + "/" + name + "/"
+    mkdirSync(base)
+    atomic(d + "/external.json", compliance.strict)
+    atomic(d + "/rules.md", "## Code Review Rules\nOutside")
+    for (const [path, value] of Object.entries(files)) {
+      if (value.startsWith("link:")) symlinkSync(value.slice(5), base + path)
+      else atomic(base + path, value)
+    }
     const gate = cli(d, "bin/jstack.mjs gate guardrails repo-compliance", ["--root", name])
     expect(gate.status, gate.stderr).toBe(error ? 1 : 0)
     expect(gate.stderr).toContain(error)
-    for (const flag of ["--source ", "--source=", "-s ", "-s="])
-      both(deny, env(d), "Bash", { command: "gh repo create my-repo " + flag + name })
+    for (const cmd of compliance.sourceCommands)
+      both(deny, env(d), "Bash", { command: cmd.replace("{name}", name) })
   })
 test("all clients protect installed apps and give actionable creation hints", (d) => {
   const e = env(d, { JSTACK_REPO_TEMPLATE: " acme/my-template " })
@@ -226,20 +223,24 @@ test("all clients protect installed apps and give actionable creation hints", (d
     both(false, e, "Bash", { command: "cat '" + path + "'" })
   }
   const input = json({ tool_name: "Bash", tool_input: { command: "gh repo create --source ." } })
-  expect(ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, e))).toMatch(
-    /--template acme\/my-template.*Add an AGENTS/,
-  )
+  const hint = ok(cli(d, "hooks/pre-tool-guard.mjs", [], input, e))
+  expect(hint).toMatch(/--template acme\/my-template.*Add an AGENTS/)
 })
 test("review injects only rules above the filtered changes", (d) => {
   for (const dir of ["", "lib/", "other/"])
     atomic(d + "/" + dir + "AGENTS.md", "## Code Review Rules\nKeep " + dir + "safe\n# Next\nOmitted")
+  atomic(d + "/old/src/index.ts", "export {}")
+  atomic(d + "/policy.md", "## Code Review Rules\nKeep old/safe")
+  symlinkSync("../policy.md", d + "/old/AGENTS.md")
   repo(d)
-  for (const dir of ["lib", "other"]) atomic(d + "/" + dir + "/src/index.ts", "export {}")
+  git(d, "mv", "old/src", "lib/src")
+  atomic(d + "/other/index.ts", "unrelated")
   git(d, "add", ".")
   git(d, "commit", "-m", "change both")
   atomic(d + "/.git/catalog", json(catalog))
   atomic(d + "/.git/pack.json", "{}")
   const { task } = parse<{ task: string }>(ok(cli(d, "bin/jstack.mjs ship review", review)))
-  expect(task).toMatch(/## Code Review Rules invariants block approval.*Keep safe.*Keep lib\/safe/s)
+  expect(task).toContain("## Code Review Rules invariants block approval")
+  expect(task).toMatch(/Keep safe.*Keep lib\/safe.*Keep old\/safe/s)
   expect(task).not.toMatch(/Keep other|Omitted/)
 })
