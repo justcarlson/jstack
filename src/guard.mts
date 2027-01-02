@@ -320,7 +320,9 @@ function github(
   if (!/\bgraphql\b/i.test(joined)) return
   for (const [i, arg] of args.entries()) {
     const file =
-      args[i - 1] === "--input" ? arg : /^(?:--input=|(?:query=|--[\w-]+=|-d)?@)(.+)$/.exec(arg)?.[1]
+      args[i - 1] === "--input"
+        ? arg
+        : /^(?:--input=|(?:query=|--[\w-]+=|-[a-zA-Z]*[dF])?@)(.+)$/.exec(arg)?.[1]
     if (!file) continue
     const path = shellPath(cwd, file, env)
     const body =
@@ -455,7 +457,9 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (
       createsRepository(text) ||
       (writing &&
-        [...text.matchAll(/(["'`])([^"'\n`]+)\1/g)].some((match) => creationEndpoint.test(decoded(match[2]))))
+        [...text.matchAll(/(["'`])([^"'\n`]+)\1/g)].some((match) =>
+          creationEndpoint.test(decoded(match[2]).replace(/^(?:POST|PUT|PATCH|DELETE)\s+/i, "")),
+        ))
     )
       return creationReason(env)
     if (
@@ -526,10 +530,11 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     }
     if (id && !parsed) return unknownTarget
   }
+  const bodies: string[] = []
   function shell(text: string, depth = 0, base = cwd): Reason {
     if (depth > 12) return unknownTarget
     if (text.includes("JSTACK_HUMAN_BREAK_GLASS")) return BREAK_GLASS_REASON
-    const parsed = parseShell(text, (nested) => shell(nested, depth + 1, base), unknownTarget)
+    const parsed = parseShell(text, (nested) => shell(nested, depth + 1, base), unknownTarget, bodies)
     if (!parsed.segments) return parsed.denial
     let prevDir = env.OLDPWD || base
     const stack: [string, string][] = []
@@ -592,7 +597,12 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
       if (!files) return "Cannot verify apply_patch targets."
       if (files.some((file) => protectedPath(file, base))) return hostAppReason
     }
-    if (stdin.length && has(cmd, "sh bash zsh dash ksh")) {
+    if (
+      stdin.length &&
+      (has(cmd, "sh bash zsh dash ksh") ||
+        (has(cmd, "docker podman kubectl nerdctl") &&
+          args.some((arg) => has(basename(arg), "sh bash zsh dash ksh"))))
+    ) {
       const why = shell(stdin.join("\n"), depth + 1, base)
       if (why) return why
     }
@@ -610,7 +620,10 @@ export function evaluate(p: Doc, env: NodeJS.ProcessEnv): Reason {
     if (cmd === "git") return gitCommand(args, base, env)
     if (cmd === "gh" || has(cmd, "curl wget http https xh")) return github(cmd, args, child, base, env, stdin)
     if (has(cmd, "node nodejs bun deno tsx")) {
-      if (stdin.length && (!args.length || args.includes("-"))) return code(stdin.join("\n"))
+      if (stdin.length) {
+        const why = code(stdin.join("\n"))
+        if (why) return why
+      }
       for (const [i, x] of args.entries()) {
         if (has(x, "-e --eval -p --print")) return code(args[i + 1] ?? "")
         if (x.startsWith("--eval=")) return code(x.slice(7))

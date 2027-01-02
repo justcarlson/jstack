@@ -1,6 +1,52 @@
 {
   "cases": [
     {
+      "name": "package-local",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "index.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "tsconfig.json": "{\"extends\":\"@tsconfig/strictest/tsconfig.json\",\"compilerOptions\":{\"strict\":true,\"exactOptionalPropertyTypes\":true}}"
+      }
+    },
+    {
+      "name": "package-incomplete",
+      "error": "",
+      "deny": true,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "index.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "tsconfig.json": "{\"extends\":\"@tsconfig/strictest/tsconfig.json\",\"compilerOptions\":{\"strict\":true}}"
+      }
+    },
+    {
+      "name": "package-indirect",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "index.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "shared.json": "{\"extends\":\"@tsconfig/strictest/tsconfig.json\",\"compilerOptions\":{\"exactOptionalPropertyTypes\":true}}",
+        "tsconfig.json": "{\"extends\":\"./shared\",\"compilerOptions\":{\"strict\":true}}"
+      }
+    },
+    {
+      "name": "package-multiple",
+      "error": "",
+      "deny": false,
+      "files": {
+        "AGENTS.md": "## Code Review Rules\nKeep access checks.",
+        "index.ts": "",
+        ".oxlintrc.json": "{\"jsPlugins\":[\"oxlint-plugin-executor\"],\"rules\":{\"executor/no-state-guard-branching\":\"deny\"}}",
+        "shared.json": "{\"compilerOptions\":{\"strict\":true}}",
+        "tsconfig.json": "{\"extends\":[\"@tsconfig/strictest/tsconfig.json\",\"./shared\"],\"compilerOptions\":{\"exactOptionalPropertyTypes\":true}}"
+      }
+    },
+    {
       "name": "missing",
       "error": "AGENTS.md",
       "deny": true,

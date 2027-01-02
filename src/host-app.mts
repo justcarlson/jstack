@@ -6,21 +6,46 @@ export const hostAppPath = (path: string) =>
     path,
   )
 
+const rsyncValues = new Set(
+  "--exclude --exclude-from --include --include-from --filter --rsh --bwlimit --log-file --link-dest --compare-dest --copy-dest --backup-dir --suffix --temp-dir --chmod --chown --files-from --out-format --port".split(
+    " ",
+  ),
+)
+
 export function mutatesHostApp(
   cmd: string,
   args: string[],
   stdin: string[],
   protectedPath: (path: string) => boolean,
 ) {
-  function destination(flag: RegExp) {
+  function destination(flag: RegExp, stdout = false) {
     return args.some((arg, i) => {
       const match = flag.exec(arg)
-      return !!match && protectedPath(arg.slice(match[0].length) || args[i + 1] || "")
+      if (!match) return false
+      const file = arg.slice(match[0].length) || args[i + 1] || ""
+      return !(stdout && file === "-") && protectedPath(file)
     })
   }
   if (cmd === "dd") return destination(/^of=/)
-  if (cmd === "curl") return destination(/^(?:-[046fsSLkvi]*o|--output(?:=|$)|--output-dir(?:=|$))/)
-  if (cmd === "wget") return destination(/^(?:-[qnvc]*[OP]|--(?:output-document|directory-prefix)(?:=|$))/)
+  if (cmd === "curl") {
+    const directory = /^--output-dir(?:=|$)/
+    const remote = args.some((a) => /^(?:-[a-zA-Z046]*O[a-zA-Z046]*|--remote-name(?:-all)?)$/.test(a))
+    return (
+      destination(/^(?:-[046fsSLkvi]*o|--output(?:=|$))/, true) ||
+      destination(directory) ||
+      (remote && !args.some((a) => directory.test(a)) && protectedPath("."))
+    )
+  }
+  if (cmd === "wget") {
+    if (args.includes("--spider")) return false
+    const output = /^(?:-[qnvc]*O|--output-document(?:=|$))/
+    const directory = /^(?:-[qnvc]*P|--directory-prefix(?:=|$))/
+    return (
+      destination(output, true) ||
+      destination(directory) ||
+      (!args.some((a) => output.test(a) || directory.test(a)) && protectedPath("."))
+    )
+  }
   if (cmd === "unzip")
     return (
       !args.some((a) => /^-[ltp]/.test(a)) &&
@@ -56,10 +81,20 @@ export function mutatesHostApp(
   )
     return args.some(protectedPath)
   if (/^(?:tee|rm|chmod|chown|touch|truncate|unlink|rmdir|mkdir)$/.test(cmd)) return args.some(protectedPath)
-  if (/^(?:cp|install|ln|mv|rsync)$/.test(cmd)) {
+  if (cmd === "rsync") {
+    let dest = ""
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!
+      if (arg === "--") return protectedPath(args.at(-1) === "--" ? dest : args.at(-1)!)
+      if (rsyncValues.has(arg) || /^-[a-zA-Z]*[feT]$/.test(arg)) i++
+      else if (!arg.startsWith("-")) dest = arg
+    }
+    return protectedPath(dest)
+  }
+  if (/^(?:cp|install|ln|mv)$/.test(cmd)) {
     if (cmd === "mv" && args.some(protectedPath)) return true
     const target = args.findIndex((arg) => /^(?:-t|--target-directory(?:=|$))/.test(arg))
-    if (cmd !== "rsync" && target >= 0)
+    if (target >= 0)
       return protectedPath(
         args[target]!.replace(/^(?:-t|--target-directory)=?/, "") || args[target + 1] || "",
       )

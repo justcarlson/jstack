@@ -72,25 +72,33 @@ function config(path: string, jsonc = true): Doc | undefined {
   })
 }
 
-function compilerOptions(root: string, path: string, active = new Set<string>()): Doc | undefined {
+const strictOptions = ["strict", "exactOptionalPropertyTypes"]
+function compilerOptions(
+  root: string,
+  path: string,
+  active = new Set<string>(),
+  needed = strictOptions,
+): Doc | undefined {
   const file = localFile(root, path)
   if (!file || active.has(file)) return
   const settings = config(file)
   if (!settings) return
-  const options: Doc = {}
+  const options = { ...record(settings.compilerOptions) }
   const bases = typeof settings.extends === "string" ? [settings.extends] : array(settings.extends)
   active.add(file)
-  for (const base of bases) {
+  for (const base of bases.toReversed()) {
+    const missing = needed.filter((key) => !Object.hasOwn(options, key))
+    if (!missing.length) break
     if (typeof base !== "string" || !/^\.{1,2}\//.test(base)) return
     const parent = resolve(dirname(file), base)
     if (!inside(root, parent)) return
     const source = stat(parent)?.isFile() ? parent : parent + ".json"
-    const inherited = compilerOptions(root, source, active)
+    const inherited = compilerOptions(root, source, active, missing)
     if (!inherited) return
-    Object.assign(options, inherited)
+    for (const key of missing) if (Object.hasOwn(inherited, key)) options[key] = inherited[key]
   }
   active.delete(file)
-  return { ...options, ...record(settings.compilerOptions) }
+  return options
 }
 
 export function checkRepoCompliance(dir: string, { strictTs = false }: { strictTs?: boolean } = {}) {
@@ -156,10 +164,12 @@ export function checkRepoCompliance(dir: string, { strictTs = false }: { strictT
       const file = nearest(folder, "tsconfig.json") ?? join(folder, "tsconfig.json")
       const options = compilerOptions(root, join(root, file))
       if (!options) {
-        problems.add(`Provide a valid ${file} with relative, acyclic extends inside the repository.`)
+        problems.add(
+          `Provide a valid ${file} with strict and exactOptionalPropertyTypes set locally or inherited from relative configs inside the repository.`,
+        )
         continue
       }
-      for (const key of ["strict", "exactOptionalPropertyTypes"])
+      for (const key of strictOptions)
         if (options[key] !== true) problems.add(`Set compilerOptions.${key} to true in ${file}.`)
     }
   }

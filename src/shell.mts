@@ -12,8 +12,8 @@ export function parseShell(
   text: string,
   inspect: (nested: string) => string | undefined,
   unknownTarget: string,
+  bodies: string[],
 ) {
-  const bodies: string[] = []
   const raw = text.replace(
     /(?<!<)<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(.*?)^[ \t]*\2[ \t]*$/gms,
     (_, _quote, _name, head, body) => " \u0002" + bodies.push(body) + " " + head,
@@ -64,10 +64,11 @@ export function parseShell(
 
   const segment = (separator: string): Segment => ({ separator, words: [], outputs: [], stdin: [] })
   const segments = [segment("")]
+  const groups: string[][] = []
   let redirect = ""
   const tokens =
     source.match(
-      /(?:\d*>>?[&|]?|&>>?|<<<)|(?:[^\s\\"'();|&#>]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|&&|\|\||[();|&\n]/g,
+      /(?:\d*>>?[&|]?|&>>?|<<<)|(?:[^\s\\"'();|&#>]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|#[^\n]*|&&|\|[|&]|[();|&\n]/g,
     ) ?? []
   for (const token of tokens) {
     if (token.startsWith("#")) continue
@@ -79,9 +80,18 @@ export function parseShell(
     if (/^[();|&\n]+$/.test(token)) {
       redirect = ""
       const next = segment(token)
-      if (token === "|") {
+      if (token === "(") {
+        groups.push([])
+        next.stdin.push(...current.stdin)
+      } else if (token === "|" || token === "|&" || groups.length) {
         const [cmd, ...args] = current.words
-        next.stdin.push(...current.stdin, ...(cmd === "printf" && args.length > 1 ? args.slice(1) : args))
+        if (cmd === "printf" && args.length > 1) {
+          const format = args.shift()!
+          args.unshift(format.replace(/%s/g, () => args.shift() ?? ""))
+        }
+        const output = token === "|" || token === "|&" ? next.stdin : groups.at(-1)!
+        output.push(...current.stdin, ...args)
+        if (token === ")") next.stdin.push(...groups.pop()!)
       }
       segments.push(next)
       continue
