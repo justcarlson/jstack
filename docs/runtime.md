@@ -37,7 +37,7 @@ remain local. Never give a factory claim to a hook expecting a local nonce.
 - Antigravity uses the root `hooks.json` with a flat Stop handler.
 - OpenCode 2.6.7 users can register the file URL of `plugins/opencode/jstack-guard.ts` in the installed bundle as a V2 plugin. Keep it alongside the bundle so it can resolve the guard. It checks permission requests without charging a call, enforces execution before the tool runs and records compaction. Its named `policy` export is an optional static `tool.use` deny fragment. Only the runtime policy supports human override.
 
-The guard reads one JSON object on stdin. A child cannot settle threads or merge PRs. Use `JSTACK_BASE_REF` for feature branches with a nonstandard base. An explicit human override uses `JSTACK_HUMAN_BREAK_GLASS=1`. To opt into local checks, invoke `bin/jstack-guard.mjs check-git-hook pre-commit` from an existing hook for staged whitespace and tracked debt, or `check-git-hook pre-push` with Git's ref updates on stdin. Installation leaves Git hooks untouched.
+The guard reads one JSON object on stdin. Children cannot settle or archive threads. Use `JSTACK_BASE_REF` for a nonstandard base. Only humans set `JSTACK_HUMAN_BREAK_GLASS=1`. For local checks, call `bin/jstack-guard.mjs check-git-hook pre-commit` for staged whitespace and tracked debt, or `check-git-hook pre-push` with Git's ref updates on stdin. Installation leaves Git hooks untouched.
 
 ## Gates
 
@@ -62,7 +62,9 @@ Replay with `--now ISO_TIMESTAMP --state FILE --snapshot FILE`. Supply a fresh `
 
 Pass writer paths with `wave admit --path` or `--glob`. A match on `core_solo` in `.jstack/goals.json` requires exclusive writer admission. Repeating the same request with the same ticket path recovers the ticket after an interruption. Use `--state` and `--lease-file` or `--lease-dir` at the gate to validate the nonce against the ledger. Disjoint batches of up to four must also pass together.
 
-`ship status`, `sync` and `merge` accept `--pr ID --driver PROGRAM --grant FILE`. The private owner grant pins `pr`, `head`, `tree`, `merge` and `full_stop`. The driver must enforce the expected head and tree atomically on submission and deduplicate the supplied key.
+`ship wait` returns `watch_pull_request` in T3 and polls elsewhere.
+
+`ship status`, `sync` and `merge` accept `--pr ID --driver PROGRAM --grant FILE`. The private grant pins `pr`, `head`, `tree`, `merge` and `full_stop` for any thread. Drivers must check head and tree atomically on submission and deduplicate the key.
 
 - `observe ID [KEY]` prints a [typed observation](../src/ship.mts) with checks, review, unresolved count, full-stop state and current PR state. For offline inspection use `--snapshot FILE`.
 - Only an authorized merge can call `merge ID HEAD TREE KEY`. An intent is durable before submission. After a lost response, sync observes the same key. A retry needs an explicit `absent_key` confirmation, a current grant and fresh proof. A merged result must identify `merged_head`.

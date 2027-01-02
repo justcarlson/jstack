@@ -16,7 +16,7 @@ denials. Enable the adapter or plugin for skills-only installs. Both hook
 launchers load `bin/jstack-guard.mjs` in process.
 
 Keep guidance until all four clients pass live checks before and after compaction.
-Offline tests cannot prove client loading. Only the authorized owner publishes.
+T3 authorizes delegated PR watches. Merges require the owner's grant.
 Check lineage and grants at dispatch, usage at the proxy, and required checks and protection at the forge.
 
 ## Codex 0.180.0
@@ -74,9 +74,9 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Never commit or push with `--no-verify` / `git commit -n` | `hooks/pre-tool-guard.mjs` | hook | Require Git verification hooks on commit and push. Verified pre- and post-compaction on all 4 clients. |
 | Create repositories from a template or compliant source | `hooks/pre-tool-guard.mjs` | hook | Block direct creation. Check `--source` with strict TypeScript settings. |
 | Keep installed host apps intact | `hooks/pre-tool-guard.mjs` | hook | Reject file edits, patches and shell writes to bundles. |
-| Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook | Reject bypasses and child merges. |
+| Never merge with `--admin` | `hooks/pre-tool-guard.mjs` | hook | Block bypasses in every thread. |
 | Never ungroup or move a thread out of its group | `hooks/pre-tool-guard.mjs` | hook | Deny remove, move and ungroup. |
-| Delegated children never call `watch_pull_request` | `hooks/pre-tool-guard.mjs` | hook | Deny child watchers. |
+| Delegated children cannot settle or archive threads | `hooks/pre-tool-guard.mjs` | hook | Also block self-settlement. |
 | Only user threads launch top-level threads (`t3_thread_launch`, `create_threads`) | `hooks/pre-tool-guard.mjs` | hook | Nest via `delegate_task`. |
 | Worktree `t3_thread_launch` supplies `baseRef` | `hooks/pre-tool-guard.mjs` | hook | Require a nonblank ref. Verify the target. |
 | Codex non-OpenAI delegation and shell model bypasses | `bin/jstack-guard.mjs` | hook | Inspect direct, nested and shell targets. Require final-hop controls. |
@@ -94,7 +94,7 @@ success and returns `continue: false` with a `stopReason` on denial.
 | Disjoint wave scopes and brief token cap | `bin/jstack.mjs` | script | wave checkpoint add-task checks overlaps and brief size. check-ready requires proof, pass and verdict. |
 | Proof packet, guard replay, mutation, and test-bar checks | `bin/jstack.mjs`, `scripts/test-budget.mjs` | script | gate proof verifies inputs, replay, execution and mutation evidence. Test ceilings ban disabled and empty tests. |
 | PR body shape and `## Review ledger` schema | `bin/jstack.mjs` | script | ship pr-body checks headings, reasons and minor/nit declines. |
-| Review bot and CI readiness without duplicate watchers | `bin/jstack.mjs` | script | ship wait serializes per PR and checks current reviews. |
+| Review bot and CI readiness without duplicate watchers | `bin/jstack.mjs` | script | T3 handles watches. Local waits serialize per PR. |
 | Every suppression has an unexpired owner and reason | `bin/jstack.mjs`, `bin/jstack-guard.mjs` | script | gate debt and optional staged Git hook. |
 
 ## Base-branch protocol checks

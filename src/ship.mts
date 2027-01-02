@@ -30,11 +30,10 @@ const Intent = Schema.Struct({
 const decodeIntent = Schema.decodeUnknownSync(Intent)
 type Intent = typeof Intent.Type
 export type Grant = { pr: string; head: string; tree: string; merge: boolean; full_stop: boolean }
-export function readiness(view: Observation, grant: Grant, proof: boolean, child = false) {
+export function readiness(view: Observation, grant: Grant, proof: boolean) {
   const reasons: string[] = []
   if (view.state !== "open") reasons.push(view.state)
-  if (child || grant.merge !== true || grant.full_stop !== false || view.full_stop !== false)
-    reasons.push("authority")
+  if (grant.merge !== true || grant.full_stop !== false || view.full_stop !== false) reasons.push("authority")
   if (
     !/^[0-9a-f]{40}$/.test(view.head) ||
     view.head !== grant.head ||
@@ -103,13 +102,7 @@ export function ship(action: string) {
     repo = a.get("repo", "."),
     store = a.get("store", join(repo, ".proof", "ship-" + sha(pr) + ".json"))
   const submit = action === "merge"
-  const child = /^thread:(delegated-task|subagent):/.test(
-    decodeURIComponent(process.env.T3CODE_THREAD_ID ?? "").trim(),
-  )
-  ensure(
-    !submit || (!child && a.has("driver") && !a.has("snapshot")),
-    "only an owner with a live driver may submit",
-  )
+  ensure(!submit || (a.has("driver") && !a.has("snapshot")), "merge requires a live driver")
   const result = reconcile(
     store,
     pr,
@@ -139,7 +132,7 @@ export function ship(action: string) {
           proof.verified_tree_hash === treeHash(repo) &&
           !exec(["git", "status", "--porcelain", "--untracked-files=no"], repo) &&
           !["blocked", "partial"].includes(String(proof.status))
-        return readiness(view, grant, valid, child)
+        return readiness(view, grant, valid)
       },
       send: (intent) => {
         exec([a.need("driver"), "merge", pr, intent.head, intent.tree, intent.key], repo)

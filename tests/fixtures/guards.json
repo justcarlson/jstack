@@ -437,6 +437,28 @@
     "codex exec -- -m deepseek-v4-1-flash-1214",
     "echo codex exec -m deepseek-v4-1-flash-1214"
   ],
+  "childCalls": [
+    ["allow","Bash",{"command":"gh pr merge 1 --squash"}],
+    ["allow","Bash",{"command":"gh api -X PUT repos/acme/api/pulls/1/merge"}],
+    ["allow","Bash",{"command":"gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"PR_1\"}) { clientMutationId } }'"}],
+    ["allow","pull_request_merge",{"number":1}],
+    ["allow","mcp__t3-code__pull_request_merge",{"number":1}],
+    ["allow","mcp__github__merge_pull_request",{"pull_number":1}],
+    ["allow","execute",{"code":"await tools.t3.pull_request_merge(params)"}],
+    ["allow","execute",{"code":"await tools.github.merge_pull_request(params)"}],
+    ["allow","execute",{"code":"pull_request_merge(params)"}],
+    ["allow","execute",{"code":"tools['mcp__t3-code__pull_request_merge'](params)"}],
+    ["allow","execute",{"code":"tools.mcp__github__merge_pull_request(params)"}],
+    ["allow","watch_pull_request",{"url":"https://github.com/acme/api/pull/1"}],
+    ["allow","mcp__t3-code__watch_pull_request",{"url":"https://github.com/acme/api/pull/1"}],
+    ["allow","tool_call",{"name":"watch_pull_request","arguments":{"url":"https://github.com/acme/api/pull/1"}}],
+    ["allow","execute",{"code":"await tools.t3.watch_pull_request(params)"}],
+    ["deny","Bash",{"command":"gh pr merge 1 --admin"}],
+    ["deny","Bash",{"command":"git push origin main"}],
+    ["deny","t3_thread_organize",{"action":"settle","threadId":"other"}],
+    ["deny","t3_thread_organize",{"action":"archive","threadId":"other"}],
+    ["deny","execute",{"code":"tools.t3.watch_pull_request(params); tools.t3.t3_thread_launch({title:'Root'})"}]
+  ],
   "threadCalls": [
     ["deny","t3_thread_organize",{"action":"settle"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
     ["deny","t3_thread_organize",{"action":"SETTLE","threadId":""},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
