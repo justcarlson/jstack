@@ -204,283 +204,69 @@
     "codex exec -- -m deepseek-v4-1-flash-1214",
     "echo codex exec -m deepseek-v4-1-flash-1214"
   ],
-  "denySettle": [
-    [
-      {
-        "action": "settle"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "SETTLE",
-        "threadId": ""
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "archive",
-        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "threadId": "mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "archive",
-        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-      },
-      "mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "environmentId": "env-2"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "threadId": "thread:delegated-task:command:mcp:c47f:delegate-task:epic-1"
-      },
-      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "threadId": "thread:project:p1"
-      },
-      "thread:subagent:s1",
-      null
-    ],
-    [
-      {
-        "action": "archive",
-        "threadId": "user-thread-uuid"
-      },
-      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "threadId": "mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-      },
-      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
-      null
-    ],
-    [
-      {
-        "action": "archive",
-        "threadId": "mcp:3f2c1d3e-0000-4000-8000-000000000000"
-      },
-      "thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1",
-      null
-    ]
-  ],
-  "allowSettle": [
-    [
-      {
-        "action": "settle",
-        "threadId": "mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "settle",
-        "threadId": "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-        "environmentId": "env-2"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "pin"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "unpin"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "unsettle"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "snooze"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "unsnooze"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "mark_unread"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      null
-    ],
-    [
-      {
-        "action": "settle"
-      },
-      "mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      {
-        "JSTACK_HUMAN_BREAK_GLASS": "1"
-      }
-    ]
+  "threadCalls": [
+    ["deny","t3_thread_organize",{"action":"settle"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"SETTLE","threadId":""},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"archive","threadId":"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"settle","threadId":"mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"archive","threadId":"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},"mcp%3Alaunch%3Aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"settle","environmentId":"env-2"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["deny","t3_thread_organize",{"action":"settle","threadId":"thread:delegated-task:command:mcp:c47f:delegate-task:epic-1"},"thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1"],
+    ["deny","t3_thread_organize",{"action":"settle","threadId":"thread:project:p1"},"thread:subagent:s1"],
+    ["deny","t3_thread_organize",{"action":"archive","threadId":"user-thread-uuid"},"thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1"],
+    ["deny","t3_thread_organize",{"action":"settle","threadId":"mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},"thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1"],
+    ["deny","t3_thread_organize",{"action":"archive","threadId":"mcp:3f2c1d3e-0000-4000-8000-000000000000"},"thread:delegated-task:command%3Amcp%3Ac47f%3Adelegate-task%3Aepic-1"],
+    ["allow","t3_thread_organize",{"action":"settle","threadId":"mcp:launch:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"settle","threadId":"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","environmentId":"env-2"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"pin"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"unpin"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"unsettle"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"snooze"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"unsnooze"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"mark_unread"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+    ["allow","t3_thread_organize",{"action":"settle"},"mcp:launch:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",{"JSTACK_HUMAN_BREAK_GLASS":"1"}],
+    ["deny","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"thread:delegated-task:c"],
+    ["deny","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"thread:subagent:s"],
+    ["deny","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"mcp:launch:case"],
+    ["deny","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"mcp%3Alaunch%3Acase"],
+    ["allow","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"f1e452d1-7fa8-4208-bfa7-46ea7b8fcf8e"],
+    ["allow","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}}],
+    ["allow","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"thread:delegated-task:c",{"JSTACK_HUMAN_BREAK_GLASS":"1"}],
+    ["allow","t3_thread_launch",{"title":"Root","workspaceStrategy":{"type":"root"}},"mcp:launch:case",{"JSTACK_HUMAN_BREAK_GLASS":"1"}],
+    ["deny","create_threads",{"threads":[{"title":"Batch"}]},"thread:delegated-task:c"],
+    ["deny","create_threads",{"threads":[{"title":"Batch"}]},"thread:subagent:s"],
+    ["deny","create_threads",{"threads":[{"title":"Batch"}]},"mcp:launch:case"],
+    ["deny","create_threads",{"threads":[{"title":"Batch"}]},"mcp%3Alaunch%3Acase"],
+    ["allow","create_threads",{"threads":[{"title":"Batch"}]},"f1e452d1-7fa8-4208-bfa7-46ea7b8fcf8e"],
+    ["allow","create_threads",{"threads":[{"title":"Batch"}]}],
+    ["allow","create_threads",{"threads":[{"title":"Batch"}]},"thread:delegated-task:c",{"JSTACK_HUMAN_BREAK_GLASS":"1"}],
+    ["allow","create_threads",{"threads":[{"title":"Batch"}]},"mcp:launch:case",{"JSTACK_HUMAN_BREAK_GLASS":"1"}],
+    ["deny","t3_thread_launch",{"workspaceStrategy":{"type":"worktree"}},"f1e452d1-7fa8-4208-bfa7-46ea7b8fcf8e"],
+    ["allow","t3_thread_launch",{"title":"Worktree","workspaceStrategy":{"type":"worktree","baseRef":"origin/main"}},"f1e452d1-7fa8-4208-bfa7-46ea7b8fcf8e"],
+    ["deny","t3_thread_launch",{"workspaceStrategy":{"type":"worktree"}}],
+    ["allow","t3_thread_launch",{"title":"Worktree","workspaceStrategy":{"type":"worktree","baseRef":"origin/main"}}],
+    ["deny","t3_thread_launch",{"title":"Worktree","workspaceStrategy":{"type":"worktree","baseRef":"origin/main"}},"mcp:launch:case"],
+    ["allow","delegate_task",{"task":"Check","target":{"projectId":"p1"},"isolation":"worktree"},"mcp:launch:case"]
   ],
   "calls": {
-    "mcp-code": [
-      "mcp__t3-code__t3_thread_organize",
-      {
-        "args": "REPLACE"
-      }
-    ],
-    "mcp-omarchy": [
-      "mcp__t3-omarchy__t3_thread_organize",
-      {
-        "args": "REPLACE"
-      }
-    ],
-    "mcp-underscore": [
-      "mcp_t3-code_t3_thread_organize",
-      {
-        "args": "REPLACE"
-      }
-    ],
-    "bare": [
-      "t3_thread_organize",
-      {
-        "args": "REPLACE"
-      }
-    ],
-    "tool_call": [
-      "mcp__t3-code__tool_call",
-      {
-        "name": "t3_thread_organize",
-        "arguments": {
-          "args": "REPLACE"
-        }
-      }
-    ],
-    "tool_call-summary": [
-      "mcp_t3-code_tool_call",
-      {
-        "name": "t3_thread_organize",
-        "arguments": {
-          "args": "REPLACE"
-        },
-        "toolSummary": "Pin the example thread"
-      }
-    ],
-    "tool_call-str": [
-      "mcp_t3-code_tool_call",
-      {
-        "tool": "t3_thread_organize",
-        "arguments": "{\"args\": \"REPLACE\"}"
-      }
-    ],
-    "call_mcp_tool": [
-      "call_mcp_tool",
-      {
-        "ToolName": "t3_thread_organize",
-        "Arguments": "{\"args\": \"REPLACE\"}"
-      }
-    ],
-    "call_mcp_tool-camel": [
-      "call_mcp_tool",
-      {
-        "toolName": "t3_thread_organize",
-        "arguments": {
-          "args": "REPLACE"
-        }
-      }
-    ],
-    "exec-call": [
-      "mcp__executor-v2__call",
-      {
-        "calls": {
-          "path": "tools.t3code.t3_thread_organize",
-          "input": {
-            "args": "REPLACE"
-          }
-        }
-      }
-    ],
-    "exec-call-list": [
-      "call",
-      {
-        "calls": [
-          {
-            "path": "tools.gmail.search_threads",
-            "input": {}
-          },
-          {
-            "path": "t3_thread_organize",
-            "input": {
-              "args": "REPLACE"
-            }
-          }
-        ]
-      }
-    ],
-    "exec-execute": [
-      "mcp__executor-v2__execute",
-      {
-        "code": "return await tools.t3code.t3_thread_organize({\"args\": \"REPLACE\"});"
-      }
-    ],
-    "bash-acp": [
-      "Bash",
-      {
-        "command": "acp-mcp-call t3_thread_organize '{\"args\": \"REPLACE\"}'"
-      }
-    ],
-    "bash-node": [
-      "Bash",
-      {
-        "command": "ELECTRON_RUN_AS_NODE=1 node /x/acp-mcp-call.js t3_thread_organize '{\"args\": \"REPLACE\"}'"
-      }
-    ],
-    "bash-t3": [
-      "Bash",
-      {
-        "command": "t3 acp-mcp-call t3_thread_organize --input='{\"args\": \"REPLACE\"}'"
-      }
-    ]
+    "mcp-code": ["mcp__t3-code__METHOD","INPUT"],
+    "mcp-omarchy": ["mcp__t3-omarchy__METHOD","INPUT"],
+    "mcp-underscore": ["mcp_t3-code_METHOD","INPUT"],
+    "bare": ["METHOD","INPUT"],
+    "tool_call": ["mcp__t3-code__tool_call",{"name":"METHOD","arguments":"INPUT"}],
+    "tool_call-summary": ["mcp_t3-code_tool_call",{"name":"METHOD","arguments":"INPUT","toolSummary":"Pin the example thread"}],
+    "tool_call-str": ["mcp_t3-code_tool_call",{"tool":"METHOD","arguments":"JSON"}],
+    "call_mcp_tool": ["call_mcp_tool",{"ToolName":"METHOD","Arguments":"JSON"}],
+    "call_mcp_tool-camel": ["call_mcp_tool",{"toolName":"METHOD","arguments":"INPUT"}],
+    "exec-call": ["mcp__executor-v2__call",{"calls":{"path":"tools.t3code.METHOD","input":"INPUT"}}],
+    "exec-call-list": ["call",{"calls":[{"path":"tools.gmail.search_threads","input":{}},{"path":"METHOD","input":"INPUT"}]}],
+    "exec-execute": ["mcp__executor-v2__execute",{"code":"return await tools.t3code.METHOD(JSON);"}],
+    "bash-acp": ["Bash",{"command":"acp-mcp-call METHOD 'JSON'"}],
+    "bash-node": ["Bash",{"command":"ELECTRON_RUN_AS_NODE=1 node /x/acp-mcp-call.js METHOD 'JSON'"}],
+    "bash-t3": ["Bash",{"command":"t3 acp-mcp-call METHOD --input='JSON'"}],
+    "mcp-t3-code": ["mcp__t3_code__METHOD","INPUT"],
+    "mcp-flat": ["mcp_t3_code_METHOD","INPUT"],
+    "exec-bare": ["execute",{"code":"return METHOD(JSON)"}],
+    "bash-stdin": ["Bash",{"command":"printf '%s' 'JSON' | acp-mcp-call METHOD -"}]
   }
 }

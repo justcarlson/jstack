@@ -4,38 +4,24 @@ import { env, git, repo, fixture, cli, ok, test, root } from "./helpers.mts"
 import { atomic, json, remove, parse, record, str, type Doc, proc, read, sha } from "../src/cli.mts"
 import { response } from "../src/guard.mts"
 import { treeHash } from "../src/tree.mts"
-type Case = [Doc, string, NodeJS.ProcessEnv | null]
-const { block, allow, denySettle, allowSettle, calls } = fixture<{
+const { block, allow, threadCalls, calls } = fixture<{
   block: string[]
   allow: string[]
-  denySettle: Case[]
-  allowSettle: Case[]
-  calls: Record<string, [string, Doc]>
+  threadCalls: ["deny" | "allow", string, Doc, string?, NodeJS.ProcessEnv?][]
+  calls: Record<string, [string, Doc | "INPUT"]>
 }>("guards")
 function both(deny: boolean, e: NodeJS.ProcessEnv, tool: string, args: Doc) {
   const name = tool === "Bash" ? "run_command" : tool
   const ps = [
     { tool_name: tool, tool_input: args, cwd: e.HOME },
-    {
-      toolCall: { name, args },
-      cwd: e.HOME,
-      ...(e.T3CODE_THREAD_ID ? { conversationId: e.T3CODE_THREAD_ID } : {}),
-    },
+    { toolCall: { name, args }, cwd: e.HOME, conversationId: e.T3CODE_THREAD_ID },
     { turn_id: "t", hook_event_name: "PreToolUse", tool_name: tool, tool_input: args, cwd: e.HOME },
     { client: "opencode", tool: tool === "Bash" ? "bash" : tool, args, cwd: e.HOME },
   ]
   const got = ps.map((p) => response(p, e)).map((r) => Boolean(r && r.decision !== "allow"))
-  expect(got, json([tool, args])).toEqual([deny, deny, deny, deny])
+  expect(got, json([e.T3CODE_THREAD_ID, tool, args])).toEqual([deny, deny, deny, deny])
 }
-function fill(x: unknown, a: Doc): unknown {
-  if (typeof x === "string") return x.replace('{"args": "REPLACE"}', JSON.stringify(a))
-  if (Array.isArray(x)) return x.map((v) => fill(v, a))
-  if (typeof x !== "object" || !x) return x
-  return record(x).args === "REPLACE"
-    ? a
-    : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(v, a)]))
-}
-test("both contracts recognize shell wrappers, input files and the actual branch", (d) => {
+test("four clients recognize shell wrappers, input files and the actual branch", (d) => {
   for (const command of block) both(true, env(d), "Bash", { command })
   for (const command of allow) both(false, env(d), "Bash", { command })
   for (const [deny, value] of [
@@ -52,15 +38,29 @@ test("both contracts recognize shell wrappers, input files and the actual branch
   git(d, "checkout", "-b", "main")
   both(true, env(d), "Bash", { command: "git push" })
 })
-test("thread ownership survives every organize wrapper while quoted text is inert", (d) => {
-  for (const deny of [true, false])
-    for (const [a, thread, vars] of deny ? denySettle : allowSettle) {
-      const e = env(d, { T3CODE_THREAD_ID: thread, ...vars })
-      for (const [tool, input] of Object.values(calls)) both(deny, e, tool, record(fill(input, a)))
+test("all four clients enforce thread ownership and top-level launch rules across wrappers", (d) => {
+  for (const [decision, method, args, T3CODE_THREAD_ID, vars] of threadCalls) {
+    const e = env(d, { T3CODE_THREAD_ID, ...vars })
+    function fill(x: unknown): unknown {
+      if (x === "INPUT") return args
+      if (typeof x === "string") return x.replace("METHOD", method).replace("JSON", JSON.stringify(args))
+      if (Array.isArray(x)) return x.map(fill)
+      if (!x || typeof x !== "object") return x
+      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(v)]))
     }
-  const content = 'Never call t3_thread_organize with {"action":"settle"}'
-  both(false, env(d), "Write", { file_path: "n.md", content })
-  both(false, env(d), "Bash", { command: "echo acp-mcp-call t3_thread_organize '" + content + "'" })
+    for (const [tool, input] of Object.values(calls))
+      both(decision === "deny", e, str(fill(tool)), record(fill(input)))
+  }
+  for (const name of ["t3_thread_launch", "create_threads"])
+    for (const id of ["thread:delegated-task:c", "thread:subagent:s", "mcp:launch:case", undefined]) {
+      const actor = env(d, { T3CODE_THREAD_ID: id })
+      both(true, actor, "execute", { code: name + "(params)" })
+      both(true, actor, "tool_call", { name, arguments: null })
+    }
+  const e = env(d, { T3CODE_THREAD_ID: "mcp:launch:case" })
+  const content = 'Never call t3_thread_launch, create_threads or t3_thread_organize with {"action":"settle"}'
+  both(false, e, "Write", { file_path: "n.md", content })
+  both(false, e, "Bash", { command: "echo acp-mcp-call t3_thread_organize '" + content + "'" })
 })
 test("only an active, private, coordinator-bound lease with matching target can authorize delegation", (d) => {
   const id = "coordinator",

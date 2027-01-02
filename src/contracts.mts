@@ -18,6 +18,10 @@ export const invariants = [
   ["Never merge with `--admin`", "hooks/pre-tool-guard.mjs"],
   ["Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.mjs"],
   ["Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.mjs"],
+  [
+    "Only user threads launch top-level threads (`t3_thread_launch`, `create_threads`)",
+    "hooks/pre-tool-guard.mjs",
+  ],
   ["Worktree `t3_thread_launch` supplies `baseRef`", "hooks/pre-tool-guard.mjs"],
   ["Codex non-OpenAI delegation and shell model bypasses", "bin/jstack-guard.mjs"],
   ["Worker file-scope isolation (`JSTACK_ALLOWED_GLOBS`)", "hooks/pre-tool-guard.mjs"],
