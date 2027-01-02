@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite"
 import { utimesSync } from "node:fs"
 import { cli, fixture, ok, test } from "./helpers.mts"
 import { atomic, json, load, mkdir, parse, read, remove, stat, type Doc } from "../src/cli.mts"
+import discovery from "./fixtures/discovery.json" with { type: "json" }
 const now = 1760000000,
   secret = "private-prompt-never-emit",
   cfg = "/.config/hindsight/sources.json"
@@ -23,31 +24,9 @@ function touch(file: string, data = secret, age = 1) {
   utimesSync(file, time, time)
 }
 test("metadata-only discovery covers all clients, separates parents and leaves the SQLite file untouched", (d) => {
-  expect(parse(ok(run(d)))).toMatchObject({
-    coverage: {
-      discovered_harnesses: [],
-      total_session_files: 0,
-      earliest_utc: null,
-      latest_utc: null,
-      config_exists: false,
-    },
-  })
+  expect(parse(ok(run(d)))).toMatchObject(discovery.empty)
   expect(run(d, "--check").status).toBe(1)
-  const brain = "/brain/id/.system_generated/logs/transcript.jsonl"
-  for (const path of [
-    ".claude/projects/a/s.jsonl",
-    ".claude/projects/a/s/subagents/a.jsonl",
-    ".codex/sessions/x/rollout-a.jsonl",
-    ".codex/archived_sessions/rollout-b.jsonl.zst",
-    ".gemini/antigravity-cli" + brain,
-    ".t3/userdata/providers/antigravity/hash/antigravity-acp" + brain,
-    ".pi/agent/sessions/p/a.jsonl",
-    ".pi/agent/sessions/p/google_drive_x.jsonl",
-    "logs/cursor/ok.jsonl",
-    "logs/cursor/gwscli.jsonl",
-    "logs/cursor/skip/a.jsonl",
-  ])
-    touch(d + "/" + path)
+  for (const path of discovery.paths) touch(d + "/" + path)
   touch(d + "/.pi/agent/sessions/p/old.jsonl", secret, 31)
   const path = d + "/.local/share/opencode"
   mkdir(path)
@@ -63,18 +42,7 @@ test("metadata-only discovery covers all clients, separates parents and leaves t
   )
   expect(out).not.toContain(secret)
   expect(out).not.toContain(d)
-  expect(parse(out)).toMatchObject({
-    coverage: { missing_harnesses: [], total_session_files: 9 },
-    harnesses: {
-      claude_code: { parent_sessions: 1, subagent_files: 1 },
-      codex: { session_files: 2 },
-      antigravity: { session_files: 2 },
-      pi: { session_files: 1 },
-      opencode: { sessions: 1, table: "session_v2", excluded_out_of_window_or_undated: 1 },
-    },
-    custom_globs: { cursor: { session_files: 1 } },
-    gh: { skipped: true },
-  })
+  expect(parse(out)).toMatchObject(discovery.populated)
   expect([read(file), stat(file)?.mtimeMs]).toEqual(before)
   expect(stat(d + "/.config")).toBeUndefined()
 })
@@ -85,18 +53,7 @@ test("config updates preserve disabled sources, overlay settings and unknown key
   touch(d + "/logs/x.jsonl")
   expect(write("--extra-glob", "bad").status).toBe(2)
   expect(stat(path)).toBeUndefined()
-  ok(
-    write(
-      "--extra-glob",
-      "cursor=~/logs/*.jsonl",
-      "--exclude",
-      "*/a/*",
-      "--analytics-mcp",
-      "analytics",
-      "--privacy",
-      "local-quotes",
-    ),
-  )
+  ok(write(...discovery.flags))
   expect(stat(path)!.mode & 0o777).toBe(0o600)
   expect(parse(ok(run(d, "--check")))).toMatchObject({
     check: { ok: true },

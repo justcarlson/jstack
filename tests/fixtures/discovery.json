@@ -1,0 +1,68 @@
+{
+  "empty": {
+    "coverage": {
+      "discovered_harnesses": [],
+      "total_session_files": 0,
+      "earliest_utc": null,
+      "latest_utc": null,
+      "config_exists": false
+    }
+  },
+  "paths": [
+    ".claude/projects/a/s.jsonl",
+    ".claude/projects/a/s/subagents/a.jsonl",
+    ".codex/sessions/x/rollout-a.jsonl",
+    ".codex/archived_sessions/rollout-b.jsonl.zst",
+    ".gemini/antigravity-cli/brain/id/.system_generated/logs/transcript.jsonl",
+    ".t3/userdata/providers/antigravity/hash/antigravity-acp/brain/id/.system_generated/logs/transcript.jsonl",
+    ".pi/agent/sessions/p/a.jsonl",
+    ".pi/agent/sessions/p/google_drive_x.jsonl",
+    "logs/cursor/ok.jsonl",
+    "logs/cursor/gwscli.jsonl",
+    "logs/cursor/skip/a.jsonl"
+  ],
+  "populated": {
+    "coverage": {
+      "missing_harnesses": [],
+      "total_session_files": 9
+    },
+    "harnesses": {
+      "claude_code": {
+        "parent_sessions": 1,
+        "subagent_files": 1
+      },
+      "codex": {
+        "session_files": 2
+      },
+      "antigravity": {
+        "session_files": 2
+      },
+      "pi": {
+        "session_files": 1
+      },
+      "opencode": {
+        "sessions": 1,
+        "table": "session_v2",
+        "excluded_out_of_window_or_undated": 1
+      }
+    },
+    "custom_globs": {
+      "cursor": {
+        "session_files": 1
+      }
+    },
+    "gh": {
+      "skipped": true
+    }
+  },
+  "flags": [
+    "--extra-glob",
+    "cursor=~/logs/*.jsonl",
+    "--exclude",
+    "*/a/*",
+    "--analytics-mcp",
+    "analytics",
+    "--privacy",
+    "local-quotes"
+  ]
+}

@@ -15,6 +15,8 @@ export const invariants = [
   ["Never edit GitHub rulesets or branch protection", "hooks/pre-tool-guard.mjs"],
   ["Never run `gh auth token` or `--show-token`", "hooks/pre-tool-guard.mjs"],
   ["Never commit or push with `--no-verify` / `git commit -n`", "hooks/pre-tool-guard.mjs"],
+  ["Create repositories from a template or compliant source", "hooks/pre-tool-guard.mjs"],
+  ["Keep installed host apps intact", "hooks/pre-tool-guard.mjs"],
   ["Never merge with `--admin`", "hooks/pre-tool-guard.mjs"],
   ["Never ungroup or move a thread out of its group", "hooks/pre-tool-guard.mjs"],
   ["Delegated children never call `watch_pull_request`", "hooks/pre-tool-guard.mjs"],
