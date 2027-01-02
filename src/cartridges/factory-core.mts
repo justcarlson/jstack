@@ -32,6 +32,7 @@ const Item = Schema.Struct({
   claim: Schema.optionalKey(Claim),
   stopReason: Schema.optionalKey(Reason),
 })
+const isAdmitted = Schema.is(Item.fields.state.pick(["Claimed", "Building", "BlindedReview"]))
 const readList = HttpClientResponse.schemaBodyJson(Schema.Array(Item))
 const readDetail = HttpClientResponse.schemaBodyJson(Schema.Struct({ item: Item }))
 const readItem = HttpClientResponse.schemaBodyJson(Item)
@@ -104,7 +105,7 @@ export const factoryWave = Effect.fn("factoryWave")(
     if (item.id !== workItemRequest.id) return yield* Effect.fail(invalid())
     if (workItemRequest.action === "admit") {
       if (
-        !["Claimed", "Building", "BlindedReview"].includes(item.state) ||
+        !isAdmitted(item.state) ||
         item.claim?.actorType !== "agent" ||
         item.claim.actorId !== workItemRequest.actorId ||
         item.claim.expiresAt <= (yield* Clock.currentTimeMillis)
