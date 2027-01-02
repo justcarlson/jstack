@@ -37,8 +37,8 @@ const unknownTarget = "Cannot verify a privileged tool target. Use literal argum
 const childMerge = "Delegated children cannot merge pull requests."
 const privileged =
   /(?:t3thread(?:organize|launch|group)|createthreads|watchpullrequest|delegatetask|pullrequestmerge|mergepullrequest)$/
-const launchedPrefix = /^mcp:launch:/
-export const isChild = (id: string) => /^thread:(delegated-task|subagent):/.test(decoded(id))
+const launchedPrefix = /^mcp:launch:/i
+export const isChild = (id: string) => /^thread:(delegated-task|subagent):/i.test(decoded(id))
 export const isLaunched = (id: string) => launchedPrefix.test(decoded(id))
 import {
   attempt,
@@ -60,13 +60,16 @@ import { isMeteredSwarmModel } from "./wave-policy.mts"
 
 type Reason = string | undefined
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
+const knownMcp =
+  /^mcp_.+_(t3_?thread_?(?:organize|launch|group)|create_?threads|watch_?pull_?request|delegate_?task|pull_?request_?merge|merge_?pull_?request)$/
 const tail = (s: string) =>
   norm(
     s
       .toLowerCase()
       .split(/[.:/]|__/)
       .at(-1)!
-      .replace(/^mcp_(?:t3_code(?:_direct)?|[a-z0-9-]+)_/, ""),
+      .replace(knownMcp, "$1")
+      .replace(/^mcp_[a-z0-9-]+_/, ""),
   )
 const object = (v: unknown) => record(typeof v === "string" ? attempt(() => parse(v)) : v)
 const flat = (v: unknown) => Object.fromEntries(Object.entries(object(v)).map(([k, x]) => [norm(k), x]))
